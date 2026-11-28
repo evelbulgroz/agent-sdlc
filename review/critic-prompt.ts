@@ -12,6 +12,7 @@ import {
 } from '../roles/role-registry.ts';
 import { extractTestExcerpts, type TouchedTestFileObject } from './excerpt-extractor.ts';
 import { estimatePromptTokens } from '@evelbulgroz/model-usage-govenor/tokenizer';
+import { reserveObligatedCallbacks } from './obligation-case-excerpt.ts';
 
 const PACKAGE_REVIEW_DEFAULTS_ROOT = path.resolve(import.meta.dirname, 'defaults');
 
@@ -263,6 +264,10 @@ export function buildPhasePrompt({
 	ownedCriterionIds,
 	obligations,
 }: BuildPhasePromptOptions): string {
+	const maxBytes = 24576; // 24 KB
+	const maxLines = 1000;
+	let reservedCallbacks = false;
+	let qaSummaryIndex = -1;
 	const obligationsHash = resolveObligationsHash(obligations, ownedCriterionIds);
 	const ownedIds = ownedCriterionIds === undefined ? null : new Set(ownedCriterionIds);
 	const obligationsText = obligations?.documentText ?? '';
@@ -293,8 +298,15 @@ export function buildPhasePrompt({
 		);
 	} else if (phase === 'qa') {
 		let excerptsText = '(none)';
+		const caseIds = [...new Set(limitedCriteria.flatMap(entry =>
+			[...entry.matchAll(/AC-\d{2,}\.\d+/g)].map(match => match[0])))];
 		if (typeof testExcerpts === 'string' && testExcerpts.trim().length > 0) {
 			excerptsText = testExcerpts.trim();
+		} else if (caseIds.length > 0) {
+			excerptsText = reserveObligatedCallbacks(caseIds, touchedFiles.filter(
+				(entry): entry is TouchedTestFileObject => typeof entry === 'object' && entry !== null && typeof entry.content === 'string',
+			), maxBytes);
+			reservedCallbacks = true;
 		} else if (Array.isArray(touchedFiles) && touchedFiles.length > 0) {
 			const firstFile = touchedFiles[0];
 			if (typeof firstFile === 'object' && firstFile !== null && 'content' in firstFile) {
@@ -334,6 +346,7 @@ export function buildPhasePrompt({
 				excerptsText = touchedFiles.map((entry) => (typeof entry === 'string' ? entry : (entry.path ?? ''))).join('\n');
 			}
 		}
+		qaSummaryIndex = sections.length + 2;
 		sections.push(
 			'',
 			'### Approved Specification & Acceptance Criteria',
@@ -376,9 +389,22 @@ export function buildPhasePrompt({
 		}
 	}
 
-	const prompt = sections.join('\n');
-	const maxBytes = 24576; // 24 KB
-	const maxLines = 1000;
+	let prompt = sections.join('\n');
+	if (reservedCallbacks && (Buffer.byteLength(prompt, 'utf8') > maxBytes || prompt.split('\n').length > maxLines)) {
+		const summary = sections[qaSummaryIndex] ?? '';
+		let low = 0, high = summary.length, best = '';
+		while (low <= high) {
+			const mid = Math.floor((low + high) / 2);
+			sections[qaSummaryIndex] = sliceSafe(summary, mid);
+			const candidate = sections.join('\n');
+			if (Buffer.byteLength(candidate, 'utf8') <= maxBytes && candidate.split('\n').length <= maxLines) {
+				best = sections[qaSummaryIndex] ?? '';
+				low = mid + 1;
+			} else high = mid - 1;
+		}
+		sections[qaSummaryIndex] = best;
+		prompt = sections.join('\n');
+	}
 	if (Buffer.byteLength(prompt, 'utf8') > maxBytes || prompt.split('\n').length > maxLines) {
 		const byteCount = Buffer.byteLength(prompt, 'utf8');
 		const lineCount = prompt.split('\n').length;

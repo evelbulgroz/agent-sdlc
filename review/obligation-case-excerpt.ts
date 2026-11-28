@@ -1,6 +1,7 @@
 import { caseIdsInTitle, staticTestTitles, type StaticTestTitle } from '../acceptance/test-titles.ts';
-import { extractBraced, maskIgnoredBraces, unmaskIgnoredBraces } from './brace-span.ts';
-import { extractTestExcerpts } from './excerpt-extractor.ts';
+import { extractBraced } from './brace-span.ts';
+import type { TouchedTestFileObject } from './excerpt-extractor.ts';
+import { SdlcError } from '../policy/errors.ts';
 
 function quotedTitle(title: string): string {
 	if (!title.includes('"')) return `"${title}"`;
@@ -12,7 +13,8 @@ function quotedTitle(title: string): string {
 /** Rewrites the call with the rendered title so the excerpt contains `@case ID`. */
 function excerptSlice(source: string, hit: StaticTestTitle): string {
 	const rest = callbackSlice(source, hit.index + hit.length);
-	return `test(${quotedTitle(hit.title)}${rest}`;
+	const closing = source.slice(hit.index + hit.length + rest.length).match(/^[ \t]*\)[ \t]*;?/)?.[0] ?? '';
+	return `test(${quotedTitle(hit.title)}${rest}${closing}`;
 }
 
 function callbackSlice(source: string, fromIndex: number): string {
@@ -52,6 +54,8 @@ export function excerptObligatedCases({
 		if (hit.unresolved) continue;
 		const cited = caseIdsInTitle(hit.title).filter((id) => requested.has(id));
 		if (cited.length === 0) continue;
+		const callback = callbackSlice(source, hit.index + hit.length);
+		if (!callback.includes('expect(') && !callback.includes('assert')) continue;
 		for (const id of cited) found.add(id);
 		slices.push(excerptSlice(source, hit));
 	}
@@ -59,14 +63,55 @@ export function excerptObligatedCases({
 	if (missingCaseIds.length > 0 || slices.length === 0) {
 		return { text: '', missingCaseIds: missingCaseIds.length > 0 ? missingCaseIds : [...caseIds] };
 	}
-	const extracted = extractTestExcerpts({
-		touchedFiles: [{ path: filePath, content: maskIgnoredBraces(slices.join('\n')) }],
-		acceptanceCriteria: [...new Set(caseIds.map((id) => id.replace(/\.\d+$/, '')))],
-		maxBytes,
-		maxLines: 1000,
-		softCapPerFile: 1000,
-	});
-	const text = unmaskIgnoredBraces(extracted.text);
-	const absent = caseIds.filter((id) => !text.includes(`@case ${id}`));
-	return { text: absent.length > 0 ? '' : text, missingCaseIds: absent };
+	const text = slices.join('\n');
+	const byteCount = Buffer.byteLength(text, 'utf8');
+	if (byteCount > maxBytes) {
+		throw new SdlcError('INPUT_OVERSIZED',
+			`Obligated callback ${caseIds.join(', ')} in ${filePath} has ${byteCount} bytes; exceeds ${maxBytes} bytes`,
+			{ byteCount, maxBytes });
+	}
+	return { text, missingCaseIds: [] };
+}
+
+function fitCallback(text: string, caseId: string, budget: number): string {
+	if (Buffer.byteLength(text, 'utf8') <= budget) return text;
+	const lines = text.split('\n');
+	const kept = new Set<number>();
+	for (const [index, line] of lines.entries()) {
+		if ((line.includes('@case') && line.includes(caseId)) || line.includes('expect(') || line.includes('assert')) {
+			kept.add(index);
+		}
+	}
+	const render = () => lines.filter((_line, index) => kept.has(index)).join('\n');
+	if (Buffer.byteLength(render(), 'utf8') > budget) {
+		throw new SdlcError('INPUT_OVERSIZED', `Obligated callback ${caseId} title and assertions exceed ${budget} bytes`);
+	}
+	for (const index of lines.keys()) {
+		if (kept.has(index)) continue;
+		kept.add(index);
+		if (Buffer.byteLength(render(), 'utf8') > budget) kept.delete(index);
+	}
+	return render();
+}
+
+export function reserveObligatedCallbacks(
+	caseIds: readonly string[], touchedFiles: readonly TouchedTestFileObject[], maxBytes: number,
+): string {
+	const excerpts: string[] = [];
+	let remaining = 8192;
+	for (const caseId of caseIds) {
+		let callback = '';
+		for (const file of touchedFiles) {
+			if (typeof file.path !== 'string' || typeof file.content !== 'string') continue;
+			const excerpt = excerptObligatedCases({
+				filePath: file.path, source: file.content, caseIds: [caseId], maxBytes,
+			});
+			if (excerpt.text) { callback = excerpt.text; break; }
+		}
+		if (!callback) throw new SdlcError('INPUT_OVERSIZED', `excerpt-has-no-assertion: ${caseId}`);
+		const excerpt = fitCallback(callback, caseId, remaining - (excerpts.length > 0 ? 1 : 0));
+		remaining -= Buffer.byteLength(excerpt, 'utf8') + (excerpts.length > 0 ? 1 : 0);
+		excerpts.push(excerpt);
+	}
+	return excerpts.join('\n');
 }

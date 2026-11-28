@@ -171,12 +171,19 @@ export function verifyFindingGrounding<T extends CitationFindingLike>({
 	const range = parseLineRange(finding.lineRange);
 	if (range) {
 		const totalLines = countLines(resolved.absolutePath);
-		if (range.start > totalLines || range.end > totalLines) {
+		if (range.start < 1 || range.start > totalLines || range.end > totalLines) {
 			return {
 				...finding,
 				groundingVerified: false,
 				groundingReason: `line-range-out-of-bounds: cited '${String(finding.lineRange)}' but '${file}' has ${totalLines} line(s)`,
 			};
+		}
+		const citedText = fs.readFileSync(resolved.absolutePath, 'utf8')
+			.split('\n').slice(range.start - 1, range.end).join('\n');
+		const evidence = typeof finding.evidence === 'string' ? finding.evidence.trim() : '';
+		if (!evidence || evidence === '(none)' ||
+			!(citedText.includes(evidence) || evidence.includes(citedText))) {
+			return { ...finding, groundingVerified: false, groundingReason: 'quote-not-in-cited-lines' };
 		}
 	}
 

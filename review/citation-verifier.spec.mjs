@@ -12,6 +12,28 @@ import {
 	verifyFindings,
 } from './citation-verifier.ts';
 
+test('@ac AC-01 @case AC-01.2 absent quote is not grounded in valid cited lines', t => {
+	const rootDir = makeTempRepo({ 'src/real.ts': Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n') });
+	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+	const result = verifyFindingGrounding({ rootDir, finding: {
+		file: 'src/real.ts', lineRange: '10-20', evidence: 'grounded',
+	} });
+	assert.equal(result.groundingVerified, false);
+	assert.match(result.groundingReason, /quote-not-in-cited-lines/);
+});
+
+test('@ac AC-01 @case AC-01.3 none and empty quotes on import lines are not grounded', t => {
+	const rootDir = makeTempRepo({ 'src/imports.ts': "import a from 'a';\nimport b from 'b';\n" });
+	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+	for (const evidence of ['(none)', '', '   ', undefined]) {
+		const result = verifyFindingGrounding({ rootDir, finding: {
+			file: 'src/imports.ts', lineRange: '1-2', evidence,
+		} });
+		assert.equal(result.groundingVerified, false);
+		assert.match(result.groundingReason, /quote-not-in-cited-lines/);
+	}
+});
+
 function makeTempRepo(files) {
 	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'citation-verifier-'));
 	for (const [relativePath, content] of Object.entries(files)) {
@@ -100,7 +122,7 @@ test('verifyFindingGrounding flags a real file cited with an out-of-bounds line 
 	}
 });
 
-test('verifyFindingGrounding accepts a real file with an in-bounds line range', () => {
+test('@ac AC-01 @case AC-01.1 verifyFindingGrounding accepts a real file with an in-bounds line range', () => {
 	const rootDir = makeTempRepo({ 'src/real.ts': Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n') + '\n' });
 	try {
 		const finding = {
@@ -108,7 +130,7 @@ test('verifyFindingGrounding accepts a real file with an in-bounds line range', 
 			category: 'correctness',
 			file: 'src/real.ts',
 			lineRange: '10-20',
-			evidence: 'grounded',
+			evidence: 'line 10',
 			impact: 'x',
 			remediation: 'y',
 		};
@@ -196,7 +218,7 @@ test('verifyFindings partitions grounded and ungrounded findings without droppin
 			category: 'correctness',
 			file: 'src/real.ts',
 			lineRange: '1-3',
-			evidence: 'ok',
+			evidence: 'a',
 			impact: 'x',
 			remediation: 'y',
 		};

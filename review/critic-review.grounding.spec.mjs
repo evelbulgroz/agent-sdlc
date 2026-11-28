@@ -29,7 +29,7 @@ test('executeReview weeds out findings citing nonexistent files (deterministic a
 						category: 'correctness',
 						file: 'src/real.ts',
 						lineRange: '1-2',
-						evidence: 'grounded: this file and line range are real',
+						evidence: 'line one',
 						impact: 'Legitimate finding',
 						remediation: 'Fix it',
 					},
