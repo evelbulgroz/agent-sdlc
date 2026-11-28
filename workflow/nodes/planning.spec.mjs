@@ -15,6 +15,7 @@ import {
 	createApplyPlanCriticNode,
 } from './planning.ts';
 import { commandRegistrationFixture } from '../../testing/command-registration-fixture.ts';
+import { createPlanCriticInterrupt } from '../../cli/hitl.ts';
 
 test('createPlanTasksNode returns the stored snapshot when the run already advanced', async () => {
 	const fixture = makeFixture('createPlanTasksNode');
@@ -240,4 +241,72 @@ test('createApplyPlanCriticNode returns the stored snapshot when the run already
 	} finally {
 		fixture.close();
 	}
+});
+
+async function freezeFixture(t, oversized, acceptResidual = false) {
+			const fixture = makeFixture('freeze-packing', [{ __role: 'critic', status: 'PASS', findings: [] }]);
+			t.after(() => fixture.close());
+			const draft = readinessDraft({ goal: 'Make the result visible.' });
+			const initial = fixture.runtime.initialize({ runId: fixture.runId, goal: draft.goal });
+			const authorization = createDefaultAuthorizationEnvelope({
+				runId: fixture.runId, approvedSpecHash: 'a'.repeat(64), baseCommitSha: BASE_COMMIT_SHA,
+				allowedPackages: ['tools'], allowedPathPrefixes: ['tools/agent-sdlc/policy'],
+			});
+			const plan = planTaskDag({ draft, authorization });
+			fixture.store.saveTaskPlan(plan);
+			fixture.store.saveAuthorization(authorization);
+			if (oversized) draft.acceptanceCriteria = ['AC-01: ' + 's'.repeat(30000)];
+			const snapshot = {
+				...initial, state: 'REVIEWING_PLAN', approvedSpecHash: 'a'.repeat(64),
+				approvedPlanPolicyHash: authorization.approvedPlanPolicyHash,
+				taskPlanHash: hashTaskPlanProjection(plan), taskPlanFrozen: false,
+				draftArtifact: fixture.artifacts.writeJson('draft', draft),
+			};
+			const transitions = [];
+			fixture.runtime.currentOrAlreadyAdvanced = () => null;
+			fixture.runtime.transition = (current, options) => {
+				transitions.push(options.to);
+				return { ...current, ...options.updates, state: options.to };
+			};
+			fixture.runtime.onBoundary = async () => {};
+			let execute = () => createExecutePlanCriticNode(fixture.runtime)({ snapshot });
+			if (acceptResidual) {
+				const request = createPlanCriticInterrupt({
+					runId: fixture.runId, runtimeRevision: 2, taskPlanHash: snapshot.taskPlanHash,
+					approvedPlanPolicyHash: snapshot.approvedPlanPolicyHash, criticReport: { hasP1: true },
+				});
+				snapshot.pendingInterruptId = request.interruptId;
+				const pending = { kind: 'plan_critic', interruptId: request.interruptId, stateHash: request.stateHash,
+					requestArtifact: fixture.artifacts.writeJson('interrupt', request.payload) };
+				fixture.store.getInterrupt = () => pending;
+				execute = () => createApplyPlanCriticNode(fixture.runtime)({
+					snapshot, humanResponse: { schemaVersion: '1.0.0', interruptId: pending.interruptId,
+						stateHash: pending.stateHash, action: 'accept_residual' },
+				});
+			}
+			if (oversized) {
+				await assert.rejects(execute(), error => {
+					assert.ok(['INPUT_OVERSIZED', 'INVALID_CONTRACT'].includes(error.code));
+					assert.match(error.message, /\d+ bytes/);
+					return true;
+				});
+				assert.equal(snapshot.taskPlanFrozen, false);
+				assert.equal(transitions.includes('PREPARING_WORKSPACE'), false);
+			} else {
+				const result = await execute();
+				assert.equal(result.snapshot.taskPlanFrozen, true);
+				assert.equal(result.snapshot.state, 'PREPARING_WORKSPACE');
+			}
+}
+
+test('@ac AC-07 @case AC-07.1 oversized QA assembly refuses the no-P1 freeze', async t => {
+			await freezeFixture(t, true);
+});
+
+test('@ac AC-07 @case AC-07.2 oversized QA assembly refuses accept_residual freeze', async t => {
+			await freezeFixture(t, true, true);
+});
+
+test('@ac AC-07 @case AC-07.3 fitting draft freezes', async t => {
+			await freezeFixture(t, false);
 });

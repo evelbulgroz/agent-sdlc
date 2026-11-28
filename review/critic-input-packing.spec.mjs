@@ -6,6 +6,7 @@ import { hashTaskPlanProjection, projectTaskPlan } from '../policy/contracts/dag
 import { policy } from '../testing/quality-test-support.ts';
 import { packPlanDocument, packQaExcerpts, packSpecDocument, PLAN_DOCUMENT_MAX_BYTES } from './critic-input-packing.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
+import { loadRubric } from './critic-prompt.ts';
 
 const v2Plan = () => {
 	const adapter = commandRegistrationFixture({ adapterId: 'planning-test', limits: { timeoutMs: 1000, maxReportBytes: 10000, maxArtifactBytes: 1000, maxArtifacts: 1 } });
@@ -330,4 +331,30 @@ test('@ac AC-04 @case AC-04.2 packSpecDocument progressively narrows assumptions
 test('packQaExcerpts folds status into the excerpt and returns an empty string for a missing result', () => {
 	assert.match(packQaExcerpts({ stdout: 'agent-preflight: RESULT status=OK', status: 'OK' }), /status=OK/);
 	assert.equal(packQaExcerpts(null), '');
+});
+
+test('@ac AC-05 @case AC-05.1 equal task criteria are omitted only from the critic copy', () => {
+	const plan = v2Plan();
+	plan.slices[0].acceptanceCriteria = ['AC-01', 'AC-02'];
+	plan.tasks[0].acceptanceCriteria = ['AC-01', 'AC-02'];
+	plan.evidenceObligations.push({ ...plan.evidenceObligations[0], obligationId: 'obligation-ac-02', criterionId: 'AC-02' });
+	const before = structuredClone(plan);
+	const document = JSON.parse(packPlanDocument(plan));
+	assert.equal(Object.hasOwn(document.immutableTaskPlan.tasks[0], 'acceptanceCriteria'), false);
+	assert.deepEqual(plan, before);
+});
+
+test('@ac AC-05 @case AC-05.2 different task criteria remain in the critic copy', () => {
+	const plan = v2Plan();
+	plan.slices[0].acceptanceCriteria = ['AC-01', 'AC-02'];
+	plan.tasks[0].acceptanceCriteria = ['AC-01'];
+	plan.evidenceObligations.push({ ...plan.evidenceObligations[0], obligationId: 'obligation-ac-02', criterionId: 'AC-02' });
+	assert.deepEqual(JSON.parse(packPlanDocument(plan)).immutableTaskPlan.tasks[0].acceptanceCriteria, ['AC-01']);
+});
+
+test('@ac AC-06 @case AC-06.1 rubric distinguishes task verification from evidence argv and keeps raw ownership', () => {
+	const rubric = loadRubric(process.cwd(), 'plan');
+	assert.ok(rubric.includes('A task `verificationCommand` and an evidence adapter argv are different commands; do not flag a task because they differ.'));
+	assert.ok(rubric.includes('not duplicated on `tasks[]`'));
+	assert.ok(rubric.includes('one exact allowlisted verification argv'));
 });

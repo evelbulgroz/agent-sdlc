@@ -15,6 +15,8 @@ import { retirementBlockersForStoredPlan } from '../../policy/retirement-paths.t
 import { planTaskDag } from '../../policy/task-planner.ts';
 import { latestPhaseReview, planAttemptKey } from '../../review/critic-budget.ts';
 import { runPlanCritic } from '../../review/critic-gate.ts';
+import { packPlanDocument } from '../../review/critic-input-packing.ts';
+import { buildPhasePrompt } from '../../review/critic-prompt.ts';
 import {
 	type GraphStateValues,
 	type WorkflowRuntimeLike,
@@ -23,6 +25,21 @@ import {
 	getAndValidateAuthorization,
 } from '../node-helpers.ts';
 import { taskManifestHash } from '../specification.ts';
+
+function assertFreezePacking(
+	runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>,
+	plan: Parameters<typeof packPlanDocument>[0],
+): void {
+	packPlanDocument(plan);
+	const draft = runtime.artifactStore.readJson(snapshot.draftArtifact);
+	buildPhasePrompt({
+		rootDir: runtime.rootDir, phase: 'qa',
+		specSummary: typeof draft.goal === 'string' ? draft.goal : '',
+		acceptanceCriteria: Array.isArray(draft.acceptanceCriteria)
+			? draft.acceptanceCriteria.filter((entry): entry is string => typeof entry === 'string') : [],
+		testExcerpts: 'e'.repeat(8192),
+	});
+}
 
 export function readBoundTaskManifest(
 	runtime: WorkflowRuntimeLike,
@@ -284,6 +301,7 @@ export function createExecutePlanCriticNode(runtime: WorkflowRuntimeLike) {
 			});
 			return { snapshot: next };
 		}
+		assertFreezePacking(runtime, current, plan);
 		const next = runtime.transition(current, {
 			to: 'PREPARING_WORKSPACE',
 			eventType: 'PLAN_FROZEN',
@@ -403,6 +421,7 @@ export function createApplyPlanCriticNode(runtime: WorkflowRuntimeLike) {
 		const plan = runtime.runtimeStore.getTaskPlan(snapshot.runId);
 		if (!plan) throw new SdlcError('TASK_PLAN_INVALID', `Task plan not found for run ${snapshot.runId}`);
 		assertTaskPlanHash(plan, snapshot.taskPlanHash);
+		assertFreezePacking(runtime, snapshot, plan);
 		const next = runtime.transition(snapshot, {
 			to: 'PREPARING_WORKSPACE',
 			eventType: 'PLAN_FROZEN',

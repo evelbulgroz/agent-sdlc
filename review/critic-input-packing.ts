@@ -1,5 +1,6 @@
 // Document packing for critic prompts: plan, spec, and QA excerpts. Leaf module.
 
+import { isDeepStrictEqual } from 'node:util';
 import { canonicalJson } from '../policy/contracts.ts';
 import { hashTaskPlanProjection, projectTaskPlan } from '../policy/contracts/dag-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
@@ -82,7 +83,7 @@ export function packPlanDocument(plan: PlanDocumentPackingInput): string {
 	) {
 		throw new SdlcError(
 			'INVALID_CONTRACT',
-			`Plan critic document exceeds ${PLAN_DOCUMENT_MAX_BYTES} bytes`,
+			`Plan critic document has ${Buffer.byteLength(packed, 'utf8')} bytes; exceeds ${PLAN_DOCUMENT_MAX_BYTES} bytes`,
 		);
 	}
 	return packed;
@@ -90,6 +91,15 @@ export function packPlanDocument(plan: PlanDocumentPackingInput): string {
 
 function citePlan(plan: PlanDocumentPackingInput, projected: ReturnType<typeof projectTaskPlan>) {
 	const { evidenceObligations, ...immutableTaskPlan } = projected;
+	immutableTaskPlan.tasks = projected.tasks.map(task => {
+		const slice = projected.slices.find(entry => entry.sliceId === task.sliceId);
+		if (task.sliceId && Array.isArray(task.acceptanceCriteria) &&
+			isDeepStrictEqual(task.acceptanceCriteria, slice?.acceptanceCriteria)) {
+			const { acceptanceCriteria, ...criticTask } = task;
+			return criticTask;
+		}
+		return task;
+	});
 	return {
 		taskPlanHash: hashTaskPlanProjection(plan),
 		obligationIndex: evidenceObligations.map((obligation) => ({
