@@ -20,6 +20,9 @@ importers:
       '@swc/core':
         specifier: ^1.11.11
         version: 1.16.20
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
       zod:
         specifier: 4.5.4
         version: 4.5.4
@@ -27,9 +30,6 @@ importers:
       '@types/node':
         specifier: ^22.18.0
         version: 22.20.5
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
 
 packages:
 

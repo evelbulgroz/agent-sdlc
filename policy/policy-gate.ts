@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
 import {
 	type HostProfile,
 	loadHostProfileOrFallback,
@@ -23,6 +26,69 @@ export interface PolicyViolation {
 	message: string;
 	metadata: Record<string, unknown>;
 	code: string;
+}
+
+function maskNonCode(text: string, filePath: string): string {
+	const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true,
+		filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+	const characters = text.split('');
+	const mask = (start: number, end: number) => {
+		for (let index = start; index < end; index++) {
+			if (characters[index] !== '\n') characters[index] = ' ';
+		}
+	};
+	const visit = (node: ts.Node): void => {
+		for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) mask(range.pos, range.end);
+		for (const range of ts.getTrailingCommentRanges(text, node.end) ?? []) mask(range.pos, range.end);
+		if ([ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+			ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail,
+			ts.SyntaxKind.JsxText].includes(node.kind)) {
+			mask(node.getStart(source), node.end);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return characters.join('');
+}
+
+function outsideImplementors(task: PolicyGateTask, packagePath: string, rootDir: string): string[] {
+	if (!task.authoredPaths?.length) return [];
+	const declarations = new Map<string, string[]>();
+	for (const authored of task.authoredPaths) {
+		if (!authored.endsWith('.ts') || authored.endsWith('.d.ts')) continue;
+		const absolute = path.resolve(rootDir, authored);
+		if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) continue;
+		const masked = maskNonCode(fs.readFileSync(absolute, 'utf8'), absolute);
+		const names = [...masked.matchAll(/(?:^|[^A-Za-z0-9_$])export interface ([A-Za-z_$][A-Za-z0-9_$]*)(?=$|[^A-Za-z0-9_$])/g)]
+			.flatMap(match => match[1] ? [match[1]] : []);
+		if (names.length > 0) declarations.set(absolute, names);
+	}
+	if (declarations.size === 0) return [];
+	const violations = new Set<string>();
+	const walk = (directory: string): void => {
+		if (!fs.existsSync(directory)) return;
+		for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+			if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+			const absolute = path.join(directory, entry.name);
+			if (entry.isDirectory()) { walk(absolute); continue; }
+			if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || entry.name.endsWith('.d.ts')) continue;
+			const relative = path.relative(rootDir, absolute).split(path.sep).join('/');
+			if (task.authoredPaths?.includes(relative) || task.pathPrefixes.some(prefix => {
+				const normalized = prefix.replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/+$/, '');
+				return normalized === '.' || relative === normalized || relative.startsWith(`${normalized}/`);
+			})) continue;
+			const masked = maskNonCode(fs.readFileSync(absolute, 'utf8'), absolute);
+			for (const [interfaceFile, names] of declarations) {
+				if (absolute === interfaceFile) continue;
+				if (names.some(name => {
+					const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+					return new RegExp(`(?:^|[^A-Za-z0-9_$])(?:as(?: unknown as)?|implements) ${escaped}(?=$|[^A-Za-z0-9_$])`).test(masked);
+				})) violations.add(relative);
+			}
+		}
+	};
+	walk(path.resolve(rootDir, packagePath));
+	return [...violations].sort();
 }
 
 export function buildReachability(
@@ -241,6 +307,11 @@ export function evaluatePolicyGate({
 	for (const task of tasks) {
 		const pkgName = pathToPackage.get(task.targetPackage);
 		const pkgData = pkgName ? (packageMap.get(pkgName) ?? null) : null;
+		const paths = outsideImplementors(task, pkgData?.packagePath ?? task.targetPackage, rootDir);
+		if (paths.length > 0) {
+			reportViolation(`Task '${task.taskId}' leaves interface implementors outside its authorized paths`,
+				{ taskId: task.taskId, paths }, 'PLAN_IMPLEMENTORS_OUTSIDE_PREFIXES');
+		}
 		const declaredDeps: Record<string, string | undefined> = pkgData
 			? {
 					...pkgData.pkgJson.dependencies,

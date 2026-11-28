@@ -141,7 +141,7 @@ test('@ac AC-03 @case AC-03.2 dist/cli/cli.js help and dist/review/agent-review.
 			fs.symlinkSync(muDep, path.join(tempHost, 'node_modules/@evelbulgroz/model-usage-govenor'), 'dir');
 		}
 
-		for (const dep of ['@langchain', '@swc', 'zod']) {
+		for (const dep of ['@langchain', '@swc', 'zod', 'typescript']) {
 			const srcDep = path.join(REPOSITORY_ROOT, 'node_modules', dep);
 			const pkgDep = path.join(PACKAGE_ROOT, 'node_modules', dep);
 			const targetSource = fs.existsSync(pkgDep) ? pkgDep : srcDep;
