@@ -162,7 +162,7 @@ export function parseAcceptanceCriterion(
 export function evaluateAcceptanceCriteriaQuality(
 	draftInput: unknown,
 ): Readonly<AcceptanceCriteriaQuality> {
-	const draft = validateDraft(draftInput);
+	const draft = validateDraft(draftInput, { requireGoal: false });
 	const parsed: Readonly<ParsedAcceptanceCriterionSuccess>[] = [];
 	const errors: Readonly<AcceptanceCriterionError>[] = [];
 	if (draft.acceptanceCriteria.length === 0) {

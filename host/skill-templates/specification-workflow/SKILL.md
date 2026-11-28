@@ -168,7 +168,11 @@ pnpm run agent:sdlc -- check-spec --goal-file docs/specs/drafts/<slug>.md --json
 
 Exit `0` with `ready: true` means `shell start` can skip
 `WAITING_FOR_ANSWERS`. Exit `2` means headings parsed and fields or grammar
-are still incomplete. Exit `64` means `INVALID_INPUT` or `INVALID_CONTRACT`.
+are incomplete, or prompt packing is not ready. Exit `64` means `INVALID_INPUT` or `INVALID_CONTRACT`.
+
+Run `check-spec` and split the draft before `shell start` when
+`specPromptPacking.fits` is false. The ceiling lives in the engine measure;
+this file does not restate the byte count.
 
 Hand off to `agent-sdlc-shell`.
 

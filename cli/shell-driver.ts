@@ -26,6 +26,7 @@ import { mergeCorrectionReply } from './correction-reply.ts';
 import { mergeQualityReply } from './quality-reply.ts';
 import { priorTaskFlags } from '../workflow/prior-task-tree.ts';
 import { assertStartSiblings } from './shell-start-files.ts';
+import { specPromptStartRefusal } from './spec-prompt-start.ts';
 
 const MAX_GOAL_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_RESPONSE_FILE_BYTES = 262144;
@@ -201,25 +202,7 @@ export async function shellStart({
 		streams,
 		engineOptions,
 	});
-	const completeness = checked.completeness as
-		| { missingFields?: readonly string[]; ambiguousFields?: readonly string[] }
-		| undefined;
-
-	if (!checked.ready) {
-		const missingFields = [
-			...(completeness?.missingFields ?? []),
-			...(completeness?.ambiguousFields ?? []),
-		];
-		const productObligations = checked.productObligations ?? null;
-		return {
-			ready: false,
-			missingFields,
-			completeness: checked.completeness ?? null,
-			acceptanceCriteriaQuality: checked.acceptanceCriteriaQuality ?? null,
-			...(productObligations ? { productObligations } : {}),
-			continuation: { action: 'answer', reason: 'SPEC_INCOMPLETE' },
-		};
-	}
+	if (!checked.ready) return specPromptStartRefusal(checked);
 
 	const goalText = readBoundedFile(absoluteGoalFile, MAX_GOAL_FILE_BYTES, 'goal file');
 	const draft = parseSpecification(goalText);

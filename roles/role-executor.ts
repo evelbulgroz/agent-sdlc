@@ -207,7 +207,9 @@ export class RoleExecutor {
 				maxQuestions,
 				allowEmptyQuestions,
 			});
-			validateProposalCompatibility(draft, proposal);
+			const rootDir = this.runtimeStore.rootDir;
+			validateProposalCompatibility(draft, proposal,
+				typeof rootDir === 'string' && rootDir.length > 0 ? rootDir : undefined);
 			assertAuthoritativeInputSafe(proposal, 'Configured role proposal');
 			const outputArtifact = this.artifactStore.writeJson('model-proposal', proposal);
 			this.runtimeStore.recordModelOperation({

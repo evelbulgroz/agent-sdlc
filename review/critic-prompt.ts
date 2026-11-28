@@ -9,12 +9,46 @@ import {
 	matchesPathPrefix,
 	rejectExecutablePrompt,
 	resolveHostPromptsConfig,
+	RoleRegistry,
 } from '../roles/role-registry.ts';
 import { extractTestExcerpts, type TouchedTestFileObject } from './excerpt-extractor.ts';
 import { estimatePromptTokens } from '@evelbulgroz/model-usage-govenor/tokenizer';
 import { reserveObligatedCallbacks } from './obligation-case-excerpt.ts';
+import { packSpecDocument, type SpecDocumentPackingInput } from './critic-input-packing.ts';
 
 const PACKAGE_REVIEW_DEFAULTS_ROOT = path.resolve(import.meta.dirname, 'defaults');
+export const SPEC_PROMPT_MAX_BYTES = 24576;
+export const SPEC_PROMPT_MAX_LINES = 1000;
+
+export interface SpecPromptPacking {
+	fits: boolean;
+	byteCount: number;
+	lineCount: number;
+	maxBytes: number;
+	maxLines: number;
+}
+
+export function measureSpecPrompt(
+	draft: SpecDocumentPackingInput, rootDir: string, obligationsHash?: string,
+): SpecPromptPacking {
+	const limits = { maxBytes: SPEC_PROMPT_MAX_BYTES, maxLines: SPEC_PROMPT_MAX_LINES };
+	try {
+		const prompt = buildPhasePrompt({
+			rootDir, phase: 'spec', documentText: packSpecDocument(draft),
+			specSummary: typeof draft.goal === 'string' ? draft.goal : '',
+			acceptanceCriteria: Array.isArray(draft.acceptanceCriteria)
+				? draft.acceptanceCriteria.filter((entry): entry is string => typeof entry === 'string') : [],
+			promptPolicy: new RoleRegistry({ rootDir }).loadRole('critic-reviewer').promptPolicy,
+			...(obligationsHash ? { obligations: { hash: obligationsHash, criterionIds: [], documentText: '' } } : {}),
+		});
+		return { fits: true, byteCount: Buffer.byteLength(prompt, 'utf8'), lineCount: prompt.split('\n').length, ...limits };
+	} catch (error: unknown) {
+		if (!(error instanceof SdlcError) || error.code !== 'INPUT_OVERSIZED') throw error;
+		const { byteCount, lineCount } = error.metadata;
+		if (typeof byteCount !== 'number' || typeof lineCount !== 'number') throw error;
+		return { fits: false, byteCount, lineCount, ...limits };
+	}
+}
 
 export const PROMPT_TRUNCATION_SUFFIX = '\n... [prompt truncated for token budget]';
 
@@ -264,8 +298,8 @@ export function buildPhasePrompt({
 	ownedCriterionIds,
 	obligations,
 }: BuildPhasePromptOptions): string {
-	const maxBytes = 24576; // 24 KB
-	const maxLines = 1000;
+	const maxBytes = SPEC_PROMPT_MAX_BYTES;
+	const maxLines = SPEC_PROMPT_MAX_LINES;
 	let reservedCallbacks = false;
 	let qaSummaryIndex = -1;
 	const obligationsHash = resolveObligationsHash(obligations, ownedCriterionIds);
@@ -412,7 +446,7 @@ export function buildPhasePrompt({
 		throw new SdlcError(
 			'INPUT_OVERSIZED',
 			`Assembled prompt exceeds packing ceiling (max 24KB / 1,000 lines; got ${byteCount} bytes, ${lineCount} lines across ${fileCount} files and 0 tests). Hint: split the run or reduce touched tests.`,
-			{ byteCount, lineCount, fileCount, testCount: 0 },
+			{ byteCount, lineCount, fileCount, testCount: 0, maxBytes, maxLines },
 		);
 	}
 	return prompt;

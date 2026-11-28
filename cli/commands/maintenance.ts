@@ -2,6 +2,8 @@ import { archiveCompletedLedgerRuns } from '../../persistence/ledger-archive.ts'
 import { sweepRuns } from '../../persistence/run-archive.ts';
 import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
 import { SdlcError } from '../../policy/errors.ts';
+import { sha256 } from '../../policy/contracts/primitives.ts';
+import { measureSpecPrompt } from '../../review/critic-prompt.ts';
 import {
 	buildReliabilityReport,
 	compareReliabilityRoutes,
@@ -76,7 +78,7 @@ export function checkSpecRun(
 		maxGoalBytes: loaded.workflow.limits.maxGoalBytes,
 		command: 'check-spec',
 	});
-	const draft = parseSpecification(goal);
+	const draft = parseSpecification(goal, { requireGoal: false });
 	const completeness = evaluateCompleteness(draft);
 	const acceptanceCriteriaQuality = evaluateAcceptanceCriteriaQuality(draft);
 	const taskManifest = resolveTaskManifest(parsed, {
@@ -98,15 +100,20 @@ export function checkSpecRun(
 		})
 		: null;
 	const occupiedCases = admitted?.occupiedCases ?? [];
+	const specPromptPacking = completeness.complete === true && acceptanceCriteriaQuality.complete === true
+		? measureSpecPrompt(draft, rootDir, admitted?.document ? sha256(admitted.document) : undefined)
+		: undefined;
 	return {
 		ready:
 			completeness.complete === true &&
 			acceptanceCriteriaQuality.complete === true &&
 			taskReadiness !== null &&
+			specPromptPacking?.fits !== false &&
 			occupiedCases.length === 0,
 		completeness,
 		acceptanceCriteriaQuality,
 		taskReadiness,
+		...(specPromptPacking ? { specPromptPacking } : {}),
 		...(occupiedCases.length > 0 ? { productObligations: { occupiedCases } } : {}),
 	};
 }

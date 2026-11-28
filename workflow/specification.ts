@@ -18,6 +18,8 @@ import {
 } from '../policy/contracts.ts';
 import { assertProjectionSafe } from '../persistence/artifacts.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
+import { measureSpecPrompt } from '../review/critic-prompt.ts';
 import {
 	ACCEPTANCE_CRITERIA_GRAMMAR_QUESTION_ID,
 	AMBIGUOUS,
@@ -86,7 +88,7 @@ export interface ApprovalBinding extends Required<CreateApprovalBindingOptions> 
 }
 
 export function evaluateCompleteness(draftInput: unknown): Readonly<CompletenessEvaluation> {
-	const draft = validateDraft(draftInput);
+	const draft = validateDraft(draftInput, { requireGoal: false });
 	const missingFields: DraftField[] = [];
 	const ambiguousFields: DraftField[] = [];
 	for (const field of REQUIRED_FIELDS) {
@@ -201,6 +203,7 @@ export function applyAnswers(
 export function validateProposalCompatibility(
 	draftInput: unknown,
 	proposal: SpecificationProposalInput,
+	rootDir = REPOSITORY_ROOT,
 ): Readonly<{ revisedDraft: Readonly<SpecDraft>; completeness: Readonly<CompletenessEvaluation> }> {
 	const draft = validateDraft(draftInput);
 	const revised = applyPatch(draft, proposal.patch);
@@ -226,6 +229,10 @@ export function validateProposalCompatibility(
 			}
 		}
 	}
+	const packing = measureSpecPrompt(revised, rootDir);
+	if (!packing.fits) throw new SdlcError('INPUT_OVERSIZED',
+		`Revised specification critic prompt has ${packing.byteCount} bytes, ${packing.lineCount} lines; exceeds packing ceiling (${packing.maxBytes} bytes / ${packing.maxLines} lines)`,
+		packing);
 	return Object.freeze({ revisedDraft: revised, completeness });
 }
 
@@ -292,7 +299,9 @@ function renderNumbered(values: readonly string[]): string {
 		: '_Unresolved_';
 }
 
-export function parseSpecification(text: unknown): Readonly<SpecDraft> {
+export function parseSpecification(
+	text: unknown, { requireGoal = true }: { requireGoal?: boolean } = {},
+): Readonly<SpecDraft> {
 	if (typeof text !== 'string') {
 		throw new SdlcError('INVALID_INPUT', 'Specification input must be text');
 	}
@@ -300,7 +309,7 @@ export function parseSpecification(text: unknown): Readonly<SpecDraft> {
 	if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
 		try {
 			const parsed: unknown = JSON.parse(trimmed);
-			return validateDraft(parsed);
+			return validateDraft(parsed, { requireGoal });
 		} catch (error: unknown) {
 			if (error instanceof SdlcError) throw error;
 		}
@@ -355,7 +364,7 @@ export function parseSpecification(text: unknown): Readonly<SpecDraft> {
 	};
 
 	const draft = {
-		goal: parseScalar(sections.get('goal')) || trimmed,
+		goal: parseScalar(sections.get('goal')) || (requireGoal ? trimmed : ''),
 		nonGoals: parseList(sections.get('non-goals') ?? sections.get('non goals')),
 		owningContext: parseScalar(sections.get('owning context')),
 		touchedSurfaces: parseList(sections.get('touched surfaces')),
@@ -370,7 +379,7 @@ export function parseSpecification(text: unknown): Readonly<SpecDraft> {
 		assumptions: parseList(sections.get('assumptions')),
 	};
 
-	return validateDraft(draft);
+	return validateDraft(draft, { requireGoal });
 }
 
 export function specificationHash(draft: unknown): string {

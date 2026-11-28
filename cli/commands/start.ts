@@ -4,6 +4,8 @@ import { RepositoryModelGovernor } from '../../adapters/model-governor.ts';
 import { archiveCompletedLedgerRuns } from '../../persistence/ledger-archive.ts';
 import { createRuntimeDirectory, liveRunRoot, runsRootDir } from '../../persistence/run-paths.ts';
 import { SdlcError } from '../../policy/errors.ts';
+import { sha256 } from '../../policy/contracts/primitives.ts';
+import { assertSpecPromptFits } from '../spec-prompt-start.ts';
 import {
 	evaluateCanaryEligibility,
 	evaluateCurrentCanaryGate,
@@ -135,6 +137,9 @@ export async function startRun(
 		obligationsFile: parsed.values.get('--obligations-file') ?? null,
 		goalFile: parsed.values.get('--goal-file') ?? null,
 	});
+	if (completeness.complete && acceptanceCriteriaQuality.complete) {
+		assertSpecPromptFits(draft, rootDir, obligationsDocument ? sha256(obligationsDocument) : undefined);
+	}
 	if (typeof governor.assertAvailable === 'function') {
 		await governor.assertAvailable();
 	}
