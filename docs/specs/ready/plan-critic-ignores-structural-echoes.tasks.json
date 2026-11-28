@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "omit-repeated-criteria",
+      "kind": "vertical",
+      "goal": "Omit an equal task criterion array from the critic copy and say so in the plan rubric.",
+      "acceptanceCriteria": ["AC-05", "AC-06"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "measure-before-freeze",
+      "kind": "vertical",
+      "goal": "Refuse plan freeze when the packed plan or the reserved QA prompt is over the existing ceiling.",
+      "acceptanceCriteria": ["AC-07"],
+      "dependsOn": ["omit-repeated-criteria"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "omit-repeated-criteria-task",
+      "sliceId": "omit-repeated-criteria",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/critic-input-packing.ts",
+        "review/critic-input-packing.spec.mjs",
+        "review/defaults/protocol/plan.md"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a task criterion array that differs from the slice array stays in the critic copy",
+        "timeout": "a critic document over 20480 bytes still throws INVALID_CONTRACT",
+        "empty": "a task without sliceId keeps its criterion array in the critic copy",
+        "boundary": "the stored plan keeps its criterion array and task-readiness.ts stays unedited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "measure-before-freeze-task",
+      "sliceId": "measure-before-freeze",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/nodes/planning.ts",
+        "workflow/nodes/planning.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow/nodes"],
+      "generatedOutputs": [],
+      "dependsOn": ["omit-repeated-criteria-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an oversized QA assembly leaves taskPlanFrozen false on both freeze paths",
+        "timeout": "the measure runs before the PREPARING_WORKSPACE transition",
+        "empty": "a short draft that fits still sets taskPlanFrozen true",
+        "boundary": "neither ceiling is raised and no critic finding is dropped after the model returns"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

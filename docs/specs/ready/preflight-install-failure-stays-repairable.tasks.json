@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "classify-collection-failure",
+      "kind": "vertical",
+      "goal": "Treat collection-failed as a test failure.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "retry-missing-install",
+      "kind": "vertical",
+      "goal": "Retry preflight hydration once when node_modules is missing.",
+      "acceptanceCriteria": ["AC-02", "AC-03"],
+      "dependsOn": ["classify-collection-failure"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "classify-collection-failure-task",
+      "sliceId": "classify-collection-failure",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/failure-packet.ts",
+        "review/failure-packet.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "EADDRINUSE stays infrastructure_failure and the AC-05.3 title stays",
+        "timeout": "the preflight command deadline is unchanged",
+        "empty": "an empty verifier output is not classified as an install failure",
+        "boundary": "workflow/preflight-gate.spec.mjs and workflow/nodes/commit.ts stay unedited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "retry-missing-install-task",
+      "sliceId": "retry-missing-install",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/preflight-gate.ts",
+        "workflow/preflight-install-failure.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["classify-collection-failure-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a second node_modules missing output blocks as HYDRATION_FAILED",
+        "timeout": "hydrateWorktree is invoked once, not in a loop",
+        "empty": "an EADDRINUSE output that lacks node_modules missing does not hydrate",
+        "boundary": "the retry stays inside executePreflightForSnapshot and commit.ts is untouched"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

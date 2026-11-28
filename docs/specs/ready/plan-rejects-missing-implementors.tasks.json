@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "reject-outside-implementors",
+      "kind": "vertical",
+      "goal": "Reject a plan when temporary fixture package pkg has an implementor outside the task prefixes.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "fixture-package-implementors-task",
+      "sliceId": "reject-outside-implementors",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/policy-gate.ts",
+        "policy/errors.ts",
+        "policy/plan-implementors.spec.mjs"
+      ],
+      "pathPrefixes": ["policy"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a comment, string, template quasi, or JSX text that only mentions as LogPort does not fail the gate",
+        "timeout": "the scan does not create a worktree and does not call the governor",
+        "empty": "a task that omits authoredPaths does not scan",
+        "boundary": "the test writes temporary fixture package pkg and does not scan fitness-app, node_modules, dist, or a d.ts file"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

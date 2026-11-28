@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "reuse-failed-evidence",
+      "kind": "vertical",
+      "goal": "Return a matching failed evidence completion without spawning again.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "surface-case-message",
+      "kind": "vertical",
+      "goal": "Put the truncated case message on the checkpoint error and keep a new tree on a new operation id.",
+      "acceptanceCriteria": ["AC-02", "AC-03"],
+      "dependsOn": ["reuse-failed-evidence"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "reuse-failed-evidence-task",
+      "sliceId": "reuse-failed-evidence",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/evidence-port.ts",
+        "host/evidence-port.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a reserved crash still rejects with evidence-operation-not-reusable and does not run",
+        "timeout": "a failed replay does not spawn into the same artifact directory",
+        "empty": "a missing file and a zero-byte file both return reused true and an empty string",
+        "boundary": "passed reuse and operation-id-conflict stay, and failureReason stays evidence-cases-failed"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "surface-case-message-task",
+      "sliceId": "surface-case-message",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/quality-checkpoints.ts",
+        "workflow/quality-checkpoints.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["reuse-failed-evidence-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a 600 character case message is truncated to 500 and failureReason stays evidence-cases-failed",
+        "timeout": "the checkpoint still throws TASK_EXECUTION_FAILED when the receipt is not passed",
+        "empty": "a missing case message still throws and leaves caseMessage empty",
+        "boundary": "execution/task-executor.ts and execution/minimal-executor.ts stay unedited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

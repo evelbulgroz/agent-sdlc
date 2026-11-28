@@ -1,0 +1,156 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "measure-spec-prompt",
+      "kind": "vertical",
+      "goal": "Export the spec-critic ceilings and measure the packed spec prompt with the same builder the spec critic uses.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "refuse-before-run",
+      "kind": "vertical",
+      "goal": "check-spec, shell start, and the start command refuse an oversized packed spec prompt before a run directory exists.",
+      "acceptanceCriteria": ["AC-02"],
+      "dependsOn": ["measure-spec-prompt"]
+    },
+    {
+      "sliceId": "reject-overflow-patch",
+      "kind": "vertical",
+      "goal": "A specifier patch that overflows the packed spec prompt throws INPUT_OVERSIZED and leaves the input draft unchanged.",
+      "acceptanceCriteria": ["AC-03"],
+      "dependsOn": ["measure-spec-prompt"]
+    },
+    {
+      "sliceId": "authoring-contract",
+      "kind": "vertical",
+      "goal": "The skill template tells the reader to split before shell start when specPromptPacking.fits is false, without restating the byte count.",
+      "acceptanceCriteria": ["AC-04"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "specifier-pointer",
+      "kind": "vertical",
+      "goal": "The specifier prompt points at specPromptPacking, keeps the missingFields question rule, and the executor passes the run root into the patch check.",
+      "acceptanceCriteria": ["AC-05", "AC-06"],
+      "dependsOn": ["reject-overflow-patch"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "measure-spec-prompt-task",
+      "sliceId": "measure-spec-prompt",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/critic-prompt.ts",
+        "review/spec-prompt-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a 30000-character goal returns fits false and byteCount greater than maxBytes",
+        "timeout": "the measure does not call the governor",
+        "empty": "an empty goal is not measured by this task",
+        "boundary": "the exported ceilings stay 24576 and 1000, and both files stay within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "refuse-before-run-task",
+      "sliceId": "refuse-before-run",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/spec-prompt-start.ts",
+        "cli/commands/maintenance.ts",
+        "cli/shell-driver.ts",
+        "cli/commands/start.ts",
+        "cli/spec-prompt-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["cli"],
+      "generatedOutputs": [],
+      "dependsOn": ["measure-spec-prompt-task"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an oversized complete draft makes check-spec ready false and shell start stop with SPEC_PROMPT_OVERSIZED",
+        "timeout": "the guard throws before createRuntimeDirectory",
+        "empty": "an empty goal omits specPromptPacking and shell start still returns SPEC_INCOMPLETE",
+        "boundary": "shell-driver.ts only calls the helper, and every file in this task stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "reject-overflow-patch-task",
+      "sliceId": "reject-overflow-patch",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/specification.ts",
+        "workflow/spec-prompt-patch.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["measure-spec-prompt-task"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a patch that sets a 30000-character goal throws INPUT_OVERSIZED and the input goal stays unchanged",
+        "timeout": "a short replacement goal returns the revised draft",
+        "empty": "the omitted root uses the engine repository root",
+        "boundary": "specification.ts stays within 500 lines and 20480 bytes and does not grow a second packer"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "authoring-contract-task",
+      "sliceId": "authoring-contract",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/spec-authoring-contract.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the template names specPromptPacking.fits and tells the reader to split before shell start",
+        "timeout": "the template still tells the reader to run check-spec",
+        "empty": "the template does not contain the digits 24576",
+        "boundary": "host-only rules stay allowed in the host copy, and both files stay within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "specifier-pointer-task",
+      "sliceId": "specifier-pointer",
+      "targetPackage": "roles",
+      "authoredPaths": [
+        "roles/defaults/protocol/specifier.md",
+        "roles/role-executor.ts",
+        "roles/spec-authoring-pointer.spec.mjs"
+      ],
+      "pathPrefixes": ["roles"],
+      "generatedOutputs": [],
+      "dependsOn": ["reject-overflow-patch-task"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a patch instruction that omits specPromptPacking is not a success",
+        "timeout": "questions still only target completeness.missingFields",
+        "empty": "the executor passes runtimeStore rootDir into validateProposalCompatibility",
+        "boundary": "specifier.md does not contain the digits 24576, and every file in this task stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
