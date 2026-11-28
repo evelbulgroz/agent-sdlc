@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import {
 	AdapterRegistrationSchema, EvidenceRequestSchema, EvidenceReportSchema,
 	EvidenceReceiptSchema, InvocationRecordSchema, validateEvidenceReportForRequest,
@@ -127,8 +128,10 @@ export async function executeEvidence(
 			throw new Error('evidence-operation-id-conflict');
 		}
 		const completion = reservation.completion;
-		if (previous.status !== 'completed' || !completion ||
-			completion.receipt.status !== 'passed' ||
+		const reusableStatus = (previous.status === 'completed' && completion?.receipt.status === 'passed') ||
+			(previous.status === 'failed' && completion?.receipt.status === 'failed');
+		if (!reusableStatus || !completion ||
+			!['passed', 'failed'].includes(completion.receipt.status) ||
 			completion.receipt.invocationRecordHash !== sha256(previous) ||
 			completion.receipt.requestHash !== requestHash ||
 			completion.receipt.bindingHash !== bindingHash ||
@@ -136,18 +139,35 @@ export async function executeEvidence(
 			throw new Error('evidence-operation-not-reusable');
 		}
 		const receipt = EvidenceReceiptSchema.parse(completion.receipt);
-		const report = EvidenceReportSchema.parse(completion.report);
-		assertQualifiedReport(report);
+		const report = receipt.status === 'passed'
+			? EvidenceReportSchema.parse(completion.report)
+			: completion.report;
+		if (report) assertQualifiedReport(report);
 		assertSource(await context.observeSource(), request, context);
 		verifyEvidenceRegistration(context.worktreeDir, registration);
-		validateEvidenceReportForRequest(report, request, previous);
-		verifyEvidenceArtifacts(context.artifactDirectory, report, registration);
-		if (sha256(report.artifacts) !== receipt.artifactManifestHash ||
-			previous.reportHash !== receipt.reportHash ||
-			previous.artifactManifestHash !== receipt.artifactManifestHash) {
-			throw new Error('evidence-reuse-provenance-mismatch');
+		if (receipt.status === 'passed') {
+			if (!report) throw new Error('evidence-reuse-provenance-mismatch');
+			validateEvidenceReportForRequest(report, request, previous);
+			verifyEvidenceArtifacts(context.artifactDirectory, report, registration);
+			if (sha256(report.artifacts) !== receipt.artifactManifestHash ||
+				previous.reportHash !== receipt.reportHash ||
+				previous.artifactManifestHash !== receipt.artifactManifestHash) {
+				throw new Error('evidence-reuse-provenance-mismatch');
+			}
 		}
-		return { ...completion, report, receipt, reused: true };
+		const messagePath = path.join(context.artifactDirectory, 'failed-case-messages.txt');
+		let failedCaseMessages = '';
+		if (fs.existsSync(messagePath)) {
+			const bytes = fs.readFileSync(messagePath);
+			if (bytes.length > 0) {
+				try {
+					failedCaseMessages = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).slice(0, 500);
+				} catch {
+					failedCaseMessages = '';
+				}
+			}
+		}
+		return { ...completion, report, receipt, reused: true, failedCaseMessages };
 	}
 	let before: EvidenceSourceObservation | null = null;
 	let after: EvidenceSourceObservation | null = null;
@@ -252,6 +272,13 @@ export async function executeEvidence(
 		invocation, receipt, report,
 		observations: { before, after, signal, durationMs: Date.now() - startMs },
 	};
+	const failedCaseMessages = (commandCases ?? [])
+		.filter((item) => item.outcome === 'failed')
+		.map((item) => item.message)
+		.join('\n')
+		.slice(0, 500);
+	fs.writeFileSync(path.join(context.artifactDirectory, 'failed-case-messages.txt'),
+		Buffer.from(failedCaseMessages, 'utf8'));
 	await store.complete(completion);
-	return { ...completion, reused: false };
+	return { ...completion, reused: false, failedCaseMessages };
 }

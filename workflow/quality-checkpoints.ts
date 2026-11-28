@@ -80,10 +80,14 @@ export async function executeCheckpointObligations({
 		});
 		const hash = sha256(result.receipt);
 		receiptHashes.push(hash);
-		if (result.receipt.status !== 'passed') throw new SdlcError('TASK_EXECUTION_FAILED',
-			'Checkpoint obligations did not pass', {
-				operationId, receiptHash: hash, failureReason: result.invocation.failureReason,
-			});
+		if (result.receipt.status !== 'passed') {
+			const caseMessage = result.failedCaseMessages.slice(0, 500);
+			throw new SdlcError('TASK_EXECUTION_FAILED',
+				`Checkpoint obligations did not pass: ${caseMessage}`, {
+					operationId, receiptHash: hash, failureReason: result.invocation.failureReason,
+					caseMessage,
+				});
+		}
 	}
 	return receiptHashes;
 }

@@ -93,4 +93,5 @@ export interface EvidenceCallbacks {
 
 export interface EvidenceExecutionResult extends EvidenceCompletion {
 	reused: boolean;
+	failedCaseMessages: string;
 }

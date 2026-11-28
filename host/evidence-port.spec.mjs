@@ -40,6 +40,95 @@ test('rejects replay of a reserved operation after crash without running again',
 	});
 });
 
+test('@ac AC-01 @case AC-01.1 reuses a failed matching receipt with its case message', async () => {
+	await fixture(async (f) => {
+		run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'Could not load sessions', attempts: 1 }] });
+		const first = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		const second = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(first.receipt.status, 'failed');
+		assert.equal(second.reused, true);
+		assert.equal(second.receipt.status, 'failed');
+		assert.equal(second.failedCaseMessages, 'Could not load sessions');
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('@ac AC-01 @case AC-01.2 differing argv rejects failed replay', async () => {
+	await fixture(async (f) => {
+		run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'Timed out', attempts: 1 }] });
+		await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		f.durable().observedArgv = [...f.registration.argv, '--changed'];
+		await assert.rejects(executeEvidence(f.request, f.registration, f.context, f.spawn, f.store), /operation-id-conflict/);
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('@ac AC-01 @case AC-01.3 failed case messages are written as joined UTF-8 bytes', async () => {
+	await fixture(async (f) => {
+		run(f, { exitCode: 1, cases: [
+			{ identity: 'AC-01.1', outcome: 'failed', message: 'Could not load sessions', attempts: 1 },
+			{ identity: 'AC-01.1', outcome: 'failed', message: 'Timed out', attempts: 1 },
+		] });
+		const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(result.failedCaseMessages, 'Could not load sessions\nTimed out');
+		assert.deepEqual(fs.readFileSync(path.join(f.artifacts, 'failed-case-messages.txt')),
+			Buffer.from('Could not load sessions\nTimed out', 'utf8'));
+	});
+});
+
+test('@ac AC-01 @case AC-01.4 missing failed message file still reuses the completion', async () => {
+	await fixture(async (f) => {
+		run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'Timed out', attempts: 1 }] });
+		await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		fs.rmSync(path.join(f.artifacts, 'failed-case-messages.txt'), { force: true });
+		const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(result.reused, true);
+		assert.equal(result.failedCaseMessages, '');
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('@ac AC-01 @case AC-01.5 zero-byte failed message file still reuses the completion', async () => {
+	await fixture(async (f) => {
+		run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'Timed out', attempts: 1 }] });
+		await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		fs.writeFileSync(path.join(f.artifacts, 'failed-case-messages.txt'), Buffer.alloc(0));
+		const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(result.reused, true);
+		assert.equal(result.failedCaseMessages, '');
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('failed message storage truncates fresh text and preserves decoded text on reuse', async () => {
+		for (const message of ['', 'm'.repeat(600), ' \nTimed out\n ']) {
+			await fixture(async (f) => {
+				run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message, attempts: 1 }] });
+				const first = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+				assert.equal(first.invocation.failureReason, 'evidence-cases-failed');
+				assert.deepEqual(fs.readFileSync(path.join(f.artifacts, 'failed-case-messages.txt')),
+					Buffer.from(message.slice(0, 500)));
+				const second = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+				assert.equal(second.failedCaseMessages, message.slice(0, 500));
+				assert.equal(f.runs(), 1);
+			});
+		}
+});
+
+test('failed reuse tolerates invalid UTF-8 and limits an oversized stored message', async () => {
+		for (const [bytes, expected] of [[Buffer.from([0xff]), ''], [Buffer.from('m'.repeat(600)), 'm'.repeat(500)]]) {
+			await fixture(async (f) => {
+				run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: '', attempts: 1 }] });
+				await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+				fs.writeFileSync(path.join(f.artifacts, 'failed-case-messages.txt'), bytes);
+				const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+				assert.equal(result.reused, true);
+				assert.equal(result.failedCaseMessages, expected);
+				assert.equal(f.runs(), 1);
+			});
+		}
+});
+
 test('unit and browser fixtures synthesize identical report shapes from command case results', async () => {
 	for (const layer of ['unit', 'browser']) {
 		await fixture(async (f) => {
