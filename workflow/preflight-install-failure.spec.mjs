@@ -1,0 +1,96 @@
+import '../testing/use-fixture-monorepo.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
+import { canonicalJson, sha256 } from '../policy/contracts.ts';
+import { makeFixture, createMockExecCli } from '../testing/test-support.mjs';
+import { getHydrationMarkerPath } from './hydration.ts';
+import { executePreflightForSnapshot } from './preflight-gate.ts';
+
+function fixture(t, outputs, installError = null) {
+	const f = makeFixture('preflight-install');
+	const marker = getHydrationMarkerPath(f.runtimeDir);
+	t.after(() => { fs.rmSync(marker, { force: true }); f.close(); });
+	const initial = f.runtime.initialize({ runId: f.runId, goal: 'Check install retry' });
+	const snapshot = {
+		...initial, state: 'VERIFYING_PREFLIGHT', approvedSpecHash: 'a'.repeat(64),
+		targetTreeSha: 'c'.repeat(40), worktreePath: f.runtimeDir, integrationWorktreePath: f.runtimeDir,
+		draftArtifact: f.artifacts.writeJson('draft', { goal: 'Ready', acceptanceCriteria: ['AC-01: Ready'] }),
+	};
+	f.store.saveAuthorization(createDefaultAuthorizationEnvelope({
+		runId: f.runId, approvedSpecHash: snapshot.approvedSpecHash, baseCommitSha: 'b'.repeat(40),
+		allowedPackages: ['services/billing'], allowedPathPrefixes: ['services/billing'],
+	}));
+	f.store.database.prepare('UPDATE runs SET state=?,state_json=?,state_hash=? WHERE run_id=?')
+		.run(snapshot.state, canonicalJson(snapshot), sha256(snapshot), f.runId);
+	fs.writeFileSync(marker, '{}');
+	fs.writeFileSync(path.join(f.runtimeDir, '.hydration-fingerprint.json'), 'old');
+	let verifies = 0, installs = 0;
+	const events = [];
+	const pass = createMockExecCli({ preflightStatus: 'OK' });
+	f.runtime.execCli = (command, args, options) => {
+		if (command === 'pnpm' && args[0] === 'install') {
+			installs++;
+			events.push('install');
+			assert.equal(fs.existsSync(marker), false);
+			assert.equal(fs.existsSync(path.join(f.runtimeDir, '.hydration-fingerprint.json')), false);
+			if (installError) throw installError;
+			fs.mkdirSync(path.join(f.runtimeDir, 'node_modules'), { recursive: true });
+			return '';
+		}
+		if (command === 'pnpm' && args.includes('agent:verify')) {
+			events.push('verify');
+			const output = outputs[verifies++];
+			if (output === 'OK') return pass(command, args, options);
+			throw Object.assign(new Error('verifier failed'), { status: 1, stdout: output, stderr: '' });
+		}
+		return '';
+	};
+	return { ...f, snapshot, events, counts: () => ({ verifies, installs }) };
+}
+
+test('@ac AC-02 @case AC-02.1 missing node_modules reinstalls once and reruns preflight', async t => {
+	const f = fixture(t, ['node_modules missing', 'OK']);
+	const result = await executePreflightForSnapshot(f.runtime, f.snapshot);
+	assert.deepEqual(f.counts(), { verifies: 2, installs: 1 });
+	assert.deepEqual(f.events, ['verify', 'install', 'verify']);
+	assert.ok(!['VERIFICATION_OUTSIDE_AUTHORIZED_SCOPE', 'HYDRATION_FAILED'].includes(result.snapshot.blockedReason));
+});
+
+test('@ac AC-02 @case AC-02.2 repeated missing node_modules blocks as hydration failure', async t => {
+	const f = fixture(t, ['node_modules missing', 'node_modules missing']);
+	const { snapshot } = await executePreflightForSnapshot(f.runtime, f.snapshot);
+	assert.deepEqual(f.counts(), { verifies: 2, installs: 1 });
+	assert.equal(snapshot.state, 'ESCALATED');
+	assert.equal(snapshot.blockedReason, 'HYDRATION_FAILED');
+	assert.equal(snapshot.lastError.code, 'HYDRATION_FAILED');
+	assert.equal(snapshot.lastError.message.includes('busy port'), false);
+});
+
+test('@ac AC-02 @case AC-02.3 EADDRINUSE does not reinstall', async t => {
+	const f = fixture(t, ['Error: listen EADDRINUSE: address already in use :::3000']);
+	const { snapshot } = await executePreflightForSnapshot(f.runtime, f.snapshot);
+	assert.deepEqual(f.counts(), { verifies: 1, installs: 0 });
+	assert.equal(snapshot.blockedReason, 'VERIFICATION_OUTSIDE_AUTHORIZED_SCOPE');
+	assert.equal(fs.existsSync(getHydrationMarkerPath(f.runtimeDir)), true);
+});
+
+test('@ac AC-03 @case AC-03.1 authorized collection failure stays repairable', async t => {
+	const f = fixture(t, ['FAIL: vitest collection-failed services/billing/src/check.spec.ts']);
+	const { snapshot } = await executePreflightForSnapshot(f.runtime, f.snapshot);
+	assert.equal(snapshot.state, 'ESCALATED');
+	assert.equal(snapshot.blockedReason, 'AUTONOMOUS_REPAIR_RETIRED');
+	assert.equal(snapshot.lastError.message.includes('busy port'), false);
+	const blocked = f.store.listEvents(f.runId).filter(event => event.eventType === 'RUN_BLOCKED').at(-1);
+	assert.equal(blocked.payload.failurePacket.classification, 'test_failure');
+	assert.deepEqual(f.counts(), { verifies: 1, installs: 0 });
+});
+
+test('failed install preserves HYDRATION_FAILED without a second verifier call', async t => {
+	const f = fixture(t, ['node_modules missing'], new Error('offline install'));
+	await assert.rejects(executePreflightForSnapshot(f.runtime, f.snapshot), error =>
+		error.code === 'HYDRATION_FAILED' && error.message.includes('offline install') && !error.message.includes('busy port'));
+	assert.deepEqual(f.counts(), { verifies: 1, installs: 1 });
+});

@@ -17,7 +17,7 @@ import { extractSnippets, sanitize, truncateBody } from '@evelbulgroz/model-usag
 
 // A busy port or similar host condition cannot be fixed by editing source.
 const ENVIRONMENT_FAILURE =
-	/EADDRINUSE|port \d+ (?:is )?already in use|collection-failed/i;
+	/EADDRINUSE|port \d+ (?:is )?already in use/i;
 
 export function isEnvironmentFailure(output: unknown): boolean {
 	return ENVIRONMENT_FAILURE.test(String(output ?? ''));

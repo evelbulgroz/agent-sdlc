@@ -28,6 +28,7 @@ import { prepareFinalQualityCheckpoint } from './final-quality-checkpoint.ts';
 import { checkFinalObligationEvidence } from './final-obligation-evidence.ts';
 import { blockQualityCheckpoint } from './quality-interrupt.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
+import { hydrateWorktree, invalidateHydrationMarker } from './hydration.ts';
 
 function boundQualityContext(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
 	if (!snapshot.qualityCheckpointId && !snapshot.qualityCheckpointKind &&
@@ -344,7 +345,7 @@ export async function executePreflightForSnapshot(
 ): Promise<{ snapshot: Readonly<RuntimeState> }> {
 	const auth = getAndValidateAuthorization(runtime, snapshot);
 	const worktreeDir = resolvePreflightWorktree(snapshot);
-	const verifierResult = await executePreflightVerifier({
+	const verify = () => executePreflightVerifier({
 		runId: snapshot.runId,
 		generation: snapshot.activeGeneration ?? 0,
 		worktreeDir,
@@ -360,6 +361,27 @@ export async function executePreflightForSnapshot(
 			artifactStore: runtime.artifactStore, runtimeStore: runtime.runtimeStore, now: () => runtime.now(),
 		}),
 	});
+	let verifierResult = await verify();
+	if (verifierResult.status === 'FAIL' && verifierResult.failurePacket.sanitizedOutput.includes('node_modules missing')) {
+		invalidateHydrationMarker(worktreeDir);
+		await hydrateWorktree({ worktreeDir, allowedPackages: auth.allowedPackages,
+			runner: runtime.execCli, now: runtime.now() });
+		verifierResult = await verify();
+		if (verifierResult.status === 'FAIL' && verifierResult.failurePacket.sanitizedOutput.includes('node_modules missing')) {
+			const next = runtime.transition(snapshot, {
+				to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: `preflight-install-${snapshot.runtimeRevision}`,
+				updates: { blockedReason: 'HYDRATION_FAILED', lastError: {
+					code: 'HYDRATION_FAILED', message: 'Canonical preflight still reports node_modules missing after reinstall',
+				} },
+				payload: { reason: 'HYDRATION_FAILED', failurePacket: verifierResult.failurePacket,
+					failurePacketArtifact: verifierResult.outputArtifact },
+			});
+			await runtime.onBoundary('preflight-install-failure-transition-recorded', {
+				runId: next.runId, runtimeRevision: next.runtimeRevision,
+			});
+			return { snapshot: next };
+		}
+	}
 
 	if (verifierResult.status === 'FAIL') {
 		const qualityContext = qualityContextForCallerFailure(runtime, snapshot);

@@ -58,10 +58,18 @@ test('classifyFailure correctly detects error categories', () => {
 	);
 	assert.equal(
 		classifyFailure('FAIL: vitest collection-failed in test suite loader'),
-		'infrastructure_failure',
+		'test_failure',
 	);
-	assert.equal(isEnvironmentFailure('vitest collection-failed in runner'), true);
+	assert.equal(isEnvironmentFailure('vitest collection-failed in runner'), false);
 	assert.equal(isEnvironmentFailure('AssertionError: expected true to be false'), false);
+});
+
+test('@ac AC-01 @case AC-01.1 collection failure in the loader is a test failure', () => {
+	assert.equal(classifyFailure('FAIL: vitest collection-failed in test suite loader'), 'test_failure');
+});
+
+test('@ac AC-01 @case AC-01.2 collection failure in the runner is not an environment failure', () => {
+	assert.equal(isEnvironmentFailure('vitest collection-failed in runner'), false);
 });
 
 test('preflight failures outside authorized packages are not semantic-repair targets', () => {
