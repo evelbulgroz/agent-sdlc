@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { completeSpecJson, completeSpecMarkdown, runInventory, throwingGovernor } from '../testing/cli-test-support.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { parseArguments } from './arguments.ts';
 import { checkSpecRun } from './commands/maintenance.ts';
 import { runCli } from './cli.ts';
+import { humanResult } from './human-result.ts';
 import { assertSpecPromptFits } from './spec-prompt-start.ts';
 import { shellStart } from './shell-driver.ts';
 import { startRun } from './commands/start.ts';
@@ -47,6 +49,32 @@ test('@ac AC-02 @case AC-02.2 shell refuses oversized packing without calling st
 	assert.equal(result.ready, false);
 	assert.deepEqual(result.continuation, { action: 'stop', reason: 'SPEC_PROMPT_OVERSIZED' });
 	assert.deepEqual(result.specPromptPacking, packing);
+});
+
+test('oversized shell refusal explains packing counts without pretending a run halted', async t => {
+	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-prompt-cli-'));
+	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+	const goalFile = path.join(rootDir, 'goal.json');
+	fs.writeFileSync(goalFile, JSON.stringify(oversized()));
+	const before = runInventory();
+	const cliPath = new URL('./cli.ts', import.meta.url);
+	const outcome = spawnSync(process.execPath,
+		[cliPath.pathname, 'shell', 'start', '--goal-file', goalFile, '--json'],
+		{ cwd: REPOSITORY_ROOT, encoding: 'utf8', timeout: 30000 });
+	assert.equal(outcome.status, 3);
+	const result = JSON.parse(outcome.stdout);
+	assert.equal(result.continuation.reason, 'SPEC_PROMPT_OVERSIZED');
+	assert.equal(result.runId, undefined);
+	assert.equal(outcome.stderr.includes('RUN HALTED'), false);
+	const packing = result.specPromptPacking;
+	const human = humanResult('shell start', result);
+	assert.ok(human.includes('SPEC_PROMPT_OVERSIZED'));
+	assert.ok(human.includes(`${packing.byteCount}/${packing.maxBytes} bytes`));
+	assert.ok(human.includes(`${packing.lineCount}/${packing.maxLines} lines`));
+	assert.ok(human.includes('Split the draft'));
+	assert.ok(humanResult('shell start', { ...result,
+		productObligations: { occupiedCases: [{ remedy: 'Fix occupied case' }] } }).includes('Fix occupied case'));
+	assert.deepEqual(runInventory(), before);
 });
 
 test('@ac AC-02 @case AC-02.3 start guard rejects overflow before governor or run creation', async () => {

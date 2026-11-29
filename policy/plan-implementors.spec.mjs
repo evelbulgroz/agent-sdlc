@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { evaluatePolicyGate } from './policy-gate.ts';
+import { parseTestCitations } from '../execution/ac-citations.ts';
 
 function fixture(t, files, overrides = {}, port = 'export interface LogPort { read(): void }') {
 	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-implementors-'));
@@ -34,18 +35,40 @@ const violations = [
 	['AC-01.6', { 'pkg/src/fake-ports.ts': '// as LogPort\nconst fake = {} as LogPort;' }],
 	['AC-01.7', { 'pkg/src/fake-ports.ts': 'const text = `value ${ {} as LogPort }`;' }],
 ];
-for (const [caseId, files] of violations) {
-	test(`@ac AC-01 @case ${caseId} outside implementors are sorted and rejected before workspace creation`, t => {
-		const f = fixture(t, files);
-		assert.throws(f.run, error => {
-			assert.equal(error.code, 'PLAN_IMPLEMENTORS_OUTSIDE_PREFIXES');
-			assert.deepEqual(error.metadata.paths, Object.keys(files).sort());
-			return true;
-		});
-		assert.equal(fs.existsSync(path.join(f.rootDir, 'worktree')), false);
-		assert.deepEqual(f.task.pathPrefixes, ['pkg/src/port.ts']);
+function rejectsOutsideImplementors(t, caseId) {
+	const files = violations.find(([id]) => id === caseId)?.[1];
+	assert.ok(files);
+	const f = fixture(t, files);
+	assert.throws(f.run, error => {
+		assert.equal(error.code, 'PLAN_IMPLEMENTORS_OUTSIDE_PREFIXES');
+		assert.deepEqual(error.metadata.paths, Object.keys(files).sort());
+		return true;
 	});
+	assert.equal(fs.existsSync(path.join(f.rootDir, 'worktree')), false);
+	assert.deepEqual(f.task.pathPrefixes, ['pkg/src/port.ts']);
 }
+
+test('@ac AC-01 @case AC-01.1 double casts reject outside implementors', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.1'));
+});
+test('@ac AC-01 @case AC-01.2 direct casts reject outside implementors', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.2'));
+});
+test('@ac AC-01 @case AC-01.3 implements clauses reject outside implementors', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.3'));
+});
+test('@ac AC-01 @case AC-01.4 multiple outside implementors are sorted', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.4'));
+});
+test('@ac AC-01 @case AC-01.5 TSX implementors are rejected', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.5'));
+});
+test('@ac AC-01 @case AC-01.6 comments do not hide real implementors', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.6'));
+});
+test('@ac AC-01 @case AC-01.7 template expressions retain real implementors', t => {
+	assert.doesNotThrow(() => rejectsOutsideImplementors(t, 'AC-01.7'));
+});
 
 test('@ac AC-02 @case AC-02.1 authorized implementors pass', t => {
 	const f = fixture(t, { 'pkg/src/fake.ts': 'const fake = {} as LogPort;' }, { pathPrefixes: ['pkg/src'] });
@@ -90,4 +113,28 @@ test('masked interface declarations do not start a scan and identifier boundarie
 	assert.equal(fixture(t, {
 		'pkg/src/not-a-match.ts': 'const a = {} as LogPortExtra; const b = {} as LogPort$; const cas LogPort = 1;',
 	}).run().passed, true);
+});
+
+test('comments inside empty blocks and JSX expressions do not count as implementors', t => {
+	const f = fixture(t, {
+		'pkg/src/notes.ts': 'function demo() {\n // as LogPort\n}\nclass Empty { /* implements LogPort */ }',
+		'pkg/src/Label.tsx': 'const label = <span>{/* as LogPort */}</span>;',
+	});
+	assert.equal(f.run().passed, true);
+});
+
+test('comment masking retains casts in JSX and template expressions and regex literals', t => {
+	for (const source of ['const label = <span>{/* ignored */ value as LogPort}</span>;',
+		'const text = `/* as LogPort */ ${value as LogPort}`;',
+		'const regex = /[/*] as LogPort/;']) {
+		assert.throws(fixture(t, { 'pkg/src/real.tsx': source }).run,
+			error => error.code === 'PLAN_IMPLEMENTORS_OUTSIDE_PREFIXES');
+	}
+});
+
+test('the implementor acceptance tests expose all seven AC-01 cases to static citation discovery', () => {
+	const rows = parseTestCitations(fs.readFileSync(new URL(import.meta.url), 'utf8'), 'policy/plan-implementors.spec.mjs');
+	assert.deepEqual(rows.filter(row => row.acIds.includes('AC-01')).flatMap(row => row.caseIds),
+		['AC-01.1', 'AC-01.2', 'AC-01.3', 'AC-01.4', 'AC-01.5', 'AC-01.6', 'AC-01.7']);
+	assert.ok(rows.filter(row => row.acIds.includes('AC-01')).every(row => row.hasAssertion && !row.noopAssertionsOnly));
 });

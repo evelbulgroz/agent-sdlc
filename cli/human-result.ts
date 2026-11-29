@@ -8,6 +8,7 @@ import { usage } from './arguments.ts';
 
 export interface HumanResultInput extends Record<string, unknown> {
 	ready?: boolean;
+	specPromptPacking?: { fits: boolean; byteCount: number; maxBytes: number; lineCount: number; maxLines: number };
 	missingFields?: readonly string[];
 	productObligations?: {
 		occupiedCases?: ReadonlyArray<{ remedy?: string } | null>;
@@ -240,7 +241,10 @@ export function humanResult(
 	}
 	if (command === 'shell start' && typeof result.ready === 'boolean') {
 		if (!result.ready) {
-			const summary = `shell start: not ready, missing=[${(result.missingFields ?? []).join(', ')}]`;
+			const packing = result.specPromptPacking;
+			const summary = packing?.fits === false
+				? `shell start: SPEC_PROMPT_OVERSIZED (${packing.byteCount}/${packing.maxBytes} bytes, ${packing.lineCount}/${packing.maxLines} lines). Split the draft; no run was created.`
+				: `shell start: not ready, missing=[${(result.missingFields ?? []).join(', ')}]`;
 			const remedies = occupiedRemedies(result);
 			return remedies.length > 0 ? [summary, ...remedies].join('\n') : summary;
 		}

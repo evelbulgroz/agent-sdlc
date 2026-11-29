@@ -126,7 +126,80 @@ test('failed reuse tolerates invalid UTF-8 and limits an oversized stored messag
 				assert.equal(result.failedCaseMessages, expected);
 				assert.equal(f.runs(), 1);
 			});
+
 		}
+});
+
+test('a runner-created message symlink cannot overwrite its target or supply replay text', async () => {
+	await fixture(async f => {
+		const target = path.join(f.root, 'target.txt');
+		fs.writeFileSync(target, 'sentinel');
+		f.behavior.run = async () => {
+			fs.symlinkSync(target, path.join(f.artifacts, 'failed-case-messages.txt'));
+			return { exitCode: 1, reportBytes: f.reportBytes,
+				cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'failure text', attempts: 1 }] };
+		};
+		const first = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(first.receipt.status, 'failed');
+		assert.equal(first.failedCaseMessages, 'failure text');
+		assert.equal(fs.readFileSync(target, 'utf8'), 'sentinel');
+		assert.equal(f.completion().receipt.status, 'failed');
+		const second = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(second.reused, true);
+		assert.equal(second.failedCaseMessages, '');
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('a message-file write failure still publishes the failed completion and allows reuse', async () => {
+	await fixture(async f => {
+		f.behavior.run = async () => {
+			fs.mkdirSync(path.join(f.artifacts, 'failed-case-messages.txt'));
+			return { exitCode: 1, reportBytes: f.reportBytes,
+				cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'failure text', attempts: 1 }] };
+		};
+		const first = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(first.failedCaseMessages, 'failure text');
+		assert.equal(f.completion().receipt.status, 'failed');
+		const second = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(second.reused, true);
+		assert.equal(second.failedCaseMessages, '');
+		assert.equal(f.runs(), 1);
+	});
+});
+
+test('unreadable replay diagnostics do not abort reuse of a failed completion', async t => {
+	await fixture(async f => {
+		run(f, { exitCode: 1, cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'failure text', attempts: 1 }] });
+		await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		const message = path.join(f.artifacts, 'failed-case-messages.txt');
+		const open = fs.openSync;
+		const mocked = t.mock.method(fs, 'openSync', (...args) => {
+			if (args[0] === message) throw Object.assign(new Error('unreadable'), { code: 'EACCES' });
+			return open(...args);
+		});
+		try {
+			const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+			assert.equal(result.reused, true);
+			assert.equal(result.failedCaseMessages, '');
+			assert.equal(f.runs(), 1);
+		} finally { mocked.mock.restore(); }
+	});
+});
+
+test('directory validation failure publishes incomplete evidence without writing through a symlink', async () => {
+	await fixture(async f => {
+		const alias = path.join(f.root, 'artifact-alias');
+		fs.symlinkSync(f.artifacts, alias);
+		f.context.artifactDirectory = alias;
+		f.request.artifactDirectory = alias;
+		const result = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+		assert.equal(result.receipt.status, 'incomplete');
+		assert.equal(result.invocation.failureReason, 'unsafe-directory');
+		assert.equal(f.completion().receipt.status, 'incomplete');
+		assert.equal(f.runs(), 0);
+		assert.equal(fs.existsSync(path.join(f.artifacts, 'failed-case-messages.txt')), false);
+	});
 });
 
 test('unit and browser fixtures synthesize identical report shapes from command case results', async () => {

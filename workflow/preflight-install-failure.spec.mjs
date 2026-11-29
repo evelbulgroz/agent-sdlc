@@ -29,7 +29,7 @@ function fixture(t, outputs, installError = null) {
 	fs.writeFileSync(path.join(f.runtimeDir, '.hydration-fingerprint.json'), 'old');
 	let verifies = 0, installs = 0;
 	const events = [];
-	const pass = createMockExecCli({ preflightStatus: 'OK' });
+	const pass = createMockExecCli({ preflightStatus: 'OK', baseCommitSha: 'b'.repeat(40) });
 	f.runtime.execCli = (command, args, options) => {
 		if (command === 'pnpm' && args[0] === 'install') {
 			installs++;
@@ -93,4 +93,28 @@ test('failed install preserves HYDRATION_FAILED without a second verifier call',
 	await assert.rejects(executePreflightForSnapshot(f.runtime, f.snapshot), error =>
 		error.code === 'HYDRATION_FAILED' && error.message.includes('offline install') && !error.message.includes('busy port'));
 	assert.deepEqual(f.counts(), { verifies: 1, installs: 1 });
+});
+
+test('missing install output mixed with coverage or port errors still retries once', async t => {
+	for (const mixed of ['node_modules missing\ncoverage: FAIL\ncollection-failed',
+		'node_modules missing\nError: listen EADDRINUSE: address already in use :::3000',
+		`node_modules missing\n${'.'.repeat(70000)}\ncoverage: FAIL\ncollection-failed`]) {
+		const f = fixture(t, [mixed, 'OK']);
+		const { snapshot } = await executePreflightForSnapshot(f.runtime, f.snapshot);
+		assert.deepEqual(f.counts(), { verifies: 2, installs: 1 });
+		assert.deepEqual(f.events, ['verify', 'install', 'verify']);
+		assert.ok(snapshot.preflightBindingArtifact);
+	}
+});
+
+test('mixed missing install output on the second verification blocks as hydration failure', async t => {
+	for (const mixed of ['node_modules missing\ncoverage: FAIL\ncollection-failed',
+		'node_modules missing\nError: listen EADDRINUSE: address already in use :::3000']) {
+		const f = fixture(t, ['node_modules missing', mixed]);
+		const { snapshot } = await executePreflightForSnapshot(f.runtime, f.snapshot);
+		assert.deepEqual(f.counts(), { verifies: 2, installs: 1 });
+		assert.equal(snapshot.state, 'ESCALATED');
+		assert.equal(snapshot.blockedReason, 'HYDRATION_FAILED');
+		assert.equal(snapshot.lastError.code, 'HYDRATION_FAILED');
+	}
 });

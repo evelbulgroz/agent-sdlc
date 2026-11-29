@@ -10,6 +10,7 @@ import { sha256 } from '../policy/contracts/primitives.ts';
 import type { CommandRegistration } from '../policy/contracts/quality-evidence-schema.ts';
 import {
 	assertEvidenceDirectory, hashEvidenceBytes, readEvidenceFile,
+	readFailedCaseMessages, writeFailedCaseMessages,
 	verifyEvidenceArtifacts, verifyEvidenceRegistration,
 } from './evidence-files.ts';
 import {
@@ -155,18 +156,7 @@ export async function executeEvidence(
 				throw new Error('evidence-reuse-provenance-mismatch');
 			}
 		}
-		const messagePath = path.join(context.artifactDirectory, 'failed-case-messages.txt');
-		let failedCaseMessages = '';
-		if (fs.existsSync(messagePath)) {
-			const bytes = fs.readFileSync(messagePath);
-			if (bytes.length > 0) {
-				try {
-					failedCaseMessages = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).slice(0, 500);
-				} catch {
-					failedCaseMessages = '';
-				}
-			}
-		}
+		const failedCaseMessages = readFailedCaseMessages(context.artifactDirectory);
 		return { ...completion, report, receipt, reused: true, failedCaseMessages };
 	}
 	let before: EvidenceSourceObservation | null = null;
@@ -277,8 +267,7 @@ export async function executeEvidence(
 		.map((item) => item.message)
 		.join('\n')
 		.slice(0, 500);
-	fs.writeFileSync(path.join(context.artifactDirectory, 'failed-case-messages.txt'),
-		Buffer.from(failedCaseMessages, 'utf8'));
+	writeFailedCaseMessages(context.artifactDirectory, failedCaseMessages);
 	await store.complete(completion);
 	return { ...completion, reused: false, failedCaseMessages };
 }

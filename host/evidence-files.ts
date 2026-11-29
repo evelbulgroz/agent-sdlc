@@ -53,6 +53,32 @@ export function verifyEvidenceRegistration(root: string, registration: AdapterRe
 	verifyCommandRegistration(root, registration);
 }
 
+export function readFailedCaseMessages(directory: string): string {
+	try {
+		const bytes = readEvidenceFile(directory, 'failed-case-messages.txt', Number.MAX_SAFE_INTEGER);
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).slice(0, 500);
+	} catch {
+		return '';
+	}
+}
+
+export function writeFailedCaseMessages(directory: string, messages: string): void {
+	try {
+		assertEvidenceDirectory(directory);
+		const file = path.join(directory, 'failed-case-messages.txt');
+		const descriptor = fs.openSync(file,
+			fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+		try {
+			if (fs.realpathSync.native(file) !== file) throw new Error('unsafe-file-path');
+			fs.writeFileSync(descriptor, Buffer.from(messages, 'utf8'));
+		} finally {
+			fs.closeSync(descriptor);
+		}
+	} catch {
+		// Optional diagnostics must not suppress durable evidence completion.
+	}
+}
+
 export function verifyEvidenceArtifacts(
 	directory: string,
 	report: EvidenceReport,

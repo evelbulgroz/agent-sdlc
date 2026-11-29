@@ -45,7 +45,7 @@ function maskNonCode(text: string, filePath: string): string {
 			ts.SyntaxKind.JsxText].includes(node.kind)) {
 			mask(node.getStart(source), node.end);
 		}
-		ts.forEachChild(node, visit);
+		for (const child of node.getChildren(source)) visit(child);
 	};
 	visit(source);
 	return characters.join('');

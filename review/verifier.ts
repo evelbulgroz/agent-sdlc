@@ -36,6 +36,8 @@ export interface PreflightFailResult {
 	status: 'FAIL';
 	exitCode: number;
 	failurePacket: Readonly<FailurePacketRecord>;
+	/** Full redacted output for control predicates, before snippet selection or artifact capping. */
+	sanitizedOutput: string;
 	outputArtifact: string | null;
 	/** Sanitized, size-capped full verifier output; the failure packet keeps only snippets. */
 	rawOutputArtifact?: string | null;
@@ -98,16 +100,18 @@ function failResult({
 	integrationDiagnostics?: Record<string, unknown> | null;
 }): PreflightFailResult {
 	const rawText = typeof rawOutput === 'string' ? rawOutput : '';
+	const sanitizedOutput = sanitize(rawOutput ?? failurePacket.sanitizedOutput);
 	return {
 		status: 'FAIL',
 		exitCode,
 		failurePacket,
+		sanitizedOutput,
 		outputArtifact: artifactStore ? artifactStore.writeJson('failure-packet', failurePacket) : null,
 		rawOutputArtifact:
 			artifactStore && rawText.length > 0
 				? artifactStore.writeJson('failure-raw-output', {
 						failedCommand: failurePacket.failedCommand,
-						output: sanitize(rawText).slice(-RAW_OUTPUT_CAP),
+						output: sanitizedOutput.slice(-RAW_OUTPUT_CAP),
 					})
 				: null,
 		...(repairable !== undefined ? { repairable } : {}),
@@ -163,7 +167,7 @@ async function runPreflightAndBind({
 			targetPaths,
 			baseCommitSha,
 		});
-		return failResult({ artifactStore, failurePacket, exitCode: 1 });
+		return failResult({ artifactStore, failurePacket, exitCode: 1, rawOutput: prepared.output });
 	}
 	const outcome = await runHostVerify({
 		worktreeDir,

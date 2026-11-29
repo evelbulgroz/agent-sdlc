@@ -149,7 +149,7 @@ async function main(): Promise<void> {
 	if (!outcome.result.ok) process.stderr.write(`${outcome.human}\n`);
 	const continuation = outcome.result?.continuation as { reason?: string } | undefined;
 	if (
-		outcome.exitCode === 3 ||
+		(outcome.exitCode === 3 && typeof outcome.result?.runId === 'string') ||
 		continuation?.reason === 'HALTED' ||
 		outcome.result?.state === 'HALTED'
 	) {

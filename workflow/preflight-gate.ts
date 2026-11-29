@@ -362,12 +362,12 @@ export async function executePreflightForSnapshot(
 		}),
 	});
 	let verifierResult = await verify();
-	if (verifierResult.status === 'FAIL' && verifierResult.failurePacket.sanitizedOutput.includes('node_modules missing')) {
+	if (verifierResult.status === 'FAIL' && verifierResult.sanitizedOutput.includes('node_modules missing')) {
 		invalidateHydrationMarker(worktreeDir);
 		await hydrateWorktree({ worktreeDir, allowedPackages: auth.allowedPackages,
 			runner: runtime.execCli, now: runtime.now() });
 		verifierResult = await verify();
-		if (verifierResult.status === 'FAIL' && verifierResult.failurePacket.sanitizedOutput.includes('node_modules missing')) {
+		if (verifierResult.status === 'FAIL' && verifierResult.sanitizedOutput.includes('node_modules missing')) {
 			const next = runtime.transition(snapshot, {
 				to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: `preflight-install-${snapshot.runtimeRevision}`,
 				updates: { blockedReason: 'HYDRATION_FAILED', lastError: {
