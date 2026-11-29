@@ -95,7 +95,7 @@ test('failed install preserves HYDRATION_FAILED without a second verifier call',
 	assert.deepEqual(f.counts(), { verifies: 1, installs: 1 });
 });
 
-test('missing install output mixed with coverage or port errors still retries once', async t => {
+test('@ac AC-02 @case AC-02.1 missing install output mixed with coverage or port errors still retries once', async t => {
 	for (const mixed of ['node_modules missing\ncoverage: FAIL\ncollection-failed',
 		'node_modules missing\nError: listen EADDRINUSE: address already in use :::3000',
 		`node_modules missing\n${'.'.repeat(70000)}\ncoverage: FAIL\ncollection-failed`]) {
@@ -107,7 +107,7 @@ test('missing install output mixed with coverage or port errors still retries on
 	}
 });
 
-test('mixed missing install output on the second verification blocks as hydration failure', async t => {
+test('@ac AC-02 @case AC-02.2 mixed missing install output on the second verification blocks as hydration failure', async t => {
 	for (const mixed of ['node_modules missing\ncoverage: FAIL\ncollection-failed',
 		'node_modules missing\nError: listen EADDRINUSE: address already in use :::3000']) {
 		const f = fixture(t, ['node_modules missing', mixed]);

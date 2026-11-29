@@ -51,7 +51,7 @@ test('@ac AC-02 @case AC-02.2 shell refuses oversized packing without calling st
 	assert.deepEqual(result.specPromptPacking, packing);
 });
 
-test('oversized shell refusal explains packing counts without pretending a run halted', async t => {
+test('@ac AC-02 @case AC-02.2 oversized shell refusal explains packing counts without pretending a run halted', async t => {
 	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-prompt-cli-'));
 	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 	const goalFile = path.join(rootDir, 'goal.json');

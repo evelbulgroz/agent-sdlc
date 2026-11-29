@@ -130,6 +130,32 @@ test('failed reuse tolerates invalid UTF-8 and limits an oversized stored messag
 		}
 });
 
+test('@ac AC-01 @case AC-01.1 planted regular message files are replaced without modifying hard-link targets', async () => {
+	for (const hardLinked of [false, true]) {
+		await fixture(async f => {
+			const messageFile = path.join(f.artifacts, 'failed-case-messages.txt');
+			const target = path.join(f.root, 'target.txt');
+			fs.writeFileSync(target, 'PLANTED BY COMMAND');
+			f.behavior.run = async () => {
+				if (hardLinked) fs.linkSync(target, messageFile);
+				else fs.writeFileSync(messageFile, 'PLANTED BY COMMAND');
+				return { exitCode: 1, reportBytes: f.reportBytes,
+					cases: [{ identity: 'AC-01.1', outcome: 'failed', message: 'Could not load sessions', attempts: 1 }] };
+			};
+			const first = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+			assert.equal(first.failedCaseMessages, 'Could not load sessions');
+			assert.equal(first.receipt.status, 'failed');
+			assert.equal(fs.readFileSync(messageFile, 'utf8'), 'Could not load sessions');
+			assert.equal(fs.readFileSync(target, 'utf8'), 'PLANTED BY COMMAND');
+			assert.equal(f.completion().receipt.status, 'failed');
+			const replay = await executeEvidence(f.request, f.registration, f.context, f.spawn, f.store);
+			assert.equal(replay.reused, true);
+			assert.equal(replay.failedCaseMessages, 'Could not load sessions');
+			assert.equal(f.runs(), 1);
+		});
+	}
+});
+
 test('a runner-created message symlink cannot overwrite its target or supply replay text', async () => {
 	await fixture(async f => {
 		const target = path.join(f.root, 'target.txt');

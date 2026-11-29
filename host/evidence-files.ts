@@ -66,6 +66,9 @@ export function writeFailedCaseMessages(directory: string, messages: string): vo
 	try {
 		assertEvidenceDirectory(directory);
 		const file = path.join(directory, 'failed-case-messages.txt');
+		const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+		// Replace the entry, never an untrusted inode that may be hard-linked elsewhere.
+		if (existing?.isFile()) fs.unlinkSync(file);
 		const descriptor = fs.openSync(file,
 			fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
 		try {
