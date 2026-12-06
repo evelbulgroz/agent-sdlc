@@ -136,7 +136,8 @@ export function casesFromReport({ registration, selected, code, reportBytes, req
 	const rows = parseReport(registration.reportFormat, reportBytes.toString('utf8'));
 	if (registration.caseIdentity === 'case-file-criterion') {
 		if (!request) throw new Error('invalid-evidence');
-		return selectSourceCases({ rows, selected: selectedSourceCaseIdentities(request), exitCode: code, retries: registration.retries });
+		return selectSourceCases({ rows, selected: selectedSourceCaseIdentities(request), exitCode: code,
+			retries: registration.retries, obligations: request.obligations });
 	}
 	return selectCases({ rows, selected, exitCode: code, retries: registration.retries });
 }

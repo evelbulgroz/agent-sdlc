@@ -27,6 +27,7 @@ import { mergeQualityReply } from './quality-reply.ts';
 import { priorTaskFlags } from '../workflow/prior-task-tree.ts';
 import { assertStartSiblings } from './shell-start-files.ts';
 import { specPromptStartRefusal } from './spec-prompt-start.ts';
+import { sourceMismatchStatus } from './source-mismatch-status.ts';
 
 const MAX_GOAL_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_RESPONSE_FILE_BYTES = 262144;
@@ -454,6 +455,7 @@ export async function shellWatch({
 				streams?.stderr?.write?.(
 					`\x07⚠️  [shell watch] Run '${validRunId}' HALTED: ${status.blockedReason ?? continuation.reason}\n`,
 				);
+				for (const diagnosis of sourceMismatchStatus(status)) streams?.stderr?.write?.(`source mismatch: ${diagnosis}\n`);
 			}
 			return status;
 		}

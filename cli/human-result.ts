@@ -5,6 +5,7 @@ import {
 import { REPOSITORY_ROOT, stateDirRelative } from '../persistence/run-paths.ts';
 import { readFleetFrictionSummary } from '../workflow/fleet.ts';
 import { usage } from './arguments.ts';
+import { sourceMismatchStatus } from './source-mismatch-status.ts';
 
 export interface HumanResultInput extends Record<string, unknown> {
 	ready?: boolean;
@@ -461,5 +462,6 @@ export function humanResult(
 	if (result.continuation?.action) {
 		lines.push(`continuation: ${result.continuation.action} (${result.continuation.reason})`);
 	}
+	for (const diagnosis of sourceMismatchStatus(resultInput)) lines.push(`source mismatch: ${diagnosis}`);
 	return lines.join('\n');
 }

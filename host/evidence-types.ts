@@ -6,6 +6,7 @@ import type { CommandRegistration } from '../policy/contracts/quality-evidence-s
 import type { EvidenceRequest } from '../policy/contracts/quality-schema.ts';
 import type { CommandCaseResult } from './command-evidence.ts';
 import type { RunAuthorizationRecord } from '../policy/contracts/run-authorization-schema.ts';
+import type { SourceMismatchDiagnostic } from '../policy/source-mismatch-diagnostic.ts';
 
 export interface EvidenceSourceObservation {
 	treeSha: string;
@@ -73,17 +74,20 @@ export interface EvidenceRecordStore {
 }
 
 /** Runs a command registration (outside the engine child) and returns the engine-parsed case results. */
+export interface CommandRunResult {
+	exitCode: number | null;
+	cases: CommandCaseResult[];
+	reportBytes: Buffer;
+	failureReason?: string | null;
+	sourceMismatch?: SourceMismatchDiagnostic;
+}
+
 export type CommandRunner = (
 	registration: CommandRegistration,
 	request: EvidenceRequest,
 	worktreeDir: string,
 	context?: Pick<EvidenceInvocationContext, 'priorReportPath'>,
-) => Promise<{
-	exitCode: number | null;
-	cases: CommandCaseResult[];
-	reportBytes: Buffer;
-	failureReason?: string | null;
-}>;
+) => Promise<CommandRunResult>;
 
 export interface EvidenceCallbacks {
 	runCommand?: CommandRunner;

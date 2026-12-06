@@ -52,7 +52,7 @@ export function projectTasks(
 					taskRec.failureMetadata ??
 					(lastErrMeta?.taskId === task.taskId
 						? lastErrMeta
-						: (task.status === 'blocked' || task.status === 'failed') && lastErrMeta
+						: (task.status === 'blocked' || task.status === 'failed') && lastErrMeta && !lastErrMeta.taskId
 							? lastErrMeta
 							: null);
 				return {

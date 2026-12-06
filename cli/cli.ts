@@ -18,6 +18,7 @@ import {
 import { maybePromptLearningDebt } from './commands/skills.ts';
 import { humanResult } from './human-result.ts';
 import { clearProgressSink, installProgressSink } from './progress.ts';
+import { sourceMismatchStatus } from './source-mismatch-status.ts';
 import type { CliStreams, RunCliFn, RunCliOutcome } from './shell-driver.ts';
 
 export { humanResult } from './human-result.ts';
@@ -161,6 +162,9 @@ async function main(): Promise<void> {
 				'HALTED'
 			}).\n`,
 		);
+		for (const diagnosis of sourceMismatchStatus(outcome.result)) {
+			process.stderr.write(`source mismatch: ${diagnosis}\n`);
+		}
 	}
 	process.exitCode = outcome.exitCode;
 

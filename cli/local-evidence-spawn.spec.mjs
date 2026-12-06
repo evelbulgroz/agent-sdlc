@@ -122,6 +122,33 @@ process.exit(1);
 	}
 });
 
+test('@ac AC-03 @case AC-03.2 fresh and recorded mismatches retain details and contradictory recorded exits do not rewrite', async () => {
+	const junit = '<testsuite><testcase file="pkg/other.spec.ts" name="@ac AC-01 @case AC-01.1"/></testsuite>';
+	const root = layout(`import fs from 'node:fs';
+const count = new URL('./count.txt', import.meta.url);
+fs.writeFileSync(count, String(Number(fs.existsSync(count) ? fs.readFileSync(count, 'utf8') : 0) + 1));
+fs.writeFileSync(process.argv[2], ${JSON.stringify(junit)});
+process.exit(1);`);
+	try {
+		const spawn = createLocalEvidenceSpawn();
+		const reg = registration(root, 'write-junit.mjs', { caseIdentity: 'case-file-criterion' });
+		const request = { obligations: [{ obligationId: 'obligation-1', caseId: 'AC-01.1',
+			criterionId: 'AC-01', testCases: [{ file: 'pkg/widget.spec.ts', caseKey: 'month' }] }] };
+		const fresh = await spawn.runCommand(reg, request, root);
+		assert.equal(fresh.failureReason, 'REPORT_SOURCE_MISMATCH');
+		assert.equal(fs.readFileSync(path.join(root, 'pkg/count.txt'), 'utf8'), '1');
+		fs.writeFileSync(path.join(root, 'pkg/report.xml'), junit);
+		const recorded = await spawn.runCommand(reg, request, root, { priorReportPath: 'pkg/report.xml' });
+		assert.deepEqual(recorded.sourceMismatch, fresh.sourceMismatch);
+		fs.writeFileSync(path.join(root, 'pkg/report.xml'), junit.replace('/>', '><failure/></testcase>'));
+		const contradiction = await spawn.runCommand(reg, request, root, { priorReportPath: 'pkg/report.xml' });
+		assert.equal(contradiction.failureReason, 'REPORT_EXIT_CONTRADICTION');
+		assert.equal(contradiction.sourceMismatch, undefined);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('local evidence spawn does not score a retried exit against the previous report', async () => {
 	const root = layout(`import fs from 'node:fs';
 const countPath = new URL('./count.txt', import.meta.url);

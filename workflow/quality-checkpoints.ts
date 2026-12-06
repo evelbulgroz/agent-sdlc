@@ -9,6 +9,7 @@ import { liveRunRoot } from '../persistence/run-paths.ts';
 import type { TaskQualityHooks, ExecutableTask } from '../execution/task-executor.ts';
 import { eligibleParentTasks, type ClosurePlan } from '../execution/eligible-closure.ts';
 import { sha256 } from '../policy/contracts/primitives.ts';
+import { formatSourceMismatch } from '../policy/source-mismatch-diagnostic.ts';
 import type { CandidateBinding, Obligation, AdapterRegistration, TaskRevision, QualityPolicy } from '../policy/contracts/quality-schema.ts';
 import type { TaskPlan, RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
@@ -82,10 +83,13 @@ export async function executeCheckpointObligations({
 		receiptHashes.push(hash);
 		if (result.receipt.status !== 'passed') {
 			const caseMessage = result.failedCaseMessages.slice(0, 500);
+			const sourceMismatch = result.invocation.sourceMismatch;
+			const message = sourceMismatch ? formatSourceMismatch(sourceMismatch) : caseMessage;
 			throw new SdlcError('TASK_EXECUTION_FAILED',
-				`Checkpoint obligations did not pass: ${caseMessage}`, {
-					operationId, receiptHash: hash, failureReason: result.invocation.failureReason,
-					caseMessage,
+				`Checkpoint obligations did not pass: ${message}`, {
+					operationId, receiptHash: hash, checkpointId: binding.checkpointId, candidateTreeSha: binding.treeSha,
+					failureReason: result.invocation.failureReason,
+					caseMessage, ...(sourceMismatch ? { sourceMismatch } : {}),
 				});
 		}
 	}

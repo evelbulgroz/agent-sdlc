@@ -57,7 +57,40 @@ test('source selection rejects wrong-file, wrong-criterion, missing-file and amb
 	}), /invalid-evidence/);
 });
 
-test('source selection preserves missing, skipped, failed and error outcomes', () => {
+test('@ac AC-01 @case AC-01.1 wrong-file rejection identifies the frozen obligation and observed source', () => {
+	assert.throws(() => select(leaf(source('pkg/src/other.spec.mjs')), [source()], 0, {
+		request: { obligations: [{ obligationId: 'obligation-1', caseId: 'AC-03.1',
+			criterionId: 'AC-03', testCases: [{ file: 'pkg/src/bundle-time.spec.mjs', caseKey: 'leaf' }] }] },
+	}), (error) => {
+		assert.equal(error.code, 'REPORT_SOURCE_MISMATCH');
+		assert.equal(error.sourceMismatch.mismatches[0].obligationId, 'obligation-1');
+		assert.equal(error.sourceMismatch.mismatches[0].file, 'pkg/src/bundle-time.spec.mjs');
+		assert.equal(error.sourceMismatch.mismatches[0].candidates[0].file, 'pkg/src/other.spec.mjs');
+		return true;
+	});
+});
+
+test('@ac AC-01 @case AC-01.2 wrong criterion is retained without accepting the row', () => {
+	assert.throws(() => select(leaf(source(undefined, 'AC-04')), [source()], 0, {
+		request: { obligations: [{ obligationId: 'obligation-1', caseId: 'AC-03.1',
+			criterionId: 'AC-03', testCases: [{ file: 'pkg/src/bundle-time.spec.mjs', caseKey: 'leaf' }] }] },
+	}), error => {
+		assert.equal(error.code, 'REPORT_SOURCE_MISMATCH');
+		assert.equal(error.sourceMismatch.mismatches[0].criterionId, 'AC-03');
+		assert.deepEqual(error.sourceMismatch.mismatches[0].candidates[0].criterionIds, ['AC-04']);
+		return true;
+	});
+});
+
+test('@ac AC-07 @case AC-07.2 mixed mismatch and duplicate keep selected-tuple order', () => {
+	const missing = source('pkg/src/expected.spec.mjs', 'AC-03', 'AC-03.1');
+	const duplicate = source('pkg/src/duplicate.spec.mjs', 'AC-04', 'AC-04.1');
+	const body = leaf(source('pkg/src/other.spec.mjs')) + leaf(duplicate) + leaf(duplicate);
+	throwsCode(() => select(body, [missing, duplicate]), 'REPORT_SOURCE_MISMATCH');
+	throwsCode(() => select(body, [duplicate, missing]), 'REPORT_DUPLICATE_IDENTITY');
+});
+
+test('@ac AC-07 @case AC-07.1 source selection preserves missing, skipped, failed and error outcomes', () => {
 	const [absent] = select(leaf(source(undefined, 'AC-04', 'AC-04.1')));
 	assert.equal(absent.outcome, 'not-run');
 	assert.equal(absent.attempts, 0);

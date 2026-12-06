@@ -60,6 +60,10 @@ authorized infrastructure retry needs a fresh charged operation with `retryOf`.
 Task, slice and final callers retain checkpoint scheduling and QA responsibility:
 only a `passed` receipt discharges the requested obligations. This API provides no
 host adapter discovery, framework parsing, preparation bypass, or execution approval.
+Source-identity mismatches reject the evidence with `REPORT_SOURCE_MISMATCH`.
+Validated, bounded expected-versus-observed details accompany the failed invocation
+and checkpoint feedback, including the final failed attempt. They are separate from
+assertion failure messages, do not credit another source, and do not add retries.
 Offline qualification shapes are exercised in `host/evidence-port.spec.mjs`; no
 real host adapters or browser dependencies are installed by the engine.
 

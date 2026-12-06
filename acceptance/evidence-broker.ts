@@ -5,6 +5,7 @@ import { PassThrough, Writable } from 'node:stream';
 import os from 'node:os';
 import { fail } from './primitives.ts';
 import { casesFromReport, runCommandInSandbox } from './command-evidence.ts';
+import { EvidenceReportError } from './report-formats.ts';
 import type { RemoteExperimentLedger } from './experiment-broker.ts';
 import type { EvidenceBrokerRequest, EvidenceBrokerResult } from './experiment-types.ts';
 import type { AcceptanceConfig } from './types.ts';
@@ -97,7 +98,15 @@ export function brokerCommandRunner(ledger: RemoteExperimentLedger, runId: strin
     if (result.reason) return { exitCode: null, cases: [], reportBytes: Buffer.alloc(0), failureReason: result.reason };
     const reportBytes = Buffer.from(result.stdout, 'base64');
     const selected = [...new Set(request.obligations.map((obligation) => obligation.caseId))] as string[];
-    return { exitCode: result.code, reportBytes,
-      cases: casesFromReport({ registration, selected, code: result.code, reportBytes, request }) };
+    try {
+      return { exitCode: result.code, reportBytes,
+        cases: casesFromReport({ registration, selected, code: result.code, reportBytes, request }) };
+    } catch (error) {
+      if (error instanceof EvidenceReportError && error.code === 'REPORT_SOURCE_MISMATCH') {
+        error.reportBytes = reportBytes;
+        error.reportExitCode = result.code;
+      }
+      throw error;
+    }
   };
 }

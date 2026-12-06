@@ -1,6 +1,44 @@
 import { z } from 'zod';
 import { Capability, CaseIdentity, Hash, Id, Layer, NonNegativeInt, Outcome, PosInt, RelPath, Time, Tree, UniqueStrings, QUALITY_RECORD_SCHEMA_VERSION } from './quality-primitives.ts';
-import { RUN_ID_PATTERN } from './primitives.ts';
+import { canonicalJson, RUN_ID_PATTERN } from './primitives.ts';
+
+export const MAX_SOURCE_MISMATCH_DIAGNOSTIC_BYTES = 4096;
+const SafeFile = RelPath.refine((value) => !/[\u0000-\u001f\u007f-\u009f]/.test(value));
+const Criterion = z.string().regex(/^AC-\d{2,}$/);
+const Case = z.string().regex(/^AC-\d{2,}\.\d+$/);
+const Problem = z.enum(['FILE_MISSING', 'FILE_INVALID', 'CRITERION_MISSING', 'CRITERION_AMBIGUOUS', 'CASE_AMBIGUOUS']);
+const sortedUnique = (values: readonly string[]): boolean =>
+	values.every((value, index) => index === 0 || Buffer.compare(Buffer.from(values[index - 1]), Buffer.from(value)) < 0);
+const Candidate = z.strictObject({
+	file: SafeFile.optional(),
+	criterionIds: z.array(Criterion),
+	caseIds: z.array(Case).min(1),
+	problems: z.array(Problem).max(5),
+}).superRefine((candidate, ctx) => {
+	const problems = new Set(candidate.problems);
+	if (!sortedUnique(candidate.criterionIds) || !sortedUnique(candidate.caseIds) || !sortedUnique(candidate.problems) ||
+		(candidate.file !== undefined && (problems.has('FILE_MISSING') || problems.has('FILE_INVALID'))) ||
+		(candidate.file === undefined && Number(problems.has('FILE_MISSING')) + Number(problems.has('FILE_INVALID')) !== 1) ||
+		problems.has('CRITERION_MISSING') !== (candidate.criterionIds.length === 0) ||
+		problems.has('CRITERION_AMBIGUOUS') !== (candidate.criterionIds.length > 1) ||
+		(candidate.caseIds.length > 1 && !problems.has('CASE_AMBIGUOUS'))) {
+		ctx.addIssue({ code: 'custom', message: 'invalid observed source candidate' });
+	}
+});
+const Mismatch = z.strictObject({
+	file: SafeFile, criterionId: Criterion, caseId: Case, obligationId: Id,
+	candidates: z.array(Candidate).min(1).max(8), omittedCandidates: NonNegativeInt,
+});
+export const SourceMismatchDiagnosticSchema = z.strictObject({
+	code: z.literal('REPORT_SOURCE_MISMATCH'),
+	mismatches: z.array(Mismatch).max(16),
+	omittedMismatches: NonNegativeInt,
+}).superRefine((diagnostic, ctx) => {
+	if (Buffer.byteLength(canonicalJson(diagnostic), 'utf8') > MAX_SOURCE_MISMATCH_DIAGNOSTIC_BYTES) {
+		ctx.addIssue({ code: 'custom', message: 'source mismatch diagnostic exceeds byte limit' });
+	}
+});
+export type SourceMismatchDiagnostic = z.infer<typeof SourceMismatchDiagnosticSchema>;
 
 export const EvidenceAdapterProfileSchema = z.strictObject({
 	profileId: Id,
@@ -218,7 +256,11 @@ export const InvocationRecordSchema = z.strictObject({
 	status: z.enum(['reserved', 'running', 'completed', 'failed', 'interrupted']),
 	retryOf: Id.nullable(),
 	failureReason: z.string().trim().min(1).nullable(),
+	sourceMismatch: SourceMismatchDiagnosticSchema.optional(),
 }).superRefine((record, ctx) => {
+	if (record.sourceMismatch && (record.failureReason !== 'REPORT_SOURCE_MISMATCH' || record.status !== 'failed')) {
+		ctx.addIssue({ code: 'custom', path: ['sourceMismatch'], message: 'source mismatch requires a failed mismatch invocation' });
+	}
 	if (record.status === 'completed' && (!record.finishedAt || record.exitCode !== 0 || !record.reportHash || !record.artifactManifestHash)) {
 		ctx.addIssue({ code: 'custom', message: 'completed invocation requires finish time, zero exit code, and report/artifact hashes' });
 	}

@@ -3,6 +3,7 @@ import type { MinimalPromptInput } from './minimal-prompt.ts';
 import type { CompletionValidatorFn, VerificationRuntimeStoreLike } from './minimal-verification.ts';
 import type { CommandExecFn } from './tool-commands.ts';
 import type { RunPreparationResult } from './verification-preparation.ts';
+import type { CheckpointFailure } from './minimal-executor-helpers.ts';
 
 export interface LoadedImplementerRole {
 	readonly role: {
@@ -70,6 +71,7 @@ export interface MinimalExecuteResult {
 	readonly failureReason: string | null;
 	readonly attempts: number;
 	readonly lastSummary?: string;
+	readonly checkpointFailure?: CheckpointFailure;
 }
 
 export interface AuditState {

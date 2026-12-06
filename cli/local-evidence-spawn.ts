@@ -5,9 +5,10 @@ import path from 'node:path';
 import { casesFromReport } from '../acceptance/command-evidence.ts';
 import { parseReport, prepareReportDirectory, readReportFile, EvidenceReportError, type CaseResult } from '../acceptance/report-formats.ts';
 import { selectedSourceCaseIdentities, structuralIdentityFailure } from '../acceptance/source-case-selection.ts';
+import { buildSourceMismatchDiagnostic } from '../acceptance/source-mismatch-diagnostic.ts';
 import { selectedCaseIdentities, substituteArgv, verifyCommandRegistration } from '../host/command-evidence.ts';
 import type { CommandCaseResult } from '../host/command-evidence.ts';
-import type { CommandRunner, EvidenceSpawn } from '../host/evidence-types.ts';
+import type { CommandRunner, CommandRunResult, EvidenceSpawn } from '../host/evidence-types.ts';
 import type { CommandRegistration, EvidenceRequest } from '../policy/contracts/quality-evidence-schema.ts';
 
 const EXTENSIONS = { junit: 'xml', 'case-report': 'json' } as const;
@@ -69,7 +70,7 @@ function scoreRecordedReport(
 	worktreeDir: string,
 	relativePath: string,
 	selected: readonly string[],
-): Promise<{ exitCode: number | null; cases: CommandCaseResult[]; reportBytes: Buffer; failureReason?: string | null }> {
+): Promise<CommandRunResult> {
 	const full = containedReport(worktreeDir, relativePath);
 	if (!full) return Promise.resolve({ exitCode: null, cases: [], reportBytes: Buffer.alloc(0), failureReason: 'invalid-evidence' });
 	let reportBytes: Buffer;
@@ -82,7 +83,7 @@ function scoreRecordedReport(
 		const cases = commandCases(casesFromReport({ registration, selected, code: 0, reportBytes, request }));
 		return Promise.resolve({ exitCode: 0, cases, reportBytes });
 	} catch (error: unknown) {
-		return Promise.resolve({ exitCode: 0, cases: [], reportBytes, failureReason: typedReportFailure(error) });
+		return Promise.resolve({ exitCode: 0, cases: [], reportBytes, ...typedReportFailure(error) });
 	}
 }
 
@@ -99,26 +100,32 @@ const runCommand: CommandRunner = async (registration, request, worktreeDir, con
 		// A duplicate or source mismatch in that report is structural: do not retry it.
 		if (first.failureReason !== 'REPORT_EXIT_CONTRADICTION' || first.reportBytes.length === 0) return first;
 		const structural = structuralBesideContradiction(registration, request, first.reportBytes);
-		if (structural) return { ...first, cases: [], failureReason: structural };
+		if (structural) return { ...first, cases: [], ...structural };
 		return await runRegistration(registration, request, worktreeDir, directory, selected);
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
 };
 
-function typedReportFailure(error: unknown): string {
-	return error instanceof EvidenceReportError ? error.code : 'invalid-evidence';
+function typedReportFailure(error: unknown): Pick<CommandRunResult, 'failureReason' | 'sourceMismatch'> {
+	return error instanceof EvidenceReportError
+		? { failureReason: error.code, ...(error.sourceMismatch ? { sourceMismatch: error.sourceMismatch } : {}) }
+		: { failureReason: 'invalid-evidence' };
 }
 
 function structuralBesideContradiction(
 	registration: CommandRegistration,
 	request: EvidenceRequest,
 	reportBytes: Buffer,
-): string | null {
+): Pick<CommandRunResult, 'failureReason' | 'sourceMismatch'> | null {
 	if (registration.caseIdentity !== 'case-file-criterion') return null;
 	try {
 		const rows = parseReport(registration.reportFormat, reportBytes.toString('utf8'));
-		return structuralIdentityFailure(rows, selectedSourceCaseIdentities(request), registration.retries);
+		const selected = selectedSourceCaseIdentities(request);
+		const reason = structuralIdentityFailure(rows, selected, registration.retries);
+		if (!reason) return null;
+		return { failureReason: reason, ...(reason === 'REPORT_SOURCE_MISMATCH'
+			? { sourceMismatch: buildSourceMismatchDiagnostic(rows, selected, request.obligations) } : {}) };
 	} catch {
 		return null;
 	}
@@ -130,7 +137,7 @@ async function runRegistration(
 	worktreeDir: string,
 	directory: string,
 	selected: readonly string[],
-): Promise<{ exitCode: number | null; cases: CommandCaseResult[]; reportBytes: Buffer; failureReason?: string | null }> {
+): Promise<CommandRunResult> {
 	prepareReportDirectory(directory);
 	const name = `report.${EXTENSIONS[registration.reportFormat]}`;
 	const reportPath = path.join(directory, name);
@@ -164,13 +171,13 @@ async function runRegistration(
 			runStartedMs: started - CLOCK_TOLERANCE_MS,
 		}), 'utf8');
 	} catch (error: unknown) {
-		return { exitCode: code, cases: [], reportBytes: Buffer.alloc(0), failureReason: typedReportFailure(error) };
+		return { exitCode: code, cases: [], reportBytes: Buffer.alloc(0), ...typedReportFailure(error) };
 	}
 	try {
 		const cases = commandCases(casesFromReport({ registration, selected, code, reportBytes, request }));
 		return { exitCode: code, cases, reportBytes };
 	} catch (error: unknown) {
-		return { exitCode: code, cases: [], reportBytes, failureReason: typedReportFailure(error) };
+		return { exitCode: code, cases: [], reportBytes, ...typedReportFailure(error) };
 	}
 }
 

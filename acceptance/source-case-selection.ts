@@ -2,6 +2,7 @@ import type { EvidenceRequest } from '../policy/contracts/quality-evidence-schem
 import { RelPath } from '../policy/contracts/quality-primitives.ts';
 import { EvidenceReportError } from './report-formats.ts';
 import type { CaseResult, CaseRow, SourceCaseIdentity } from './report-formats.ts';
+import { buildSourceMismatchDiagnostic } from './source-mismatch-diagnostic.ts';
 
 export const sourceCaseKey = ({ file, criterionId, caseId }: SourceCaseIdentity): string =>
 	`${file}\0${criterionId}\0${caseId}`;
@@ -32,8 +33,9 @@ function observedSource(row: CaseRow): SourceCaseIdentity | null {
 }
 
 /** Reconcile the entire report before filtering; only duplicates of the requested tuple count as attempts. */
-export function selectSourceCases({ rows, selected, exitCode, retries = 0 }: {
+export function selectSourceCases({ rows, selected, exitCode, retries = 0, obligations }: {
 	rows: readonly CaseRow[]; selected: readonly SourceCaseIdentity[]; exitCode: number | null; retries?: number;
+	obligations?: EvidenceRequest['obligations'];
 }): CaseResult[] {
 	if (!rows.length || !selected.length) throw new EvidenceReportError('REPORT_ZERO_CASES');
 	const failing = rows.some((row) => row.outcome === 'failed' || row.outcome === 'error');
@@ -46,7 +48,9 @@ export function selectSourceCases({ rows, selected, exitCode, retries = 0 }: {
 		const matched = observed.filter((entry) => entry.source && sourceCaseKey(entry.source) === key);
 		if (!matched.length) {
 			if (observed.some((entry) => entry.tags.includes(target.caseId))) {
-				throw new EvidenceReportError('REPORT_SOURCE_MISMATCH', key);
+				const diagnostic = obligations?.every((obligation) => typeof obligation.obligationId === 'string')
+					? buildSourceMismatchDiagnostic(rows, selected, obligations) : undefined;
+				throw new EvidenceReportError('REPORT_SOURCE_MISMATCH', key, diagnostic);
 			}
 			return { identity: target.caseId, source: target, outcome: 'not-run', message: '', attempts: 0 };
 		}

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import type { SourceMismatchDiagnostic } from '../policy/source-mismatch-diagnostic.ts';
 
 // Closed, runner-neutral report parsers and the command-evidence pass predicate. Nothing here names a runner.
 export const MAX_REPORT_BYTES = 1048576;
@@ -41,9 +42,13 @@ const CASE_TAG = /(?:^|\s)@case (AC-\d+\.\d+)(?=\s|$)/;
 
 export class EvidenceReportError extends Error {
 	code: EvidenceReportErrorCode;
-	constructor(code: EvidenceReportErrorCode, detail?: string) {
+	sourceMismatch?: SourceMismatchDiagnostic;
+	reportBytes?: Buffer;
+	reportExitCode?: number | null;
+	constructor(code: EvidenceReportErrorCode, detail?: string, sourceMismatch?: SourceMismatchDiagnostic) {
 		super(`EvidenceReportError: ${code}${detail ? `: ${detail}` : ''}`);
 		this.code = code;
+		if (sourceMismatch) this.sourceMismatch = sourceMismatch;
 	}
 }
 const reject = (code: EvidenceReportErrorCode, detail?: string): never => { throw new EvidenceReportError(code, detail); };

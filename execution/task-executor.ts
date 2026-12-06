@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
-import { createEvent } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveTaskWorktreeDir, resolveWorktreeDir } from '../workflow/worktrees.ts';
 import {
@@ -30,6 +29,7 @@ import {
 } from './eligible-closure.ts';
 import { DEFAULT_EXECUTOR_STEP_CEILING, calculateTaskStepCapacity, resolveRunMaxPhysicalCalls } from './task-capacity.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
+import { finishTaskExecution } from './task-executor-helpers.ts';
 export { DEFAULT_EXECUTOR_STEP_CEILING, calculateTaskStepCapacity, resolveRunMaxPhysicalCalls } from './task-capacity.ts';
 export type { StepCapacityOptions, DetailedStepCapacity } from './task-capacity.ts';
 
@@ -409,7 +409,8 @@ export class TaskExecutor {
 			throw new SdlcError(
 				'TASK_EXECUTION_FAILED',
 				`Implementer failed for task ${task.taskId}: ${String(minimalResult.failureReason)}${minimalResult.lastSummary ? ` (implementer's last message: ${minimalResult.lastSummary})` : ''}`,
-				{ taskId: task.taskId, failureReason: minimalResult.failureReason, lastSummary: minimalResult.lastSummary ?? null },
+				{ taskId: task.taskId, failureReason: minimalResult.failureReason, lastSummary: minimalResult.lastSummary ?? null,
+					...(minimalResult.checkpointFailure ?? {}) },
 			);
 		}
 		try {
@@ -443,41 +444,6 @@ export class TaskExecutor {
 		acceptEmptyDelta: boolean;
 		rawPatchHash?: boolean;
 	}): Promise<ExecutableTask> {
-		const { runId, task, worktreeDir, parentTreeSha, snapshot, acceptEmptyDelta } = p;
-		const delta = captureTaskDelta({ task, worktreeDir, rootDir: this.rootDir, gitCli: this.gitCli, rawPatchHash: p.rawPatchHash });
-		if (!acceptEmptyDelta && delta.targetTreeSha === parentTreeSha) {
-			this.runtimeStore.updateTaskStatus(runId, task.taskId, { status: 'failed' });
-			throw new SdlcError('TASK_EXECUTION_FAILED', `Implementer produced no file changes for task ${task.taskId}`, {
-				taskId: task.taskId,
-			});
-		}
-		task.targetTreeSha = delta.targetTreeSha;
-		task.patchHash = delta.patchHash;
-		task.status = 'completed';
-		this.runtimeStore.updateTaskStatus(runId, task.taskId, {
-			status: 'completed',
-			parentTreeSha,
-			targetTreeSha: delta.targetTreeSha,
-			patchHash: delta.patchHash,
-		});
-		const hasCompleted = this.runtimeStore
-			.listEvents(runId)
-			.some((e) => e.eventType === 'TASK_COMPLETED' && e.payload?.taskId === task.taskId);
-		if (!hasCompleted) {
-			this.runtimeStore.appendEvent(
-				createEvent({
-					eventType: 'TASK_COMPLETED',
-					runId,
-					runtimeRevision: snapshot?.runtimeRevision ?? 0,
-					causalId: `complete-task-${task.taskId}`,
-					payload: { taskId: task.taskId, targetTreeSha: delta.targetTreeSha, patchHash: delta.patchHash },
-					now: this.runtime?.now ? this.runtime.now() : new Date(),
-				}),
-			);
-			if (this.onBoundary) {
-				await this.onBoundary('task_completed_transition_recorded', { runId, taskId: task.taskId });
-			}
-		}
-		return task;
+		return finishTaskExecution(this, p);
 	}
 }

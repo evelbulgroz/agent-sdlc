@@ -21,7 +21,8 @@ import {
 import type { CommandExecFn } from './tool-commands.ts';
 import { timedExec, timedSpan } from '../persistence/run-spans.ts';
 import { executeTool, minimalActionSchema } from './tools.ts';
-import { FILE_MODIFIED_FEEDBACK, withLastSummary } from './last-summary.ts';
+import { withLastSummary } from './last-summary.ts';
+import { capResidue, checkpointFailure, feedbackAfterWrite, type CheckpointFailure } from './minimal-executor-helpers.ts';
 import type { RunPreparationResult } from './verification-preparation.ts';
 export { minimalActionSchema };
 export const MINIMAL_TOOL_CALL_CAP = 150;
@@ -55,30 +56,6 @@ export type {
 	AttemptOutcome,
 	MinimalExecutorOptions,
 } from './minimal-executor-types.ts';
-
-function feedbackAfterWrite(feedback: string): string {
-	if (feedback.startsWith('AUDIT_REQUIRED')) return FILE_MODIFIED_FEEDBACK;
-	if (!feedback.startsWith('quality-gate failed')) return feedback;
-	const splitAt = feedback.indexOf('\n');
-	return `Quality-gate findings below are the pre-write result.${splitAt === -1 ? '' : feedback.slice(splitAt)}`;
-}
-
-function capResidue(calls: readonly MinimalToolCallRecord[], prior: string): string {
-	const paths: string[] = [];
-	let last: MinimalToolCallRecord | undefined;
-	for (const call of calls) {
-		const name = call.toolName ?? '';
-		const filePath = call.parameters?.path;
-		if (typeof filePath === 'string' && filePath && (name === 'read_file' || WRITE_TOOLS.has(name)) && !paths.includes(filePath)) paths.push(filePath);
-		if (name === 'run_allowlisted_command') last = call;
-	}
-	const stdout = last?.result?.stdout;
-	const parts = [`Attempt ended at the tool-call cap of ${MINIMAL_TOOL_CALL_CAP}. Raw tool results were dropped.`, ...paths];
-	if (last) parts.push(`Last command exit ${String(last.result?.exitCode)}`);
-	if (typeof stdout === 'string') parts.push(stdout.slice(0, 200));
-	if (prior && !prior.startsWith('AUDIT_REQUIRED')) parts.push(prior);
-	return parts.join('\n');
-}
 
 /**
  * Governed working-set implementer loop with post-hoc validation and optional
@@ -216,7 +193,7 @@ export class MinimalExecutor {
 					if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
 						return { done: true, result: { status: 'failed', failureReason: 'tool-calls', attempts: attempt } };
 					}
-					const residue = capResidue(toolCalls, feedback);
+					const residue = capResidue(toolCalls, feedback, MINIMAL_TOOL_CALL_CAP);
 					toolCalls.length = 0;
 					auditState.auditedDigest = null;
 					return { done: false, feedback: residue };
@@ -311,9 +288,11 @@ export class MinimalExecutor {
 			} catch (error) {
 				if (error instanceof SdlcError && error.code !== 'TASK_EXECUTION_FAILED') throw error;
 				if (auditState) auditState.auditedDigest = null;
-				await this.writeTranscript(input, { attempt, prompt, toolCalls: recorded, failureReason: 'evidence-failed', passed: false, started });
+				const details = checkpointFailure(error);
+				await this.writeTranscript(input, { attempt, prompt, toolCalls: recorded, failureReason: 'evidence-failed', passed: false, started, checkpointFailure: details });
 				if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
-					return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt } };
+					return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt,
+						...(details ? { checkpointFailure: details } : {}) } };
 				}
 				return { done: false, feedback: error instanceof Error ? error.message : String(error) };
 			}
@@ -453,13 +432,14 @@ export class MinimalExecutor {
 
 	async writeTranscript(
 		input: MinimalExecutorInput,
-		{ attempt, prompt, toolCalls, failureReason, passed, started }: {
+		{ attempt, prompt, toolCalls, failureReason, passed, started, checkpointFailure }: {
 			attempt: number;
 			prompt: string;
 			toolCalls: readonly MinimalToolCallRecord[];
 			failureReason: string | null;
 			passed: boolean;
 			started: number;
+			checkpointFailure?: CheckpointFailure;
 		},
 	): Promise<void> {
 		if (typeof this.artifactStore?.writeJson !== 'function') {
@@ -472,6 +452,7 @@ export class MinimalExecutor {
 			prompt,
 			toolCalls,
 			failureReason: failureReason ?? null,
+			...(checkpointFailure ? { checkpointFailure } : {}),
 			passed: passed === true,
 			wallMs: this.clock() - started,
 		});

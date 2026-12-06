@@ -96,3 +96,20 @@ test('brokered source commands use request tuples and preserve foreign-failure s
 	request.obligations[0].testCases[0].file = 'src/missing.spec.mjs';
 	await assert.rejects(brokerCommandRunner(ledger, RUN_ID)(registration, request, '/w'), /REPORT_SOURCE_MISMATCH/);
 });
+
+test('brokered mismatch throws typed details with the originating report', async () => {
+	const bytes = Buffer.from('<testsuite><testcase file="src/other.spec.mjs" name="@ac AC-03 @case AC-03.1"/></testsuite>');
+	const ledger = { evidence: async () => ({ code: 0, reason: null, stdout: bytes.toString('base64') }) };
+	const registration = commandRegistrationFixture({ caseIdentity: 'case-file-criterion' });
+	const request = { binding: { baseCommitSha: 'b'.repeat(40) }, obligations: [{
+		obligationId: 'obligation-1', caseId: 'AC-03.1', criterionId: 'AC-03',
+		testCases: [{ file: 'src/requested.spec.mjs', caseKey: 'requested' }],
+	}] };
+	await assert.rejects(brokerCommandRunner(ledger, RUN_ID)(registration, request, '/w'), error => {
+		assert.equal(error.code, 'REPORT_SOURCE_MISMATCH');
+		assert.equal(error.sourceMismatch.mismatches[0].obligationId, 'obligation-1');
+		assert.deepEqual(error.reportBytes, bytes);
+		assert.equal(error.reportExitCode, 0);
+		return true;
+	});
+});

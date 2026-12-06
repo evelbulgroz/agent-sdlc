@@ -5,7 +5,7 @@ import {
 	EvidenceReceiptSchema, InvocationRecordSchema, validateEvidenceReportForRequest,
 	type AdapterRegistration, type EvidenceRequest, type EvidenceReport, type InvocationRecord,
 } from '../policy/contracts/quality-schema.ts';
-import { EVIDENCE_REPORT_ERROR_CODES } from '../acceptance/report-formats.ts';
+import { EVIDENCE_REPORT_ERROR_CODES, EvidenceReportError } from '../acceptance/report-formats.ts';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import type { CommandRegistration } from '../policy/contracts/quality-evidence-schema.ts';
 import {
@@ -17,6 +17,8 @@ import {
 	type CommandCaseResult, isCommandRegistration, selectedCaseIdentities, synthesizeCommandReport,
 } from './command-evidence.ts';
 import { sanitizeEvidenceDiagnostic } from './evidence-diagnostic.ts';
+import type { SourceMismatchDiagnostic } from '../policy/source-mismatch-diagnostic.ts';
+import { validateSourceMismatch } from './source-mismatch-validation.ts';
 import type {
 	EvidenceCallbacks, EvidenceCompletion, EvidenceExecutionResult, EvidenceInvocationContext,
 	EvidenceRecordStore, EvidenceSourceObservation, EvidenceSpawn,
@@ -167,6 +169,7 @@ export async function executeEvidence(
 	let exitCode: number | null = null;
 	let signal: string | null = null;
 	let failureReason: string | null = null;
+	let sourceMismatch: SourceMismatchDiagnostic | undefined;
 	let status: 'passed' | 'failed' | 'incomplete' = 'incomplete';
 	const startMs = Date.now();
 	// Phase durations go to the operator-only diagnostics channel, never into durable evidence.
@@ -197,11 +200,21 @@ export async function executeEvidence(
 		const runCommand = callbacks.runCommand ?? spawn.runCommand;
 		if (!runCommand) throw new Error('unqualified-evidence-executable');
 		selectedCaseIdentities(request);
-		const ran = await runCommand(registration, request, context.worktreeDir, context);
+		let ran;
+		try {
+			ran = await runCommand(registration, request, context.worktreeDir, context);
+		} catch (error) {
+			if (!(error instanceof EvidenceReportError) || error.code !== 'REPORT_SOURCE_MISMATCH') throw error;
+			ran = { exitCode: error.reportExitCode ?? null, reportBytes: error.reportBytes ?? Buffer.alloc(0),
+				cases: [], failureReason: error.code, sourceMismatch: error.sourceMismatch };
+		}
 		commandCases = ran.cases;
 		({ exitCode } = ran);
 		stdout = ran.reportBytes;
 		failureReason = ran.failureReason ?? null;
+		if (failureReason === 'REPORT_SOURCE_MISMATCH') {
+			sourceMismatch = validateSourceMismatch(ran.sourceMismatch, request, registration, stdout);
+		}
 		phase('adapter-process');
 		after = await context.observeSource();
 		assertSource(after, request, context);
@@ -234,7 +247,11 @@ export async function executeEvidence(
 			'unsafe-directory', 'unsafe-file-path', 'invalid-file-size-or-kind', 'PINNED_FILE_MODIFIED',
 			...EVIDENCE_REPORT_ERROR_CODES,
 		]);
-		failureReason = error instanceof Error && known.has(error.message) ? error.message : 'invalid-evidence';
+		failureReason = error instanceof EvidenceReportError && error.code === 'REPORT_SOURCE_MISMATCH' ? error.code :
+			error instanceof Error && known.has(error.message) ? error.message : 'invalid-evidence';
+		if (failureReason === 'REPORT_SOURCE_MISMATCH') {
+			status = 'failed';
+		}
 		// The unclassified cause is operator-visible only through the diagnostics callback, never in durable evidence.
 		if (callbacks.onDiagnostics && error instanceof Error) {
 			try { callbacks.onDiagnostics(`evidence-port: ${sanitizeEvidenceDiagnostic(error.message, maxDiagnosticBytes)}`); }
@@ -250,6 +267,7 @@ export async function executeEvidence(
 	invocation = InvocationRecordSchema.parse({
 		...invocation, status: status === 'passed' ? 'completed' : signal ? 'interrupted' : 'failed',
 		finishedAt: now().toISOString(), exitCode, reportHash, artifactManifestHash, failureReason,
+		...(failureReason === 'REPORT_SOURCE_MISMATCH' && sourceMismatch ? { sourceMismatch } : {}),
 	});
 	const receipt = EvidenceReceiptSchema.parse({
 		schemaVersion: '1.0.0', operationId: request.operationId, requestHash, bindingHash,

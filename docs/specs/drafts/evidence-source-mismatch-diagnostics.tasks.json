@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {"sliceId":"diagnostic-schema","kind":"enabling","goal":"Define the optional typed diagnostic record without changing existing evidence decisions.","acceptanceCriteria":[],"dependsOn":[]},
+    {"sliceId":"safe-diagnostics","kind":"vertical","goal":"Build validated and bounded source mismatch details.","acceptanceCriteria":["AC-02","AC-06"],"dependsOn":["diagnostic-schema"]},
+    {"sliceId":"source-matching","kind":"vertical","goal":"Attach details while preserving source matching and decision precedence.","acceptanceCriteria":["AC-01","AC-07"],"dependsOn":["safe-diagnostics"]},
+    {"sliceId":"command-transport","kind":"enabling","goal":"Carry diagnostics through fresh and recorded command scoring.","acceptanceCriteria":[],"dependsOn":["source-matching"]},
+    {"sliceId":"host-evidence","kind":"vertical","goal":"Validate and persist operation-bound source diagnostics.","acceptanceCriteria":["AC-03"],"dependsOn":["command-transport"]},
+    {"sliceId":"checkpoint-feedback","kind":"enabling","goal":"Render validated details on checkpoint errors.","acceptanceCriteria":[],"dependsOn":["host-evidence"]},
+    {"sliceId":"execution-headroom","kind":"enabling","goal":"Extract existing execution behavior into focused modules before adding diagnostics.","acceptanceCriteria":[],"dependsOn":["checkpoint-feedback"]},
+    {"sliceId":"executor-feedback","kind":"vertical","goal":"Retain actionable feedback before and after the existing attempt limit.","acceptanceCriteria":["AC-04"],"dependsOn":["execution-headroom"]},
+    {"sliceId":"task-failure","kind":"enabling","goal":"Carry terminal executor details into task failure metadata.","acceptanceCriteria":[],"dependsOn":["executor-feedback"]},
+    {"sliceId":"operator-status","kind":"vertical","goal":"Expose and document persisted details in operator status with legacy compatibility.","acceptanceCriteria":["AC-05"],"dependsOn":["task-failure"]}
+  ],
+  "tasks": [
+    {
+      "taskId":"diagnostic-schema","sliceId":"diagnostic-schema","targetPackage":"policy",
+      "authoredPaths":["policy/contracts/source-mismatch-diagnostic.ts","policy/contracts/quality-evidence-schema.ts","policy/contracts/quality-schema.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":[],"deliveryLayers":["contracts"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject forged and extra fields in the closed optional diagnostic.","timeout":"Add no execution or timeout changes.","empty":"Omit absent keys and accept historical records without diagnostics.","boundary":"Preserve old canonical invocation hashes and existing failure codes; hash new fields normally."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"safe-diagnostics","sliceId":"safe-diagnostics","targetPackage":"acceptance",
+      "authoredPaths":["acceptance/source-mismatch-diagnostic.ts","acceptance/source-mismatch-diagnostic.spec.mjs"],
+      "pathPrefixes":["acceptance"],"generatedOutputs":[],"dependsOn":["diagnostic-schema"],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject control characters and unsafe values; include every applicable closed source-problem code in sorted problems.","timeout":"Bound output without spawning commands.","empty":"A row without the requested case tag is not a same-case candidate.","boundary":"Import the policy schema. Sort expected tuples by UTF-8 file, criterionId, caseId, obligationId; apply count cuts then the 4096-byte ceiling and count both tuple cuts."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"source-matching","sliceId":"source-matching","targetPackage":"acceptance",
+      "authoredPaths":["acceptance/source-case-selection.ts","acceptance/source-case-selection.spec.mjs","acceptance/report-formats.ts"],
+      "pathPrefixes":["acceptance"],"generatedOutputs":[],"dependsOn":["safe-diagnostics"],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Wrong file and criterion remain rejected with typed details and request obligation IDs.","timeout":"Structural source mismatches remain non-retryable.","empty":"Truly absent cases retain not-run outcomes.","boundary":"Reuse the diagnostic builder. Preserve exit-first and first selected structural failure ordering, including mixed mismatches and duplicates."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"command-result-type","sliceId":"command-transport","targetPackage":"host",
+      "authoredPaths":["host/evidence-types.ts","host/command-evidence.spec.mjs"],
+      "pathPrefixes":["host"],"generatedOutputs":[],"dependsOn":["source-matching"],"deliveryLayers":["contracts"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"A failed result may carry typed source details but cannot grant credit.","timeout":"Preserve command deadlines.","empty":"Existing callers can omit the optional field.","boundary":"Reuse the policy diagnostic type rather than redeclaring it."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"command-scoring","sliceId":"command-transport","targetPackage":"cli",
+      "authoredPaths":["cli/local-evidence-spawn.ts","cli/local-evidence-spawn.spec.mjs","cli/source-command-evidence.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["command-result-type"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Retain validated details rather than parsing arbitrary exception strings.","timeout":"Do not add retries for structural mismatches.","empty":"Preserve generic failures without details.","boundary":"The fresh contradiction-to-mismatch rewrite carries details; recorded contradictory exits remain REPORT_EXIT_CONTRADICTION without them."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"host-evidence","sliceId":"host-evidence","targetPackage":"host",
+      "authoredPaths":["host/evidence-port.ts","host/evidence-port-source-mismatch.spec.mjs"],
+      "pathPrefixes":["host"],"generatedOutputs":[],"dependsOn":["command-scoring"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Omit malformed or forged diagnostic keys while retaining REPORT_SOURCE_MISMATCH and the failed decision.","timeout":"Do not convert interrupted evidence to success.","empty":"Preserve old completions without details.","boundary":"Validate against request-derived obligations; use a new spec file and preserve failedCaseMessages and older records."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"checkpoint-feedback","sliceId":"checkpoint-feedback","targetPackage":"workflow",
+      "authoredPaths":["workflow/quality-checkpoints.ts","workflow/quality-checkpoints.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["host-evidence"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Keep TASK_EXECUTION_FAILED and put safe expected-versus-observed feedback in error.message and structured metadata.","timeout":"Preserve operation and candidate bindings.","empty":"Legacy errors retain existing wording without invented details.","boundary":"Render only validated diagnostic fields and preserve caseMessage behavior."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"execution-headroom","sliceId":"execution-headroom","targetPackage":"execution",
+      "authoredPaths":["execution/minimal-executor.ts","execution/minimal-executor-helpers.ts","execution/task-executor.ts","execution/task-executor-helpers.ts"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["checkpoint-feedback"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Extract behavior without changing errors or retry decisions.","timeout":"Preserve all existing budgets and halt behavior.","empty":"Keep all existing tests and assertions.","boundary":"Preserve original-module exports of moved symbols and create headroom; task-executor changes stale the canary receipt, never use --skip-canary."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"executor-feedback","sliceId":"executor-feedback","targetPackage":"execution",
+      "authoredPaths":["execution/minimal-executor.ts","execution/minimal-executor-types.ts","execution/minimal-executor-source-mismatch.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["execution-headroom"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Retain validated checkpoint details in failed result and transcript.","timeout":"Preserve attempt budgets and terminal failures.","empty":"Generic errors without structured details still fail normally.","boundary":"Use a new spec file and extracted headroom; do not expose arbitrary metadata or exception text as a typed diagnostic."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"task-failure","sliceId":"task-failure","targetPackage":"execution",
+      "authoredPaths":["execution/task-executor.ts","execution/task-executor-source-mismatch.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["executor-feedback"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Terminal failure keeps operation-bound details alongside evidence-failed.","timeout":"Preserve halt behavior and exhausted attempts.","empty":"No diagnostic remains backward compatible.","boundary":"Use the minimal executor result type, extracted headroom and a new spec; task metadata cannot grant repair authorization."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"operator-status","sliceId":"operator-status","targetPackage":"cli",
+      "authoredPaths":["cli/human-result.ts","cli/cli.ts","cli/shell-driver.ts","cli/source-mismatch-status.ts","cli/source-mismatch-status.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["task-failure"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Render typed persisted task failure details without raw reports in status and CLI and shell-watch halt summaries.","timeout":"Status remains read-only and never resumes the run.","empty":"Old task failures remain readable without new fields.","boundary":"Assert JSON tasks[].failureMetadata and human diagnosis, unchanged continuation, and failed candidate isolation; extract formatting as needed to respect ceilings."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"documentation","sliceId":"operator-status","targetPackage":"cli",
+      "authoredPaths":["cli/README.md"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["operator-status"],"deliveryLayers":["documentation"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Explain mismatch as rejected evidence rather than failed assertions.","timeout":"Document unchanged retry ceilings.","empty":"Explain legacy diagnostics without implying missing data can pass.","boundary":"Document no new continuation or authorization action."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"executor-documentation","sliceId":"operator-status","targetPackage":"execution",
+      "authoredPaths":["execution/README.md"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["operator-status"],"deliveryLayers":["documentation"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Explain mismatch feedback and terminal failure diagnostics.","timeout":"Document unchanged source-edit attempt limits.","empty":"Describe backward-compatible errors without structured details.","boundary":"Document no new authorization, retry, or successful evidence path."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    }
+  ]
+}
