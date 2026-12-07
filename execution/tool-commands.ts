@@ -85,7 +85,8 @@ export function validateCommandAllowlist(
 		const verb = strArgs[verbIndex] ?? '';
 		const extraArgs = strArgs.slice(expectedLength);
 		const targetedTestVerb = ALLOWED_TARGETED_TEST_VERBS.has(verb);
-		const evidenceArgs = targetedTestVerb ? extraArgs : extraArgs.slice(1);
+		const evidenceArgs =
+			!targetedTestVerb && extraArgs[0] === '--' ? extraArgs.slice(1) : extraArgs;
 		const reporterArgs = evidenceArgs.filter(
 			(arg) => arg === '--reporter=json' || arg === '--json',
 		);
@@ -94,7 +95,6 @@ export function validateCommandAllowlist(
 		);
 		const safeTestEvidenceArgs =
 			(verb === 'test' || ALLOWED_TARGETED_TEST_VERBS.has(verb)) &&
-			(targetedTestVerb || extraArgs[0] === '--') &&
 			reporterArgs.length <= 1 &&
 			evidencePaths.length > 0 &&
 			evidencePaths.every(

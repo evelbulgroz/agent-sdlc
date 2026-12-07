@@ -195,7 +195,7 @@ export function resolveTargetedVerificationCommand(
 		if (typeof packageName !== 'string' || packageName.length === 0) return null;
 		return ['pnpm', '--filter', packageName, 'run', selected.name, ...selected.paths];
 	}
-	return [...verificationCommand, '--', ...selected.paths];
+	return [...verificationCommand, ...selected.paths];
 }
 
 export function resolveAcceptanceEvidenceCommand(

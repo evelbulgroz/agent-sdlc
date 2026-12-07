@@ -40,6 +40,20 @@ test('validateCommandAllowlist and runCommandTool enforce security constraints',
 				allowedPackages,
 			),
 		);
+		assert.ok(validateCommandAllowlist('pnpm', [
+			'--filter', 'services/billing', 'run', 'test', 'src/feature.spec.ts', '--reporter=json',
+		], allowedPackages));
+		for (const suffix of [
+			['src/feature.spec.ts', '--watch'],
+			['../outside.spec.ts', '--reporter=json'],
+			['/absolute.spec.ts'],
+			['src/feature.spec.ts', '--json', '--reporter=json'],
+		]) {
+			assert.throws(
+				() => validateCommandAllowlist('pnpm', ['--filter', 'services/billing', 'test', ...suffix], allowedPackages),
+				(err) => err.code === 'INVALID_INPUT',
+			);
+		}
 		assert.ok(
 			validateCommandAllowlist(
 				'pnpm',
