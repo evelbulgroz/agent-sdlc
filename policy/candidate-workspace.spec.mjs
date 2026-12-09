@@ -3,7 +3,27 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { mapCandidatePackages, validateCandidateCoverage } from '../host/candidate-coverage.ts';
 import { createDefaultAuthorizationEnvelope, validateAuthorizationEnvelope } from './authorization.ts';
+
+test('host authorization covers the standing canary candidate', () => {
+	const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+	const auth = createDefaultAuthorizationEnvelope({
+		runId: '2026-11-01-canary', approvedSpecHash: 'a'.repeat(64), baseCommitSha: 'b'.repeat(40),
+		rootDir, allowedPackages: ['scripts'], allowedPathPrefixes: ['scripts'], now: new Date('2026-11-01T00:00:00Z'),
+	});
+	assert.ok(auth.candidateWorkspace, 'host authorization must freeze candidate workspace coverage');
+	const candidateTreeSha = 'c'.repeat(40);
+	const mapping = mapCandidatePackages({
+		changedPaths: ['scripts/canary-probe.ts', 'scripts/canary-probe.spec.mjs'],
+		candidateWorkspace: auth.candidateWorkspace, allowedPackages: auth.allowedPackages,
+		allowedPathPrefixes: auth.allowedPathPrefixes,
+	});
+	assert.deepEqual(validateCandidateCoverage({
+		coverage: auth.candidateCoverage, result: {}, candidateTreeSha, ...mapping,
+	}), { ok: true, candidateTreeSha, validatedPackages: ['scripts'] });
+});
 
 test('new authorizations freeze and bind the discovered workspace package map', (t) => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-workspace-binding-'));

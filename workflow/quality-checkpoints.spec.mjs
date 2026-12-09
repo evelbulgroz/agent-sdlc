@@ -13,6 +13,7 @@ async function failedCheckpoint(message) {
 		const qualityPlan = f.context.authorization.qualityPlan;
 		const auth = createDefaultAuthorizationEnvelope({
 			runId: f.request.binding.runId, approvedSpecHash: H, repositoryId: 'fixture/repo',
+			rootDir: f.root,
 			baseCommitSha: f.request.binding.baseCommitSha, allowedPackages: ['src'],
 			allowedPathPrefixes: ['src'], qualityPlan,
 		});

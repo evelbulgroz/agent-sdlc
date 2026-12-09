@@ -9,6 +9,7 @@ test('@ac AC-04 @case AC-04.1 checkpoint feedback includes the bound expected an
 		const qualityPlan = f.context.authorization.qualityPlan;
 		const auth = createDefaultAuthorizationEnvelope({
 			runId: f.request.binding.runId, approvedSpecHash: H, repositoryId: 'fixture/repo',
+			rootDir: f.root,
 			baseCommitSha: f.request.binding.baseCommitSha, allowedPackages: ['src'], allowedPathPrefixes: ['src'], qualityPlan,
 		});
 		const plan = { schemaVersion: '2.0.0', ...qualityPlan };

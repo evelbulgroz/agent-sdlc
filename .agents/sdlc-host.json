@@ -147,7 +147,10 @@
 			"pnpm",
 			"run",
 			"test:unit"
-		]
+		],
+		"coverage": {
+			"mode": "all"
+		}
 	},
 	"prompts": {
 		"preset": "default",
