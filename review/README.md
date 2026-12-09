@@ -2,6 +2,8 @@
 
 Heterogeneous adversarial critic review (`spec`, `plan`, `code`, `qa`), uncommitted git tree review generations, compact test excerpt extraction, and deterministic preflight verification.
 
+Host `integrationDiagnostics.testFailure` accepts a closed failing diagnostic with sorted implementation paths, a test file, candidate tree SHA, and failed argv. Classification alone does not authorize repair; eligible legacy plans additionally require a bound failure, scope and budget checks, and explicit operator approval.
+
 ## Key Files & Entrypoints
 
 - `review/agent-review.ts` — Standalone critic CLI (`agent-review --phase <spec|plan|code|qa> --author-vendor <vendor>`).

@@ -1,6 +1,9 @@
 // Normalization, hashing, selection and semantic validation for host `verificationPreparation` builds.
 // The normalized policy hash is bound at authorization; the per-task selection is bound at plan freeze.
 import { validateCommandAllowlist } from '../execution/tool-commands.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveCommandPolicy } from './command-policy.ts';
@@ -9,6 +12,7 @@ import {
 	orderPreparationBuilds,
 	type VerificationPreparationBuild,
 	type VerificationPreparationConfig,
+	type VerificationPrerequisite,
 } from './verification-preparation-schema.ts';
 import { discoverWorkspace } from './workspace.ts';
 
@@ -28,9 +32,16 @@ export interface PreparationPlanStep {
 	readonly outputPathPrefixes: readonly string[];
 }
 
+export interface NormalizedPreparationPrerequisite extends NormalizedPreparationBuild {
+	readonly requiredOutputs: readonly string[];
+	readonly runtimePaths: readonly string[];
+	readonly dependencyPaths: readonly string[];
+}
+
 export interface PreparationPlan {
 	/** Ordered steps: dependencies first, ties broken by id. Empty when nothing applies. */
 	readonly steps: readonly PreparationPlanStep[];
+	readonly prerequisites?: readonly NormalizedPreparationPrerequisite[];
 	/** Hash of the ordered steps, or null when the plan is empty. */
 	readonly selectionHash: string | null;
 }
@@ -71,9 +82,29 @@ export function normalizePreparationPolicy(
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+export function normalizePrerequisites(
+	config: VerificationPreparationConfig | undefined | null,
+): readonly NormalizedPreparationPrerequisite[] {
+	return (config?.prerequisites ?? [])
+		.map((step: VerificationPrerequisite) => ({
+			id: step.id,
+			targetPackages: sortedUnique(step.targetPackages.map(trimPath)),
+			packagePath: trimPath(step.packagePath),
+			argv: [...step.argv],
+			outputPathPrefixes: sortedUnique(step.outputPathPrefixes.map(trimPath)),
+			requiredOutputs: sortedUnique(step.requiredOutputs.map(trimPath)),
+			runtimePaths: sortedUnique(step.runtimePaths),
+			dependencyPaths: sortedUnique(step.dependencyPaths.map(trimPath)),
+			dependsOn: sortedUnique(step.dependsOn ?? []),
+		}))
+		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 /** Hash bound into the run authorization; null when the host declares no preparation builds. */
 export function computePreparationPolicyHash(config: VerificationPreparationConfig | undefined | null): string | null {
 	const normalized = normalizePreparationPolicy(config);
+	const prerequisites = normalizePrerequisites(config);
+	if (prerequisites.length) return sha256({ verificationPreparation: normalized ?? [], prerequisites });
 	return normalized ? sha256({ verificationPreparation: normalized }) : null;
 }
 
@@ -86,6 +117,8 @@ export function selectPreparationPlan(
 	targetPackages: readonly string[],
 ): PreparationPlan {
 	const normalized = normalizePreparationPolicy(config);
+	const prerequisites = normalizePrerequisites(config);
+	if (prerequisites.length) return selectPlanWithPrerequisites(normalized ?? [], prerequisites, targetPackages);
 	if (!normalized) return EMPTY_PLAN;
 	const targets = new Set(targetPackages.map(trimPath));
 	const matched = normalized.filter((build) => build.targetPackages.some((target) => targets.has(target)));
@@ -107,6 +140,50 @@ export function selectPreparationPlan(
 		});
 	});
 	return Object.freeze({ steps: Object.freeze(steps), selectionHash: sha256({ preparationSteps: steps }) });
+}
+
+function selectPlanWithPrerequisites(
+	builds: readonly NormalizedPreparationBuild[],
+	prerequisites: readonly NormalizedPreparationPrerequisite[],
+	targetPackages: readonly string[],
+): PreparationPlan {
+	const targets = new Set(targetPackages.map(trimPath));
+	const all = [...builds, ...prerequisites];
+	const matches = all.filter((step) => step.targetPackages.some((target) => targets.has(target)));
+	if (!matches.length) return EMPTY_PLAN;
+	const buildIds = new Set(builds.map((build) => build.id));
+	if (new Set(all.map((step) => step.id)).size !== all.length ||
+		builds.some((build) => build.dependsOn.some((id) => !buildIds.has(id) && all.some((step) => step.id === id)))) {
+		invalidPreparation('invalid prerequisite dependency graph');
+	}
+	let orderedIds: string[];
+	try {
+		orderedIds = orderPreparationBuilds(all, matches.map((step) => step.id));
+	} catch (error: unknown) {
+		invalidPreparation((error as Error).message, {}, error);
+	}
+	const selected = new Set(orderedIds);
+	const buildMap = new Map(builds.map((build) => [build.id, build]));
+	const prerequisiteMap = new Map(prerequisites.map((step) => [step.id, step]));
+	const steps = orderedIds.filter((id) => buildMap.has(id)).map((id) => {
+		const build = buildMap.get(id);
+		if (!build) return invalidPreparation(`missing build '${id}'`);
+		return Object.freeze({
+			id, packagePath: build.packagePath, argv: Object.freeze([...build.argv]),
+			outputPathPrefixes: Object.freeze([...build.outputPathPrefixes]),
+		});
+	});
+	const selectedPrerequisites = orderedIds.filter((id) => selected.has(id) && prerequisiteMap.has(id))
+		.map((id) => prerequisiteMap.get(id))
+		.filter((step): step is NormalizedPreparationPrerequisite => step !== undefined);
+	if (!selectedPrerequisites.length) {
+		return Object.freeze({ steps: Object.freeze(steps), selectionHash: sha256({ preparationSteps: steps }) });
+	}
+	return Object.freeze({
+		steps: Object.freeze(steps),
+		prerequisites: Object.freeze(selectedPrerequisites),
+		selectionHash: sha256({ preparationSteps: steps, prerequisites: selectedPrerequisites }),
+	});
 }
 
 export interface PreparationSelectionBinding {
@@ -192,22 +269,38 @@ export function validatePreparationPolicy({
 	rootDir: string;
 }): void {
 	const normalized = normalizePreparationPolicy(profile.verificationPreparation);
-	if (!normalized) return;
+	const prerequisites = normalizePrerequisites(profile.verificationPreparation);
+	if (!normalized && !prerequisites.length) return;
 	const workspace = discoverWorkspace(rootDir, profile as HostProfile);
 	const known = new Set([...workspace.directories.map(trimPath), ...(profile.workspace?.repositoryScopes ?? []).map(trimPath)]);
 	const policy = resolveCommandPolicy(profile);
-	for (const build of normalized) {
-		if (!known.has(build.packagePath)) {
-			invalidPreparation(`build '${build.id}' packagePath '${build.packagePath}' is not a workspace package`, {
-				buildId: build.id,
-				packagePath: build.packagePath,
+	for (const step of [...(normalized ?? []), ...prerequisites]) {
+		const kind = prerequisites.includes(step as NormalizedPreparationPrerequisite) ? 'prerequisite' : 'build';
+		if (!known.has(step.packagePath)) {
+			invalidPreparation(`${kind} '${step.id}' packagePath '${step.packagePath}' is not a workspace package`, {
+				buildId: step.id,
+				packagePath: step.packagePath,
 			});
 		}
-		const [command, ...args] = build.argv;
+		const [command, ...args] = step.argv;
 		try {
-			validateCommandAllowlist(command, args, [build.packagePath], rootDir, policy);
+			validateCommandAllowlist(command, args, [step.packagePath], rootDir, policy);
 		} catch (error: unknown) {
-			invalidPreparation(`build '${build.id}' argv is not allowlisted: ${(error as Error).message}`, { buildId: build.id }, error);
+			invalidPreparation(`${kind} '${step.id}' argv is not allowlisted: ${(error as Error).message}`, { buildId: step.id }, error);
+		}
+	}
+	for (const step of prerequisites) {
+		for (const runtime of step.runtimePaths) {
+			let actual: string;
+			try {
+				actual = fs.realpathSync(runtime);
+			} catch (error: unknown) {
+				invalidPreparation(`prerequisite '${step.id}' runtime path is unavailable`, { stepId: step.id }, error);
+			}
+			const overlaps = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+			if (overlaps(actual, fs.realpathSync(rootDir)) || overlaps(actual, os.homedir()) || actual.split('/').includes('.git')) {
+				invalidPreparation(`prerequisite '${step.id}' runtime path overlaps a private host path`, { stepId: step.id });
+			}
 		}
 	}
 }

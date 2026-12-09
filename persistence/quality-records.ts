@@ -9,9 +9,11 @@ import { createQualityBudget } from './quality-budget.ts';
 import { createQualityCorrections } from './quality-corrections.ts';
 import { createQualityInvocations } from './quality-invocations.ts';
 import { createQualityMaterializations } from './quality-materializations.ts';
+import { createQualityPreflightCorrection } from './quality-preflight-correction.ts';
 import { createQualityRevisionLifecycle } from './quality-revision-lifecycle.ts';
 import { createQualityVerification } from './quality-verification.ts';
 import { assertSafeQualityPath, createQualityStorage, qualityFailure } from './quality-storage.ts';
+import type { RunAuthorizationRecord, TaskPlan } from '../policy/contracts.ts';
 
 export interface QualityWorktree {
 	runId: string;
@@ -23,7 +25,10 @@ export interface QualityWorktree {
 	sourceHash: string;
 }
 
-export function createQualityRecords(ctx: StoreContext, databasePath: string) {
+export function createQualityRecords(ctx: StoreContext, databasePath: string, context: {
+	getAuthorization(runId: string): Readonly<RunAuthorizationRecord> | null;
+	getTaskPlan(runId: string): Readonly<TaskPlan> | null;
+}) {
 	const storage = createQualityStorage(ctx);
 	const budget = createQualityBudget(storage);
 	const invocations = createQualityInvocations(storage);
@@ -228,8 +233,11 @@ export function createQualityRecords(ctx: StoreContext, databasePath: string) {
 	const corrections = createQualityCorrections(storage, budget, {
 		getTaskRevision, getClosure, assertCompletedRevision, assertClosureReady, revisionId, closureId,
 	});
+	const beginPreflightQualityCorrection = createQualityPreflightCorrection(storage, budget, databasePath, {
+		...context, getTaskRevision, assertCompletedRevision, revisionId, closureId,
+	});
 	return { ...revisions, ...budget, ...invocations, ...verification, ...corrections,
-		...createQualityMaterializations(storage) };
+		beginPreflightQualityCorrection, ...createQualityMaterializations(storage) };
 }
 
 export type QualityRecords = ReturnType<typeof createQualityRecords>;

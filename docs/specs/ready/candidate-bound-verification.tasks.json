@@ -1,0 +1,119 @@
+{
+  "schemaVersion":"1.0.0",
+  "slices":[
+    {"sliceId":"candidate-inventory","kind":"enabling","goal":"Measure the authorized candidate without mutating its index.","acceptanceCriteria":[],"dependsOn":[]},
+    {"sliceId":"candidate-fixtures","kind":"enabling","goal":"Create real temporary candidate tree fixtures for preflight tests.","acceptanceCriteria":[],"dependsOn":["candidate-inventory"]},
+    {"sliceId":"candidate-regression-scripts","kind":"enabling","goal":"Keep invariant auditing backed by actual candidate trees.","acceptanceCriteria":[],"dependsOn":["candidate-fixtures"]},
+    {"sliceId":"host-coverage","kind":"enabling","goal":"Declare and validate host package coverage.","acceptanceCriteria":[],"dependsOn":["candidate-fixtures"]},
+    {"sliceId":"candidate-authorization","kind":"enabling","goal":"Freeze the workspace and coverage policy in authorization.","acceptanceCriteria":[],"dependsOn":["host-coverage"]},
+    {"sliceId":"authorization-storage","kind":"enabling","goal":"Persist frozen candidate authorization inputs.","acceptanceCriteria":[],"dependsOn":["candidate-authorization"]},
+    {"sliceId":"preflight-binding","kind":"enabling","goal":"Bind verification to the measured candidate and host coverage.","acceptanceCriteria":[],"dependsOn":["authorization-storage"]},
+    {"sliceId":"candidate-cli-root","kind":"enabling","goal":"Bind CLI authorization to the selected host root.","acceptanceCriteria":[],"dependsOn":["preflight-binding"]},
+    {"sliceId":"candidate-cli-regressions","kind":"enabling","goal":"Exercise CLI delivery using isolated candidate trees.","acceptanceCriteria":[],"dependsOn":["candidate-cli-root"]},
+    {"sliceId":"candidate-status","kind":"enabling","goal":"Expose candidate verification failure details.","acceptanceCriteria":[],"dependsOn":["candidate-cli-regressions"]},
+    {"sliceId":"candidate-quality","kind":"enabling","goal":"Preserve candidate diagnostics through quality corrections.","acceptanceCriteria":[],"dependsOn":["candidate-status"]},
+    {"sliceId":"candidate-graph-boundaries","kind":"enabling","goal":"Exercise graph verification with real candidate identities.","acceptanceCriteria":[],"dependsOn":["candidate-quality"]},
+    {"sliceId":"candidate-workspace-git","kind":"enabling","goal":"Keep branch materialization and recovery scoped to the authorized worktree.","acceptanceCriteria":[],"dependsOn":["candidate-graph-boundaries"]},
+    {"sliceId":"candidate-gate","kind":"vertical","goal":"Fail preflight on unverified paths or candidate identity drift.","acceptanceCriteria":["AC-01","AC-02","AC-03"],"dependsOn":["candidate-workspace-git","candidate-regression-scripts"]}
+  ],
+  "tasks":[
+    {
+      "taskId":"candidate-inventory","sliceId":"candidate-inventory","targetPackage":"execution",
+      "authoredPaths":["execution/candidate-inventory.ts","execution/candidate-inventory.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":[],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject mismatched trees and conflicting staged and unstaged contents.","timeout":"Do not invoke the verifier from inventory collection.","empty":"An unchanged candidate has no changed paths.","boundary":"Use a private index and include untracked files without modifying the operator index."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-fixtures","sliceId":"candidate-fixtures","targetPackage":"testing",
+      "authoredPaths":["testing/candidate-verification-fixture.ts","testing/task-quality-fixture.ts","testing/real-graph-fixture.ts","testing/qualification/coverage-scenarios.spec.mjs","testing/cli-test-support.ts","testing/recovery-fixtures.ts","testing/crash-fixture-runner.mjs"],
+      "pathPrefixes":["testing"],"generatedOutputs":[],"dependsOn":["candidate-inventory"],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject invalid or mismatched fixture trees rather than bypassing inventory.","timeout":"Create no network or model dependency.","empty":"Support a genuinely unchanged base tree.","boundary":"Keep synthetic Git history in a test-owned temporary repository and use a private candidate index."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-regression-scripts","sliceId":"candidate-regression-scripts","targetPackage":"scripts",
+      "authoredPaths":["scripts/run-invariants.spec.mjs"],
+      "pathPrefixes":["scripts"],"generatedOutputs":[],"dependsOn":["candidate-fixtures"],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Keep missing Git data a failure in invariant auditing.","timeout":"Create no network dependency.","empty":"Preserve missing run handling.","boundary":"Audit an isolated real-Git fixture without weakening assertions."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"host-coverage","sliceId":"host-coverage","targetPackage":"host",
+      "authoredPaths":["host/host-profile.ts","host/verify-config.ts","host/verify-runner.ts","host/verify-runner.spec.mjs","host/candidate-coverage.ts","host/candidate-verify.spec.mjs","host/README.md"],
+      "pathPrefixes":["host"],"generatedOutputs":[],"dependsOn":["candidate-fixtures"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject absent or invalid reported coverage for a changed candidate.","timeout":"Preserve verifier process failure handling.","empty":"Preserve unchanged candidate and committed verification behavior.","boundary":"Do not infer package coverage from a successful exit."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-authorization","sliceId":"candidate-authorization","targetPackage":"policy",
+      "authoredPaths":["policy/authorization.ts","policy/contracts/run-authorization-schema.ts","policy/candidate-workspace.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":["host-coverage"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject coverage policy drift and tampered workspace bindings.","timeout":"Perform no provider calls during authorization.","empty":"Preserve the previous hash for hosts without coverage.","boundary":"Bind the discovered workspace without widening allowed paths."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"authorization-storage","sliceId":"authorization-storage","targetPackage":"persistence",
+      "authoredPaths":["persistence/generation-records.ts","persistence/generation-records.spec.mjs","persistence/atomic-orchestration.spec.mjs"],
+      "pathPrefixes":["persistence"],"generatedOutputs":[],"dependsOn":["candidate-authorization"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject inconsistent persisted candidate bindings.","timeout":"Preserve durable authorization recovery.","empty":"Read legacy authorizations without candidate bindings.","boundary":"Persist immutable workspace and coverage inputs alongside the approved policy hash."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"preflight-binding","sliceId":"preflight-binding","targetPackage":"review",
+      "authoredPaths":["review/verifier.ts","review/candidate-verifier.spec.mjs","review/verifier.spec.mjs","review/verifier-preparation.spec.mjs"],
+      "pathPrefixes":["review"],"generatedOutputs":[],"dependsOn":["authorization-storage"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject missing, mismatched or changed candidate identities.","timeout":"Retain verifier failure behavior.","empty":"Do not fabricate coverage for zero packages.","boundary":"Keep the 40-hex binding, preserve legacy records and adapt existing fixtures without weakening assertions."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-cli-root","sliceId":"candidate-cli-root","targetPackage":"cli",
+      "authoredPaths":["cli/run-context.ts","cli/hitl.ts","cli/commands/authorize.ts","cli/commands/resume.ts","cli/commands/run-lifecycle.ts","cli/authorization-host-root.spec.mjs","cli/progress-sink.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["preflight-binding"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject coverage policy drift against the selected host.","timeout":"Keep interruption recovery independent of provider calls.","empty":"Preserve legacy hosts without coverage.","boundary":"Resolve authorization and base Git identity against the requested root."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-cli-regressions","sliceId":"candidate-cli-regressions","targetPackage":"cli",
+      "authoredPaths":["cli/commands/authorize.spec.mjs","cli/commands/pr.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["candidate-cli-root"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject unauthorized delivery and invalid run states.","timeout":"Keep remote operations mocked.","empty":"Preserve runs without local commits.","boundary":"Compare CLI tree and commit identities with actual isolated Git objects."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-status","sliceId":"candidate-status","targetPackage":"cli",
+      "authoredPaths":["cli/status-integration-failure.ts","cli/status-integration-failure.spec.mjs","cli/status-document.ts"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["candidate-cli-regressions"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Retain typed candidate failure details.","timeout":"Do not resume a failed run.","empty":"Keep older failure records readable.","boundary":"Expose only closed candidate verification metadata."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-quality","sliceId":"candidate-quality","targetPackage":"workflow",
+      "authoredPaths":["workflow/quality-correction-runner.spec.mjs","workflow/quality-correction-failure.ts","workflow/quality-interrupt.ts","workflow/corrected-final-checkpoint.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["candidate-status"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Preserve candidate diagnostics when quality correction fails.","timeout":"Keep interrupted correction adjudication unchanged.","empty":"Preserve old quality records without candidate metadata.","boundary":"Bind corrected verification to the same frozen authorization."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-graph-boundaries","sliceId":"candidate-graph-boundaries","targetPackage":"workflow",
+      "authoredPaths":["workflow/graph.ts","workflow/graph.spec.mjs","workflow/graph-qa-advisory.spec.mjs","workflow/graph-slice2.spec.mjs","workflow/graph-slice3.spec.mjs","workflow/graph-slice4.spec.mjs","workflow/recovery-execution-boundaries.spec.mjs","workflow/recovery-delivery-boundaries.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["candidate-quality"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Keep candidate failures visible in graph outcomes.","timeout":"Resume safely after interrupted branch creation.","empty":"Preserve single-task operation.","boundary":"Exercise multi-task reconciliation with real isolated Git history."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-workspace-git","sliceId":"candidate-workspace-git","targetPackage":"workflow",
+      "authoredPaths":["workflow/nodes/authorization.ts","workflow/nodes/workspace.ts","workflow/nodes/reconcile.ts","workflow/recovered-branch.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["candidate-graph-boundaries"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Refuse reuse when a recorded branch moves.","timeout":"Retain resumable branch creation boundaries.","empty":"Retain detached behavior without Git authorization.","boundary":"Use the selected root and never claim an unrecorded branch."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"candidate-gate","sliceId":"candidate-gate","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-gate.ts","workflow/candidate-preflight-failure.ts","workflow/candidate-preflight.spec.mjs","workflow/preflight-install-failure.spec.mjs","workflow/preflight-gate.spec.mjs","workflow/preflight-invalidated-final.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["candidate-workspace-git","candidate-regression-scripts"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Fail PREFLIGHT_FAILED with candidate and unverified paths.","timeout":"Do not treat interrupted verification as success.","empty":"No changed validated package may be silently skipped.","boundary":"Preserve existing install, quality and Git approval assertions using actual fixture trees."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    }
+  ]
+}

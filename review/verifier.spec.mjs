@@ -10,14 +10,14 @@ import {
 } from './verifier.ts';
 import { makeFixture } from '../testing/test-support.mjs';
 import { gitStub, writePreflightResult } from '../testing/verifier-spec-support.mjs';
+import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
 
 test('@ac AC-03 @case AC-03.1 executePreflightVerifier parses successful preflight and emits 5-point binding', async () => {
 	const fixture = makeFixture('verifier-test-2', []);
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
 	fs.mkdirSync(path.join(worktreeDir, 'tools'), { recursive: true });
 
-	const baseCommitSha = '2222222222222222222222222222222222222222';
-	const targetTreeSha = '3333333333333333333333333333333333333333';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 
 	// Write mock successful .agent-preflight-last.json
 	const preflightJsonPath = path.join(worktreeDir, 'tools/.agent-preflight-last.json');
@@ -64,8 +64,7 @@ test('executePreflightVerifier handles failing preflight and generates failure p
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
 	fs.mkdirSync(worktreeDir, { recursive: true });
 
-	const baseCommitSha = '4444444444444444444444444444444444444444';
-	const targetTreeSha = '5555555555555555555555555555555555555555';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 
 	const mockFailingExec = () => {
 		const err = new Error('Preflight exit 1');
@@ -110,8 +109,7 @@ test('executePreflightVerifier handles failing preflight and generates failure p
 test('executePreflightVerifier fails closed on base mismatch', async () => {
 	const fixture = makeFixture('verifier-test-base-mismatch', []);
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-	const baseCommitSha = '2222222222222222222222222222222222222222';
-	const targetTreeSha = '3333333333333333333333333333333333333333';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 	writePreflightResult(worktreeDir, {
 		schemaVersion: 1,
 		status: 'OK',
@@ -143,8 +141,7 @@ test('executePreflightVerifier fails closed on base mismatch', async () => {
 test('executePreflightVerifier fails closed on gitHeadSha mismatch', async () => {
 	const fixture = makeFixture('verifier-test-head-mismatch', []);
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-	const baseCommitSha = '2222222222222222222222222222222222222222';
-	const targetTreeSha = '3333333333333333333333333333333333333333';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 	writePreflightResult(worktreeDir, {
 		schemaVersion: 1,
 		status: 'OK',
@@ -176,8 +173,7 @@ test('executePreflightVerifier fails closed on gitHeadSha mismatch', async () =>
 test('@ac AC-03 @case AC-03.4 executePreflightVerifier fails closed when canonical is false or status not OK', async () => {
 	const fixture = makeFixture('verifier-test-noncanonical', []);
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-	const baseCommitSha = '2222222222222222222222222222222222222222';
-	const targetTreeSha = '3333333333333333333333333333333333333333';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 	writePreflightResult(worktreeDir, {
 		schemaVersion: 1,
 		status: 'OK',
@@ -211,8 +207,7 @@ test('executePreflightVerifier fails closed on malformed JSON', async () => {
 	const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
 	fs.mkdirSync(path.join(worktreeDir, 'tools'), { recursive: true });
 
-	const baseCommitSha = '2222222222222222222222222222222222222222';
-	const targetTreeSha = '3333333333333333333333333333333333333333';
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 
 	const preflightJsonPath = path.join(worktreeDir, 'tools/.agent-preflight-last.json');
 	fs.writeFileSync(preflightJsonPath, '{"broken json');
@@ -353,14 +348,14 @@ test('@ac AC-05 @case AC-05.1 executePreflightVerifier reports the full gitHeadS
 	const fixture = makeFixture('verifier-ac05-1', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const base = '2'.repeat(40);
+		const { baseCommitSha: base, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 		const head = '8'.repeat(40);
 		writePreflightResult(worktreeDir, { status: 'OK', canonical: true, exitCode: 0, base, gitHeadSha: head });
 		const result = await executePreflightVerifier({
 			runId: fixture.runId,
 			worktreeDir,
 			baseCommitSha: base,
-			targetTreeSha: '3'.repeat(40),
+			targetTreeSha,
 			artifactStore: fixture.artifacts,
 			execCli: () => '',
 		});
@@ -410,9 +405,8 @@ test('@ac AC-05 @case AC-05.2 a committed PASS carries commitSha and treeSha and
 	const fixture = makeFixture('verifier-ac05-pass-shapes', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const base = '2'.repeat(40);
+		const { baseCommitSha: base, targetTreeSha: tree } = initializeCandidateFixture(worktreeDir);
 		const commit = '3'.repeat(40);
-		const tree = '4'.repeat(40);
 		writePreflightResult(worktreeDir, { status: 'OK', canonical: true, exitCode: 0, base, gitHeadSha: commit });
 		const committed = await executeCommittedPreflightVerifier({
 			runId: fixture.runId,
@@ -452,8 +446,7 @@ test('@ac AC-03 @case AC-03.3 @case AC-03.5 runPreflightAndBind supports custom 
 	const fixture = makeFixture('verifier-ac03-custom', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const base = '2'.repeat(40);
-		const tree = '3'.repeat(40);
+		const { baseCommitSha: base, targetTreeSha: tree } = initializeCandidateFixture(worktreeDir);
 		fs.mkdirSync(path.join(worktreeDir, 'build'), { recursive: true });
 		fs.writeFileSync(
 			path.join(worktreeDir, 'build/verify.json'),
@@ -483,9 +476,8 @@ test('@ac AC-05 @case AC-05.5 both verifiers copy integrationDiagnostics from a 
 	const fixture = makeFixture('verifier-diagnostics-field', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const base = '2'.repeat(40);
+		const { baseCommitSha: base, targetTreeSha: tree } = initializeCandidateFixture(worktreeDir);
 		const commit = '3'.repeat(40);
-		const tree = '4'.repeat(40);
 		const diagnostics = { schemaVersion: '1', coverageFloor: { pass: false, paths: ['services/billing/src/orphan.ts'] } };
 		const fail = () => { const err = new Error('fail'); err.status = 1; err.stdout = 'FAIL'; err.stderr = ''; throw err; };
 		writePreflightResult(worktreeDir, { status: 'FAIL', canonical: false, exitCode: 1, base, gitHeadSha: base, integrationDiagnostics: diagnostics });

@@ -134,7 +134,7 @@ export function planTaskDag({
 	const plan = taskManifest ? planManifestTasks(branch)
 		: allowedPackages.length <= 1 ? planSinglePackageTask(branch) : planPackagesFromAuthorization(branch);
 	return authorization.qualityPlan === undefined ? plan
-		: attachApprovedQualityPlan(plan, authorization.qualityPlan, draft?.acceptanceCriteria ?? []);
+		: attachApprovedQualityPlan(plan, authorization.qualityPlan, draft?.acceptanceCriteria ?? [], { allowedPackages, allowedPathPrefixes });
 }
 
 function asReadinessDraft(draft: PlannerDraftInput | null): ReadinessDraftLike {

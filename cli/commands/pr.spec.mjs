@@ -3,27 +3,21 @@ import test from 'node:test';
 import { runCli } from '../cli.ts';
 import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
 import { FakeModelGovernor } from '../../testing/fake-model-governor.ts';
-import { citingSpecWriteAction, completeProposal, createMockExecCli, createMockGitCli, grammaticalAcceptance } from '../../testing/test-support.mjs';
-import { slug, cleanupRun, writeResponse } from '../../testing/cli-test-support.ts';
+import { makeRealGraphFixture } from '../../testing/real-graph-fixture.ts';
+import { citingSpecWriteAction, completeProposal, grammaticalAcceptance } from '../../testing/test-support.mjs';
+import { slug, cleanupRun, writeResponse as writeGlobalResponse } from '../../testing/cli-test-support.ts';
 
 test('CLI pr command prepares PR body on READY_FOR_GIT_APPROVAL', async () => {
 	const testSlug = slug('pr-ready');
-	const baseCommitSha = '1'.repeat(40);
-	const targetTreeSha = '2'.repeat(40);
-	const gitCli = createMockGitCli({
-		baseCommitSha,
-		targetTreeSha,
-		commitSha: null,
-		stagedPath: 'tools/example.mjs',
-	});
-	const execCli = createMockExecCli({ baseCommitSha });
-	const governor = new FakeModelGovernor([
+	const fixture = makeRealGraphFixture('pr-ready', [
 		completeProposal({ touchedSurfaces: ['tools'] }),
 		citingSpecWriteAction('tools/example.spec.mjs'),
 		{ action: { kind: 'complete', summary: 'Implemented feature without commits' } },
 		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
 		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
 	]);
+	const { rootDir: REPOSITORY_ROOT, governor, gitCli, execCli } = fixture;
+	const writeResponse = (id, name, value) => writeGlobalResponse(id, name, value, REPOSITORY_ROOT);
 
 	let runId;
 	try {
@@ -97,22 +91,22 @@ test('CLI pr command prepares PR body on READY_FOR_GIT_APPROVAL', async () => {
 		assert.equal(prHuman.exitCode, 0);
 		assert.match(prHuman.human, /PR body prepared at tools\/\.agent-sdlc/);
 	} finally {
-		if (runId) cleanupRun(runId);
+		fixture.close();
 	}
 });
 
 test('CLI pr command with --push and --open-pr pushes and opens draft PR on DONE run', async () => {
 	const testSlug = slug('pr-done-open');
-	const baseCommitSha = '1'.repeat(40);
-	const targetTreeSha = '2'.repeat(40);
-	const commitSha = '3'.repeat(40);
 	const pushedRefs = [];
-	const baseGitCli = createMockGitCli({
-		baseCommitSha,
-		targetTreeSha,
-		commitSha,
-		stagedPath: 'tools/example.mjs',
-	});
+	const fixture = makeRealGraphFixture('pr-done-open', [
+		completeProposal({ touchedSurfaces: ['tools'] }),
+		citingSpecWriteAction('tools/example.spec.mjs'),
+		{ action: { kind: 'complete', summary: 'Implemented feature' } },
+		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
+		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
+	]);
+	const { rootDir: REPOSITORY_ROOT, governor, execCli, gitCli: baseGitCli } = fixture;
+	const writeResponse = (id, name, value) => writeGlobalResponse(id, name, value, REPOSITORY_ROOT);
 	const gitCli = (cmd, args = [], opts = {}) => {
 		if (cmd === 'git' && args[0] === 'push') {
 			const remote = args.includes('-u') ? args[2] : args[1];
@@ -122,20 +116,12 @@ test('CLI pr command with --push and --open-pr pushes and opens draft PR on DONE
 		}
 		return baseGitCli(cmd, args, opts);
 	};
-	const execCli = createMockExecCli({ baseCommitSha, commitSha });
 	const ghCli = (cmd, args = [], opts = {}) => {
 		if (cmd === 'gh' && args.includes('pr') && args.includes('create')) {
 			return 'https://github.com/evelbulgroz/agent-sdlc/pull/101\n';
 		}
 		throw new Error(`Unexpected command: ${cmd}`);
 	};
-	const governor = new FakeModelGovernor([
-		completeProposal({ touchedSurfaces: ['tools'] }),
-		citingSpecWriteAction('tools/example.spec.mjs'),
-		{ action: { kind: 'complete', summary: 'Implemented feature' } },
-		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
-		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
-	]);
 
 	let runId;
 	try {
@@ -212,7 +198,7 @@ test('CLI pr command with --push and --open-pr pushes and opens draft PR on DONE
 		assert.equal(prHuman.exitCode, 0);
 		assert.match(prHuman.human, /Draft pull request opened: https:\/\/github\.com\/evelbulgroz\/agent-sdlc\/pull\/101 \(#101\)/);
 	} finally {
-		if (runId) cleanupRun(runId);
+		fixture.close();
 	}
 });
 

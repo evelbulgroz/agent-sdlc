@@ -1,0 +1,166 @@
+{
+  "schemaVersion":"1.0.0",
+  "slices":[
+    {"sliceId":"test-failure-diagnostic","kind":"enabling","goal":"Validate a candidate-bound test failure diagnostic.","acceptanceCriteria":[],"dependsOn":[]},
+    {"sliceId":"failure-provenance","kind":"enabling","goal":"Bind a fresh failed verification to its actual process and candidate.","acceptanceCriteria":[],"dependsOn":["test-failure-diagnostic"]},
+    {"sliceId":"repair-contract","kind":"enabling","goal":"Define the distinct repair response card contract.","acceptanceCriteria":[],"dependsOn":["failure-provenance"]},
+    {"sliceId":"repair-card","kind":"enabling","goal":"Build and validate a separate semantic repair card.","acceptanceCriteria":[],"dependsOn":["repair-contract"]},
+    {"sliceId":"repair-projection","kind":"enabling","goal":"Project the semantic repair card in the operator shell.","acceptanceCriteria":[],"dependsOn":["repair-card"]},
+    {"sliceId":"quality-closure-gates","kind":"enabling","goal":"Preserve staged quality closure rebuilding and review.","acceptanceCriteria":[],"dependsOn":["repair-projection"]},
+    {"sliceId":"quality-invalidation","kind":"enabling","goal":"Share atomic invalidation of affected quality evidence.","acceptanceCriteria":[],"dependsOn":["quality-closure-gates"]},
+    {"sliceId":"repair-reconciliation","kind":"enabling","goal":"Prove frozen task deltas reconstruct the candidate.","acceptanceCriteria":[],"dependsOn":["quality-invalidation"]},
+    {"sliceId":"quality-repair-basis","kind":"enabling","goal":"Prove the selected quality revisions reconstruct the failed candidate.","acceptanceCriteria":[],"dependsOn":["repair-reconciliation"]},
+    {"sliceId":"repair-decision","kind":"enabling","goal":"Consume approved decisions once before editing.","acceptanceCriteria":[],"dependsOn":["quality-repair-basis"]},
+    {"sliceId":"quality-repair-stage","kind":"enabling","goal":"Persist the approved checkpoint-quality revision basis.","acceptanceCriteria":[],"dependsOn":["repair-decision"]},
+    {"sliceId":"quality-preflight-record","kind":"enabling","goal":"Persist and invalidate an approved preflight quality correction.","acceptanceCriteria":[],"dependsOn":["quality-repair-stage"]},
+    {"sliceId":"quality-activation","kind":"enabling","goal":"Atomically activate the bound correction without allowing early selection.","acceptanceCriteria":[],"dependsOn":["quality-preflight-record"]},
+    {"sliceId":"repair-execution","kind":"enabling","goal":"Execute bounded semantic repair in an isolated candidate.","acceptanceCriteria":[],"dependsOn":["quality-activation"]},
+    {"sliceId":"repair-eligibility","kind":"enabling","goal":"Prove repair eligibility before offering approval.","acceptanceCriteria":[],"dependsOn":["repair-execution"]},
+    {"sliceId":"repair-core","kind":"enabling","goal":"Reverify and select a proven repaired candidate.","acceptanceCriteria":[],"dependsOn":["repair-eligibility"]},
+    {"sliceId":"repair-resume","kind":"enabling","goal":"Route an approved semantic repair response.","acceptanceCriteria":[],"dependsOn":["repair-core"]},
+    {"sliceId":"repair-gate","kind":"enabling","goal":"Offer repair only after preflight precedence checks.","acceptanceCriteria":[],"dependsOn":["repair-resume"]},
+    {"sliceId":"repair-e2e","kind":"vertical","goal":"Verify operator-approved repair end to end.","acceptanceCriteria":["AC-01","AC-02","AC-03"],"dependsOn":["repair-gate"]}
+  ],
+  "tasks":[
+    {
+      "taskId":"test-failure-diagnostic","sliceId":"test-failure-diagnostic","targetPackage":"review",
+      "authoredPaths":["review/integration-diagnostics.ts","review/preflight-test-failure.spec.mjs"],
+      "pathPrefixes":["review"],"generatedOutputs":[],"dependsOn":[],"deliveryLayers":["contracts"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject malformed, ambiguous or mixed diagnostics.","timeout":"Timeouts are not semantic test failures.","empty":"Missing diagnostics remain unclassified.","boundary":"Keep coverage-floor and quality-review classification unchanged."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"failure-provenance","sliceId":"failure-provenance","targetPackage":"host",
+      "authoredPaths":["host/verify-runner.ts","host/verify-receipt-freshness.ts"],
+      "pathPrefixes":["host"],"generatedOutputs":[],"dependsOn":["test-failure-diagnostic"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale or contradictory failure receipts.","timeout":"Signals and spawn failures are not completed test failures.","empty":"Hosts without a result file cannot supply a repair diagnostic.","boundary":"Record a fresh receipt and actual process exit without changing legacy verification."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"preflight-binding","sliceId":"failure-provenance","targetPackage":"review",
+      "authoredPaths":["review/verifier.ts","review/preflight-test-failure-verifier.spec.mjs"],
+      "pathPrefixes":["review"],"generatedOutputs":[],"dependsOn":["failure-provenance"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject mismatched candidate and command.","timeout":"Never bind interrupted execution.","empty":"No typed diagnostic yields no repair binding.","boundary":"Recheck the candidate and preserve existing preflight behavior."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-contract","sliceId":"repair-contract","targetPackage":"policy",
+      "authoredPaths":["policy/contracts/host-invocation-schema.ts","policy/contracts/preflight-repair-card.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":["preflight-binding"],"deliveryLayers":["contracts"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject malformed and unknown repair responses.","timeout":"No contract validation executes commands.","empty":"Preserve existing host response cards.","boundary":"Keep continuation action answer and retain legacy response vocabularies."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-execution","sliceId":"repair-execution","targetPackage":"execution",
+      "authoredPaths":["execution/preflight-repair-executor.ts","execution/preflight-repair-executor.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["quality-activation"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject edits outside the exact original write set.","timeout":"Persist budget use across interrupted attempts.","empty":"An unchanged candidate cannot pass.","boundary":"Invoke only the bound task without adding an iteration."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-card","sliceId":"repair-card","targetPackage":"cli",
+      "authoredPaths":["cli/correction-reply.ts","cli/preflight-repair-card.ts","cli/preflight-repair-reply.ts"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["repair-contract"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale, replayed or mismatched approval bindings.","timeout":"A status read does not execute repair.","empty":"No eligible owner produces no new card.","boundary":"Preserve the coverage deletion and quality-review actions."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-projection","sliceId":"repair-projection","targetPackage":"cli",
+      "authoredPaths":["cli/continuation.ts","cli/host-invocation.ts","cli/status-integration-failure.ts","cli/preflight-repair-card.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["repair-card"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Invalid offers project stop rather than an executable card.","timeout":"Status projection never edits the candidate.","empty":"Old halted records remain readable.","boundary":"Project answer and distinct response choices without altering the deletion card."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-resume","sliceId":"repair-resume","targetPackage":"cli",
+      "authoredPaths":["cli/shell-driver.ts","cli/commands/resume.ts"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["repair-core"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale or consumed repair replies before edits.","timeout":"An interrupted resume cannot reset the repair budget.","empty":"Stop leaves the candidate untouched.","boundary":"Route the new response separately from existing deletion and quality-review handlers."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-closure-gates","sliceId":"quality-closure-gates","targetPackage":"workflow",
+      "authoredPaths":["workflow/quality-correction-closures.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-projection"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject corrected closures without accepted evidence.","timeout":"Keep incomplete corrections blocked.","empty":"Do not create a closure when none was invalidated.","boundary":"Preserve existing slice and final quality review gates."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-invalidation","sliceId":"quality-invalidation","targetPackage":"persistence",
+      "authoredPaths":["persistence/quality-corrections.ts","persistence/quality-correction-invalidation.ts","persistence/quality-correction-invalidation.spec.mjs"],
+      "pathPrefixes":["persistence"],"generatedOutputs":[],"dependsOn":["quality-closure-gates"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale decisions without invalidating evidence.","timeout":"Keep invalidation in the decision transaction.","empty":"Do not invalidate unrelated task evidence.","boundary":"Preserve quality-review correction behavior and require candidate-bound preflight completion."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-reconciliation","sliceId":"repair-reconciliation","targetPackage":"execution",
+      "authoredPaths":["execution/preflight-repair-reconcile.ts","execution/preflight-repair-reconcile.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["quality-invalidation"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject changed, incomplete or incompatible task deltas.","timeout":"Reconstruction never executes an edit.","empty":"Missing task history cannot prove a candidate.","boundary":"Prove owner-only projection recreates the repaired integration tree."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-repair-basis","sliceId":"quality-repair-basis","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-quality-repair-basis.ts","workflow/preflight-quality-repair-basis.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-reconciliation"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject changed candidate or parent provenance.","timeout":"Proving the basis does not consume an edit iteration.","empty":"Missing selected revisions cannot authorize staging.","boundary":"Bind every selected revision and all affected consumers without changing quality evidence."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-decision","sliceId":"repair-decision","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-repair-decision.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["quality-repair-basis"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale or unauthorized replies.","timeout":"Never replay a claimed approval.","empty":"Missing cards cannot be consumed.","boundary":"Reserve run and task budget atomically."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-repair-stage","sliceId":"quality-repair-stage","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-quality-repair-stage.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-decision"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale approvals, changed candidates, and changed quality budgets.","timeout":"Persist the basis atomically with its transition and never spend twice on replay.","empty":"Missing approval cannot create a staged basis.","boundary":"Leave selections, prior evidence, and the original candidate unchanged."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-preflight-record","sliceId":"quality-preflight-record","targetPackage":"persistence",
+      "authoredPaths":["persistence/quality-preflight-correction.ts","persistence/quality-records.ts","persistence/runtime-store.ts"],
+      "pathPrefixes":["persistence"],"generatedOutputs":[],"dependsOn":["quality-repair-stage"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject changed approval, artifact, authorization, candidate, budget, or selections.","timeout":"Keep invalidation and correction recording in one transaction.","empty":"Missing staged basis cannot create a correction.","boundary":"Block ordinary correction completion until candidate-bound preflight selection exists."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"quality-activation","sliceId":"quality-activation","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-quality-repair-activate.ts","workflow/preflight-quality-repair-stage.spec.mjs","workflow/nodes/quality-answer.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["quality-preflight-record"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject stale or corrupt staging evidence.","timeout":"Rollback correction and invalidations if the activation transition fails.","empty":"No decision means no activation.","boundary":"Do not treat preflight authorization as a quality-review answer."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-eligibility","sliceId":"repair-eligibility","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-repair-offer.ts"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-execution"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject candidates not reconstructed by their frozen task deltas.","timeout":"Interrupted verification cannot open a repair card.","empty":"Missing typed provenance cannot open a card.","boundary":"Reject exhausted budgets, protected paths, and previously consumed decisions while allowing checkpoint-quality staging."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-core","sliceId":"repair-core","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-semantic-repair.spec.mjs","workflow/preflight-repair-verifier.ts","workflow/preflight-repair-apply.ts","workflow/preflight-repair-apply.spec.mjs","workflow/preflight-repair-resume.ts","workflow/quality-correction-runner.ts","workflow/corrected-final-checkpoint.ts","workflow/preflight-quality-final.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-eligibility"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Keep original and new candidate failure artifacts separate.","timeout":"Resume cannot reset or double-spend a consumed approval.","empty":"Without a typed diagnostic, preserve the existing repairable halt.","boundary":"Keep install retry and quality-review precedence; rerun the same failed argv and integration verification before success."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-gate","sliceId":"repair-gate","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-gate.ts","workflow/preflight-repair-offer.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["repair-resume"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject invalid or out-of-scope failures.","timeout":"Keep infrastructure retry precedence.","empty":"Missing diagnostics keep the existing halt.","boundary":"Keep coverage and quality-review precedence."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"repair-e2e","sliceId":"repair-e2e","targetPackage":"cli",
+      "authoredPaths":["cli/preflight-repair-resume.spec.mjs"],
+      "pathPrefixes":["cli"],"generatedOutputs":[],"dependsOn":["repair-gate"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Keep repeated failures bound to their candidate.","timeout":"Interrupted approval cannot be replayed.","empty":"Stop preserves source and budget.","boundary":"Verify shell approval reaches a fresh review only after both verification gates."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    }
+  ]
+}

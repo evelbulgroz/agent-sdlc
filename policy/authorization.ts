@@ -4,6 +4,7 @@ import {
 	loadHostProfileOrFallback,
 } from '../host/host-profile.ts';
 import { computePreparationPolicyHash, validatePreparationPolicy } from '../host/verification-preparation.ts';
+import { discoverWorkspace } from '../host/workspace.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import {
 	RUNTIME_SCHEMA_VERSION,
@@ -62,6 +63,18 @@ export function createDefaultAuthorizationEnvelope({
 			? repositoryId
 			: loadHostProfile(rootDir).repositoryId;
 	const hostProfile = loadHostProfileOrFallback(rootDir);
+	let candidateWorkspace: { path: string; packageId: string }[] | undefined;
+	const candidateCoverage = hostProfile.verify.coverage;
+	if (candidateCoverage) {
+		const discovered = discoverWorkspace(rootDir, hostProfile);
+		const workspaceEntries = new Map(discovered.pathToPackage);
+		for (const scope of [...(hostProfile.workspace?.repositoryScopes ?? []), ...(hostProfile.workspace?.allowedPathRoots ?? [])]) {
+			const clean = scope === '.' ? scope : scope.replace(/\/+$/, '');
+			if (!workspaceEntries.has(clean)) workspaceEntries.set(clean, clean);
+		}
+		candidateWorkspace = [...workspaceEntries].map(([path, packageId]) => ({ path, packageId }))
+			.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+	}
 	const preparationPolicyHash = computePreparationPolicyHash(hostProfile.verificationPreparation);
 	if (preparationPolicyHash) validatePreparationPolicy({ profile: hostProfile, rootDir });
 	const approvedQualityPlan = qualityPlan === undefined ? undefined : validateAuthorizedQualityPlan(qualityPlan);
@@ -80,6 +93,8 @@ export function createDefaultAuthorizationEnvelope({
 		targetBranch: targetBranch ?? null,
 		// Omitted (not null-hashed) without preparation, so existing plan policy hashes are unchanged.
 		preparationPolicyHash: preparationPolicyHash ?? undefined,
+		candidateWorkspace,
+		candidateCoverage,
 		qualityPlan: approvedQualityPlan,
 	});
 
@@ -90,6 +105,7 @@ export function createDefaultAuthorizationEnvelope({
 		taskManifestHash,
 		approvedPlanPolicyHash,
 		...(preparationPolicyHash ? { preparationPolicyHash } : {}),
+		...(candidateWorkspace ? { candidateWorkspace, candidateCoverage } : {}),
 		...(approvedQualityPlan ? { qualityPlan: approvedQualityPlan } : {}),
 		repositoryId: resolvedRepositoryId,
 		baseCommitSha,
@@ -234,6 +250,26 @@ export function validateAuthorizationEnvelope(
 		}
 	}
 
+	if (validated.candidateWorkspace) {
+		if (JSON.stringify(validated.candidateCoverage) !== JSON.stringify(resolvedProfile.verify.coverage)) {
+			throw new SdlcError('AUTHORIZATION_INVALID', 'Host candidate coverage policy differs from authorization; reauthorize the run');
+		}
+		const projection = {
+			runId: validated.runId, approvedSpecHash: validated.approvedSpecHash,
+			taskManifestHash: validated.taskManifestHash, baseCommitSha: validated.baseCommitSha,
+			allowedPackages: [...validated.allowedPackages].sort(), allowedPathPrefixes: [...validated.allowedPathPrefixes].sort(),
+			maxSemanticRepairs: validated.maxSemanticRepairs,
+			createBranch: validated.allowedOperations.createBranch, createLocalCommits: validated.allowedOperations.createLocalCommits,
+			push: validated.allowedOperations.push, openPullRequest: validated.allowedOperations.openPullRequest,
+			targetBranch: validated.targetBranch, preparationPolicyHash: validated.preparationPolicyHash ?? undefined,
+			candidateWorkspace: validated.candidateWorkspace, candidateCoverage: validated.candidateCoverage,
+			qualityPlan: validated.qualityPlan,
+		};
+		const validHash = sha256(projection) === validated.approvedPlanPolicyHash ||
+			(validated.allowedOperations.createBranch && validated.targetBranch === `agent-sdlc/${validated.runId}` &&
+				sha256({ ...projection, targetBranch: null }) === validated.approvedPlanPolicyHash);
+		if (!validHash) throw new SdlcError('AUTHORIZATION_INVALID', 'Authorization policy binding differs from the frozen workspace');
+	}
 	return validated;
 }
 

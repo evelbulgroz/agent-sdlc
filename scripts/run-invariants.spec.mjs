@@ -6,7 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { REPOSITORY_ROOT, liveRunRoot } from '../persistence/run-paths.ts';
 import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
-import { implementerScript, makeGraphFixture, reachSpecApproved } from '../testing/graph-fixtures.ts';
+import { implementerScript, reachSpecApproved } from '../testing/graph-fixtures.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 import { main, parseInvariantArgs } from './run-invariants.ts';
 
 function captureMain(args) {
@@ -32,13 +33,14 @@ test('parseInvariantArgs resolves --root and defaults to this checkout', () => {
 });
 
 test('@ac AC-07 --root audits a store that lives in another repository and reports git it cannot read as a failure', async () => {
-	const fixture = makeGraphFixture('qual-invariants-root', implementerScript(), { profile: 'slice3' });
+	const fixture = makeRealGraphFixture('qual-invariants-root', implementerScript());
 	const otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qual-root-'));
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const terminal = await fixture.runtime.authorize(
 			approved,
 			createDefaultAuthorizationEnvelope({
+				rootDir: fixture.rootDir,
 				runId: fixture.runId,
 				approvedSpecHash: approved.approvedSpecHash,
 				baseCommitSha: fixture.baseCommitSha,

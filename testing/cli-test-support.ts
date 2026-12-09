@@ -48,8 +48,8 @@ export async function checkpointState(runtime: SdlcWorkflowRuntime, state: Reado
 }
 
 
-export function writeResponse(runId: string, name: string, value: unknown) {
-	const filename = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc', runId, `${name}.json`);
+export function writeResponse(runId: string, name: string, value: unknown, rootDir = REPOSITORY_ROOT) {
+	const filename = path.join(rootDir, 'tools/.agent-sdlc', runId, `${name}.json`);
 	fs.writeFileSync(filename, `${JSON.stringify(value)}\n`, { mode: 0o600 });
 	return filename;
 }

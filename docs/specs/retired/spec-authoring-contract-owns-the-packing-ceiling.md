@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-08 (implemented on `585a448`). This file is no longer a `check-spec` goal.
+
 Ready for `shell start`. This host profile declares no `productEvidence`, so this goal has no obligations file.
 
 ## Goal

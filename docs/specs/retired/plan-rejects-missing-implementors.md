@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-08 (implemented on `2999275`). This file is no longer a `check-spec` goal.
+
 Ready for `shell start`. This host profile declares no `productEvidence`, so this goal has no obligations file.
 
 ## Goal
@@ -64,7 +66,7 @@ None. No host profile, HTTP, or OpenAPI change. One in-process error code is add
 ## Verification plan
 
 - `policy/plan-implementors.spec.mjs` proves AC-01 and AC-02. Each new title cites one `@ac` and exactly one `@case`. The fixture root is a temporary directory, and the call passes `workspacePackages` for `pkg`.
-- The task manifest is `docs/specs/ready/plan-rejects-missing-implementors.tasks.json`. Slice `reject-outside-implementors` owns AC-01 and AC-02. Task `fixture-package-implementors-task` is the fixture-package test task. It authors `policy/policy-gate.ts`, `policy/errors.ts`, and `policy/plan-implementors.spec.mjs`. That test creates a temporary root, writes package directory `pkg` under that root, and passes `workspacePackages` and `rootDir` for that root. It does not add `pkg` to the agent-sdlc checkout or the fitness-app checkout.
+- The task manifest is `docs/specs/retired/plan-rejects-missing-implementors.tasks.json`. Slice `reject-outside-implementors` owns AC-01 and AC-02. Task `fixture-package-implementors-task` is the fixture-package test task. It authors `policy/policy-gate.ts`, `policy/errors.ts`, and `policy/plan-implementors.spec.mjs`. That test creates a temporary root, writes package directory `pkg` under that root, and passes `workspacePackages` and `rootDir` for that root. It does not add `pkg` to the agent-sdlc checkout or the fitness-app checkout.
 - `policy/policy-gate.spec.mjs` is run unchanged, including `evaluatePolicyGate passes a valid 1-task plan`.
 - Exception to the package done bar: task `verificationCommand` stays `["pnpm", "run", "test:unit"]` because the manifest accepts one `pnpm run` script argv, this host has no `commandPolicy.repositoryScripts`, and execution allows that unfiltered argv only for `test:unit`. Before this spec is claimed done, run `pnpm run build && pnpm run typecheck && pnpm run test:unit && node cli/cli.ts reliability replay` once. That operator bar is not a task argv, and this change does not add a host repository script.
 - Canary qualification is not part of this verification. `policy/policy-gate.ts` is in `boundedPlanningHash`, so the next canary start needs a current qualification. This spec does not run that qualification.

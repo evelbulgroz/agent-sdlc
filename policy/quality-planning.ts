@@ -1,6 +1,7 @@
 import { validateTaskPlan, type TaskPlan } from './contracts.ts';
 import {
 	qualityPolicyHash,
+	QualityOwnershipError,
 	validateAuthorizedQualityPlan,
 	validateQualityPlan,
 	type AuthorizedQualityPlan,
@@ -12,7 +13,18 @@ export function attachApprovedQualityPlan(
 	legacyPlan: TaskPlan,
 	qualityInput: unknown,
 	criteria: readonly string[],
+	authorization?: { readonly allowedPackages: readonly string[]; readonly allowedPathPrefixes: readonly string[] },
 ): TaskPlan {
+	if (qualityInput && typeof qualityInput === 'object' && 'evidenceObligations' in qualityInput &&
+		Array.isArray(qualityInput.evidenceObligations)) {
+		for (const item of qualityInput.evidenceObligations) {
+			if (item && typeof item === 'object' && (!Array.isArray(item.implementationPaths) || item.implementationPaths.length === 0)) {
+				throw new SdlcError('TASK_PLAN_INVALID', 'Evidence obligation is missing implementationPaths', {
+					criterionId: item.criterionId, obligationId: item.obligationId, path: null, reason: 'MISSING_IMPLEMENTATION_PATH',
+				});
+			}
+		}
+	}
 	const quality = validateAuthorizedQualityPlan(qualityInput);
 	if (!legacyPlan.slices?.length) throw new SdlcError('TASK_PLAN_INVALID', 'Quality plan requires explicit slices');
 	const criterionCases: Record<string, readonly string[]> = {};
@@ -51,12 +63,21 @@ export function attachApprovedQualityPlan(
 		}
 	}
 	if (seen.size !== expected.size) throw new SdlcError('TASK_PLAN_INVALID', 'Quality plan omits acceptance obligations');
-	validateQualityPlan({
-		...quality,
-		qualityPolicyHash: qualityPolicyHash(quality.qualityPolicy),
-		slices: legacyPlan.slices,
-		tasks: legacyPlan.tasks,
-	}, { criterionCases });
+	try {
+		validateQualityPlan({
+			...quality,
+			qualityPolicyHash: qualityPolicyHash(quality.qualityPolicy),
+			slices: legacyPlan.slices,
+			tasks: legacyPlan.tasks,
+		}, { criterionCases, strictOwnership: true, authorization });
+	} catch (error: unknown) {
+		if (error instanceof QualityOwnershipError) {
+			throw new SdlcError('TASK_PLAN_INVALID', error.message, {
+				criterionId: error.criterionId, obligationId: error.obligationId, path: error.path, reason: error.reason,
+			}, { cause: error });
+		}
+		throw error;
+	}
 	const runtimeFields = [
 		'status', 'worktreeSubdir', 'baseCommitSha', 'parentTreeSha', 'parentCommitSha',
 		'targetTreeSha', 'patchHash', 'failurePacketArtifact', 'repairCount', 'failureMetadata',

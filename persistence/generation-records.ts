@@ -123,6 +123,11 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 		const auth = validateRunAuthorization(authorizationInput);
 		return ctx.transaction(() => {
 			const qualityKey = auth.approvedPlanPolicyHash;
+			if (auth.candidateWorkspace) {
+				qualityStorage.put(auth.runId, 'authorization-workspace', qualityKey, {
+					candidateWorkspace: auth.candidateWorkspace, candidateCoverage: auth.candidateCoverage, targetBranch: auth.targetBranch,
+				});
+			}
 			const existingQuality = qualityStorage.get(auth.runId, 'authorization-quality', qualityKey);
 			if (auth.qualityPlan || existingQuality) {
 				qualityStorage.put(auth.runId, 'authorization-quality', qualityKey, {
@@ -187,6 +192,11 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 		if (!row) return null;
 		const quality = qualityStorage.get<{ qualityPlan: RunAuthorizationRecord['qualityPlan'] | null }>(
 			runId, 'authorization-quality', row.approved_plan_policy_hash);
+		const workspace = qualityStorage.get<{
+			candidateWorkspace: RunAuthorizationRecord['candidateWorkspace'];
+			candidateCoverage: RunAuthorizationRecord['candidateCoverage']; targetBranch: string | null;
+		}>(
+			runId, 'authorization-workspace', row.approved_plan_policy_hash);
 		return validateRunAuthorization({
 			schemaVersion: RUNTIME_SCHEMA_VERSION,
 			runId: row.run_id,
@@ -194,6 +204,10 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 			taskManifestHash: row.task_manifest_hash ?? null,
 			approvedPlanPolicyHash: row.approved_plan_policy_hash,
 			preparationPolicyHash: row.preparation_policy_hash ?? null,
+			...(workspace?.candidateWorkspace ? {
+				candidateWorkspace: workspace.candidateWorkspace, candidateCoverage: workspace.candidateCoverage,
+			} : {}),
+			...(workspace ? { targetBranch: workspace.targetBranch } : {}),
 			repositoryId: row.repository_id,
 			baseCommitSha: row.base_commit_sha,
 			allowedPackages: JSON.parse(row.allowed_packages_json),

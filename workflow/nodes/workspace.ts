@@ -13,6 +13,7 @@ import {
 } from '../node-helpers.ts';
 import { checkoutRecordedPriorTask } from '../prior-task-tree.ts';
 import { assertPlanFrozenThenCreateWorktree } from '../worktree-guard.ts';
+import { freshIntegrationCheckout } from '../reconciliation.ts';
 import { timedSpan } from '../../persistence/run-spans.ts';
 
 export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
@@ -29,7 +30,8 @@ export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 			);
 		}
 		const existingCommit = runtime.runtimeStore.getGitCommit(snapshot.runId);
-		const deferGitMaterialization = shouldDeferGitMaterialization(auth);
+		const plan = runtime.runtimeStore.getTaskPlan(snapshot.runId);
+		const deferGitMaterialization = shouldDeferGitMaterialization(auth) || (plan !== null && freshIntegrationCheckout(plan));
 		const worktreeResult = assertPlanFrozenThenCreateWorktree({
 			snapshot,
 			runId: snapshot.runId,
@@ -39,6 +41,7 @@ export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 				auth.allowedOperations?.createBranch && !deferGitMaterialization
 					? auth.targetBranch
 					: undefined,
+			rootDir: runtime.rootDir,
 			gitCli: runtime.gitCli,
 		});
 		checkoutRecordedPriorTask({
@@ -54,6 +57,7 @@ export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 				worktreeDir: worktreeResult.worktreeDir,
 				baseCommitSha: auth.baseCommitSha,
 				branchName: auth.targetBranch ?? '',
+				rootDir: runtime.rootDir,
 				gitCli: runtime.gitCli,
 			});
 			if (branchResult.created) {

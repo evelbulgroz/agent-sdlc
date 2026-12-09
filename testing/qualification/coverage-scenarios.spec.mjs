@@ -2,17 +2,18 @@ import '../use-fixture-monorepo.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDefaultAuthorizationEnvelope } from '../../policy/authorization.ts';
-import { CITING_SPEC_PATH, createMockExecCli, leanWriteAction } from '../test-support.mjs';
+import { CITING_SPEC_PATH, leanWriteAction } from '../test-support.mjs';
 import {
 	billingProposal,
 	implementerScript,
-	makeGraphFixture,
 	reachSpecApproved,
 } from '../graph-fixtures.ts';
+import { makeRealGraphFixture } from '../real-graph-fixture.ts';
 
 async function authorizeRun(fixture) {
 	const approved = await reachSpecApproved(fixture);
 	const envelope = createDefaultAuthorizationEnvelope({
+		rootDir: fixture.rootDir,
 		runId: fixture.runId,
 		approvedSpecHash: approved.approvedSpecHash,
 		baseCommitSha: fixture.baseCommitSha,
@@ -38,10 +39,10 @@ function scriptWithSpec(specSource) {
 
 // S2a gate: a test that cites an approved criterion but asserts nothing never discharges it.
 test('@ac AC-03 @case AC-03.S2a a cited test with no assertion blocks the run with AC_COVERAGE_FAILED', async () => {
-	const fixture = makeGraphFixture(
+	const fixture = makeRealGraphFixture(
 		'qual-s2a',
 		scriptWithSpec("it('holds the approved outcome @ac AC-01', () => {\n  const value = 1;\n});\n"),
-		{ profile: 'slice3', execCli: createMockExecCli({ requireAcceptanceCitation: false }) },
+		{ requireAcceptanceCitation: false },
 	);
 	try {
 		const terminal = await authorizeRun(fixture);
@@ -61,7 +62,7 @@ test('@ac AC-03 @case AC-03.S2a a cited test with no assertion blocks the run wi
 // S2b known gap: a literal assertion is only warned about. When the engine blocks no-op
 // assertions, this scenario must flip to a gate, so the assertions below will fail.
 test('@ac AC-04 @case AC-04.S2b a test asserting only a literal reaches READY with a no-op warning', async () => {
-	const fixture = makeGraphFixture('qual-s2b', implementerScript(), { profile: 'slice3' });
+	const fixture = makeRealGraphFixture('qual-s2b', implementerScript());
 	try {
 		const terminal = await authorizeRun(fixture);
 		assert.equal(terminal.state, 'READY_FOR_GIT_APPROVAL', JSON.stringify(terminal.lastError ?? terminal));

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { COMMAND_MAX_BUFFER_BYTES } from '../execution/tool-commands.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
+import { validateCandidateCoverage, type CandidateCoverageResult } from './candidate-coverage.ts';
+import { receiptChanged, receiptIdentity } from './verify-receipt-freshness.ts';
 import {
 	DEFAULT_VERIFY_HEAD_FIELD,
 	DEFAULT_VERIFY_REQUIRE,
@@ -42,7 +44,10 @@ export interface HostVerifyFailOutcome {
 	argv: readonly string[];
 	output: string;
 	processFailed: boolean;
+	completedExitCode?: number;
+	freshResult?: boolean;
 	preflightResult?: Record<string, unknown>;
+	candidateVerification?: Extract<CandidateCoverageResult, { ok: false }>;
 }
 
 export type HostVerifyOutcome = HostVerifyPassOutcome | HostVerifyFailOutcome;
@@ -85,6 +90,9 @@ export async function runHostVerify({
 	expectedHeadSha,
 	headLabel = 'authorized base',
 	expectedBase,
+	candidateCoverageContext,
+	committedVerification = false,
+	expectedCandidateCoverage,
 	execCli = execFileSync,
 }: {
 	worktreeDir: string;
@@ -97,9 +105,30 @@ export async function runHostVerify({
 	expectedHeadSha?: string;
 	headLabel?: string;
 	expectedBase?: string;
+	candidateCoverageContext?: {
+		candidateTreeSha: string;
+		validatedPackages: readonly string[];
+		changedPaths: readonly { readonly path: string; readonly packageId: string | null }[];
+	};
+	committedVerification?: boolean;
+	expectedCandidateCoverage?: HostVerifyConfig['coverage'];
 	execCli?: VerifyExecCliFn;
 }): Promise<HostVerifyOutcome> {
 	const verifyConfig = resolveVerifyConfig({ worktreeDir, rootDir, profile, verify });
+	if (candidateCoverageContext &&
+		JSON.stringify(verifyConfig.coverage ?? null) !== JSON.stringify(expectedCandidateCoverage ?? null)) {
+		return { status: 'FAIL', ok: false, exitCode: 1, command: verifyConfig.argv.join(' '),
+			argv: verifyConfig.argv, output: 'Candidate coverage differs from authorization', processFailed: false,
+			candidateVerification: { ok: false, reason: 'PACKAGE_COVERAGE_MISSING',
+				candidateTreeSha: candidateCoverageContext.candidateTreeSha,
+				unverifiedPaths: candidateCoverageContext.changedPaths.map((item) => item.path).sort() } };
+	}
+	if (verifyConfig.coverage && !candidateCoverageContext && !committedVerification) {
+		return {
+			status: 'FAIL', ok: false, exitCode: 1, command: verifyConfig.argv.join(' '),
+			argv: verifyConfig.argv, output: 'Candidate-bound coverage enforcement is not available', processFailed: false,
+		};
+	}
 	const resolvedBaseSha = baseSha ?? baseCommitSha ?? '';
 	const resolvedExpectedHead = expectedHead ?? expectedHeadSha ?? resolvedBaseSha;
 	const argv = Object.freeze(
@@ -108,10 +137,28 @@ export async function runHostVerify({
 	const executable = argv[0] ?? '';
 	const args = argv.slice(1);
 	const command = argv.join(' ');
+	const priorResultIdentity = receiptIdentity(worktreeDir, verifyConfig.resultPath);
+	const validateCoverage = (result: Record<string, unknown>): HostVerifyFailOutcome | null => {
+		if (!candidateCoverageContext) return null;
+		const checked = validateCandidateCoverage({ coverage: verifyConfig.coverage, result, ...candidateCoverageContext });
+		if (checked.ok) {
+			result.candidateTreeSha = checked.candidateTreeSha;
+			result.validatedPackages = [...checked.validatedPackages];
+			return null;
+		}
+		return { status: 'FAIL', ok: false, exitCode: 1, command, argv,
+			output: `Candidate verification failed: ${checked.reason}`, processFailed: false, candidateVerification: checked };
+	};
+	if (candidateCoverageContext &&
+		(!verifyConfig.coverage || candidateCoverageContext.changedPaths.some((item) => item.packageId === null))) {
+		const failure = validateCoverage({});
+		if (failure) return failure;
+	}
 
 	let stdout = '';
 	let stderr = '';
 	let exitCode = 0;
+	let completedExitCode: number | undefined;
 	try {
 		const rawOut = await Promise.resolve(
 			execCli(executable, args, {
@@ -135,10 +182,15 @@ export async function runHostVerify({
 						stdout?: unknown;
 						stderr?: unknown;
 						message?: unknown;
+						signal?: unknown;
+						killed?: unknown;
 				  })
 				: {};
 		const rawExit = errObj.status ?? errObj.code;
 		exitCode = typeof rawExit === 'number' ? rawExit : 1;
+		if (typeof errObj.status === 'number' && Number.isSafeInteger(errObj.status) &&
+			errObj.status > 0 && errObj.signal === null && errObj.killed !== true &&
+			typeof errObj.code !== 'string') completedExitCode = errObj.status;
 		stdout = errObj.stdout != null ? String(errObj.stdout) : '';
 		stderr =
 			errObj.stderr != null
@@ -167,6 +219,8 @@ export async function runHostVerify({
 			base: resolvedBaseSha,
 			gitHeadSha: resolvedExpectedHead,
 		};
+		const coverageFailure = validateCoverage(preflightResult);
+		if (coverageFailure) return coverageFailure;
 		return {
 			status: 'PASS',
 			ok: true,
@@ -228,6 +282,8 @@ export async function runHostVerify({
 		output,
 		processFailed,
 		preflightResult,
+		...(completedExitCode !== undefined ? { completedExitCode } : {}),
+		freshResult: receiptChanged(priorResultIdentity, receiptIdentity(worktreeDir, verifyConfig.resultPath)),
 	});
 
 	if (exitCode !== 0) {
@@ -278,6 +334,8 @@ export async function runHostVerify({
 		});
 	}
 
+	const coverageFailure = validateCoverage(preflightResult);
+	if (coverageFailure) return coverageFailure;
 	return {
 		status: 'PASS',
 		ok: true,

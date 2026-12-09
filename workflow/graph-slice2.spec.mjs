@@ -11,6 +11,7 @@ import {
 	leanWriteAction,
 } from '../testing/test-support.mjs';
 import { billingProposal, makeGraphFixture, reachSpecApproved } from '../testing/graph-fixtures.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 
 test('Slice 2 graph end-to-end execution completes through READY_FOR_GIT_APPROVAL', async () => {
 	const script = [
@@ -30,11 +31,12 @@ test('Slice 2 graph end-to-end execution completes through READY_FOR_GIT_APPROVA
 		},
 	];
 
-	const fixture = makeGraphFixture('slice2-e2e', script, { profile: 'slice2' });
+	const fixture = makeRealGraphFixture('slice2-e2e', script);
 	try {
 		const approved = await reachSpecApproved(fixture);
 
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -149,11 +151,12 @@ test('@ac AC-02 reviewer P1 findings remain evidence-assessed advisories without
 		},
 	];
 
-	const fixture = makeGraphFixture('slice2-repair-pass', script, { profile: 'slice2' });
+	const fixture = makeRealGraphFixture('slice2-repair-pass', script);
 	try {
 		const approved = await reachSpecApproved(fixture);
 
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,

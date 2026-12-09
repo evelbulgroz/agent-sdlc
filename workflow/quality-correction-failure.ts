@@ -5,6 +5,7 @@ import { liveRunRoot } from '../persistence/run-paths.ts';
 import { sha256, type RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { WorkflowRuntimeLike } from './node-helpers.ts';
+import type { PreflightFailResult } from '../review/verifier.ts';
 
 function failureInterruptId(runId: string, correctionId: string): string {
 	return sha256({ runId, correctionId, kind: 'failed-correction-adjudication' }).slice(0, 32);
@@ -19,10 +20,11 @@ export function pendingCorrectionAdjudication(runtime: WorkflowRuntimeLike, runI
 }
 
 export function blockFailedCorrection({
-	runtime, snapshot, correctionId, message, code,
+	runtime, snapshot, correctionId, message, code, candidateVerification,
 }: {
 	runtime: WorkflowRuntimeLike; snapshot: Readonly<RuntimeState>;
 	correctionId: string; message: string; code: string;
+	candidateVerification?: PreflightFailResult['candidateVerification'];
 }): Readonly<RuntimeState> {
 	const existing = pendingCorrectionAdjudication(runtime, snapshot.runId, correctionId);
 	if (existing) return existing;
@@ -82,6 +84,7 @@ export function blockFailedCorrection({
 				qualityCheckpointBindingHash: bindingHash,
 				lastError: { code, message: `${message}; operator adjudication required`,
 					metadata: { correctionId, requestArtifact, sourceEditsReplayed: false,
+						...(candidateVerification ? { candidateVerification } : {}),
 						recovery: 'operator-adjudication-required' } } },
 			payload: { correctionId, interruptId, bindingHash, failureId, reason: 'QUALITY_REVIEW_BLOCKED' },
 			effects: { createInterrupt: { interruptId, runId: snapshot.runId, kind: 'quality_review',

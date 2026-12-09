@@ -5,6 +5,7 @@ import { createReconciliationConflictInterrupt, validatePendingResponse } from '
 import { type RuntimeState, createEvent } from '../../policy/contracts.ts';
 import { SdlcError } from '../../policy/errors.ts';
 import { createLocalBranch } from '../git-manager.ts';
+import { checkoutRecordedBranch } from '../recovered-branch.ts';
 import { hydrateWorktree } from '../hydration.ts';
 import { checkpointHydrationBinding } from '../checkpoint-hydration.ts';
 import {
@@ -109,12 +110,17 @@ export function createReconcileIntegrationNode(runtime: WorkflowRuntimeLike) {
 
 		let branchResult: { branchName: string; created: boolean; reused: boolean } | null = null;
 		if (auth.allowedOperations?.createBranch && !shouldDeferGitMaterialization(auth)) {
-			branchResult = createLocalBranch({
+			const recorded = freshIntegrationCheckout(plan) && runtime.runtimeStore.listEvents(snapshot.runId)
+				.some((event) => event.eventType === 'GIT_BRANCH_CREATED' &&
+					event.payload?.branchName === auth.targetBranch && event.payload?.baseCommitSha === auth.baseCommitSha);
+			const branchOptions = {
 				worktreeDir: reconcileResult.integrationWorktreePath,
 				baseCommitSha: auth.baseCommitSha,
 				branchName: auth.targetBranch ?? '',
+				rootDir: runtime.rootDir,
 				gitCli: runtime.gitCli,
-			});
+			};
+			branchResult = recorded ? checkoutRecordedBranch(branchOptions) : createLocalBranch(branchOptions);
 			if (branchResult.created) {
 				const alreadyRecorded = runtime.runtimeStore
 					.listEvents(snapshot.runId)

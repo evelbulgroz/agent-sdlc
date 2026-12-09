@@ -1,29 +1,36 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fork } from 'node:child_process';
+import { execFileSync, fork as forkProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { runCli } from '../cli/cli.ts';
-import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 import {
 	cleanupRun,
 	startSpecApproved,
 	waitForBoundary,
 } from '../testing/recovery-fixtures.ts';
 import {
-	createMockExecCli,
-	createMockGitCli,
+	completeProposal,
 	createSlice2SmartGovernor,
-	seedCitingSpecs,
 } from '../testing/test-support.mjs';
 
 test('Slice 2 execution and repair crash boundaries resume without duplicate effects', async (t) => {
+	const fixture = makeRealGraphFixture('recovery-execution', []);
+	const REPOSITORY_ROOT = fixture.rootDir;
+	const runner = fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url));
+	const fork = (module, args, options) => forkProcess(module, args, {
+		...options, env: { ...process.env, SDLC_TEST_REAL_GIT: '1' },
+	});
+	const proposal = completeProposal({ touchedSurfaces: ['tools'] });
+	t.after(() => fixture.close());
 	await t.test('authorization-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('auth-transition');
+		const { runId } = await startSpecApproved('auth-transition', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -46,8 +53,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -71,10 +78,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('worktree-prepared-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('worktree-prep');
+		const { runId } = await startSpecApproved('worktree-prep', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -97,8 +104,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -128,10 +135,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('worktree-hydrated-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('worktree-hydrated');
+		const { runId } = await startSpecApproved('worktree-hydrated', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -154,8 +161,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -181,10 +188,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('task_completed_transition_recorded', async () => {
-		const { runId } = await startSpecApproved('tool-result');
+		const { runId } = await startSpecApproved('tool-result', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -222,8 +229,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -253,10 +260,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('generation-materialized-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('gen-materialized');
+		const { runId } = await startSpecApproved('gen-materialized', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -279,8 +286,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(resumed.result.state, 'READY_FOR_GIT_APPROVAL');
 
@@ -291,7 +298,11 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 				const gen0 = store.getGeneration(runId, 0);
 				assert.ok(gen0);
 				assert.equal(gen0.generation, 0);
-				assert.equal(gen0.targetTreeSha, 'b'.repeat(40));
+				const env = { ...process.env, GIT_INDEX_FILE: path.join(fixture.runtimeDir, 'recovery-index') };
+				const git = (args) => execFileSync('git', args, { cwd: resumed.result.worktreePath, env, encoding: 'utf8' }).trim();
+				git(['read-tree', fixture.baseCommitSha]);
+				git(['add', '-A']);
+				assert.equal(gen0.targetTreeSha, git(['write-tree']));
 				const events = store.listEvents(runId);
 				assert.equal(
 					events.filter((event) => event.eventType === 'GENERATION_MATERIALIZED').length,
@@ -306,10 +317,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('review-evaluated-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('review-eval');
+		const { runId } = await startSpecApproved('review-eval', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -332,8 +343,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(resumed.result.state, 'READY_FOR_GIT_APPROVAL');
 
@@ -355,10 +366,10 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 	});
 
 	await t.test('ready-git-approval-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('ready-git');
+		const { runId } = await startSpecApproved('ready-git', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
-				path.join(REPOSITORY_ROOT, 'testing/crash-fixture-runner.mjs'),
+				runner,
 				[
 					'--root',
 					REPOSITORY_ROOT,
@@ -381,8 +392,8 @@ test('Slice 2 execution and repair crash boundaries resume without duplicate eff
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(resumed.result.state, 'READY_FOR_GIT_APPROVAL');
 

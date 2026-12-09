@@ -34,6 +34,8 @@ import {
 } from './candidate-learning.ts';
 import { verifyContainmentAndOracles } from './resume-escalation.ts';
 import { applyPreflightTaskRevision } from '../../workflow/preflight-task-revision.ts';
+import { resumePreflightRepair } from '../../workflow/preflight-repair-resume.ts';
+import { preflightRepairResponse } from '../preflight-repair-reply.ts';
 
 function collectTaskDescendants(
 	tasks: readonly DagTask[],
@@ -109,6 +111,15 @@ export async function resumeRun(
 			state = await context.runtime.synchronizeCheckpoint(state);
 		}
 		if (recoveringQualityAnswer && !state.pendingInterruptId) {
+			return { ...context.projection.readStatusResult(), state: state.state };
+		}
+		if (parsed.values.has('--response-file') && state.state === 'ESCALATED' &&
+			state.blockedReason === 'PREFLIGHT_SEMANTIC_REPAIR_PENDING') {
+			const responseFile = path.resolve(rootDir, parsed.values.get('--response-file') ?? '');
+			const response = preflightRepairResponse(JSON.parse(fs.readFileSync(responseFile, 'utf8')));
+			state = await resumePreflightRepair({ runtime: context.runtime, snapshot: state, response });
+			if (state.state === 'SNAPSHOT_GENERATION') state = await context.runtime.startExternalTransition(state);
+			await context.projection.reconcile();
 			return { ...context.projection.readStatusResult(), state: state.state };
 		}
 		if (
@@ -217,6 +228,7 @@ export async function resumeRun(
 			const request = context.artifacts.readJson(pending.requestArtifact);
 			const draft = context.artifacts.readJson(state.draftArtifact);
 			const validated = validatePendingResponse({
+				rootDir,
 				state,
 				interrupt: pending,
 				request,

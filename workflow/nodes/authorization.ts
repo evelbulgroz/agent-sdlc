@@ -109,6 +109,7 @@ export function createApplyAuthorizationNode(runtime: WorkflowRuntimeLike) {
 		if (!pending) return { snapshot, humanResponse: null };
 		const request = runtime.artifactStore.readJson(pending.requestArtifact);
 		const validatedResult = validatePendingResponse({
+			rootDir: runtime.rootDir,
 			state: snapshot,
 			interrupt: pending,
 			request,
@@ -116,6 +117,7 @@ export function createApplyAuthorizationNode(runtime: WorkflowRuntimeLike) {
 		}) as { response?: unknown; envelope?: unknown };
 		const rawEnvelope = validatedResult.response ?? validatedResult.envelope;
 		const envelope = validateAuthorizationEnvelope(rawEnvelope, {
+			rootDir: runtime.rootDir,
 			currentRunId: snapshot.runId,
 			currentSpecHash: snapshot.approvedSpecHash ?? undefined,
 			currentTaskManifestHash: snapshot.taskManifestHash,

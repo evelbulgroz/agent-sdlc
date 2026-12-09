@@ -298,6 +298,7 @@ export class SdlcWorkflowRuntime implements WorkflowRuntimeLike {
 			);
 		}
 		const envelope = validateAuthorizationEnvelope(envelopeInput, {
+			rootDir: this.rootDir,
 			currentRunId: state.runId,
 			currentSpecHash: state.approvedSpecHash ?? undefined,
 			currentTaskManifestHash: state.taskManifestHash,

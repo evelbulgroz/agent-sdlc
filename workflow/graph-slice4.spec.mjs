@@ -1,5 +1,6 @@
 import '../testing/use-fixture-monorepo.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
 
@@ -16,16 +17,18 @@ import {
 	slice4ImplementerScript,
 	twoTaskScript,
 } from '../testing/graph-fixtures.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 
 test('Slice 4 disjoint parallel tasks execute, reconcile, and reach DONE with authorized commits', async () => {
 	const surfaces = [
 		'services/billing/src/feat1.ts',
 		'services/assessment/src/feat2.ts',
 	];
-	const fixture = makeGraphFixture('s4-disjoint-done', twoTaskScript(surfaces), { profile: 'slice4' });
+	const fixture = makeRealGraphFixture('s4-disjoint-done', twoTaskScript(surfaces));
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -61,7 +64,7 @@ test('Slice 4 disjoint parallel tasks execute, reconcile, and reach DONE with au
 		// 3. Verify commit record
 		const commit = fixture.store.getGitCommit(fixture.runId);
 		assert.ok(commit);
-		assert.equal(commit.commitSha, fixture.commitSha);
+		assert.equal(commit.commitSha, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: terminal.integrationWorktreePath, encoding: 'utf8' }).trim());
 		assert.match(commit.targetBranch, /^agent-sdlc\//);
 
 		// 4. Verify canonical events
@@ -106,10 +109,11 @@ test('Slice 4 disjoint parallel tasks without local commits halt at READY_FOR_GI
 		'services/billing/src/feat1.ts',
 		'services/assessment/src/feat2.ts',
 	];
-	const fixture = makeGraphFixture('s4-disjoint-ready', twoTaskScript(surfaces), { profile: 'slice4' });
+	const fixture = makeRealGraphFixture('s4-disjoint-ready', twoTaskScript(surfaces));
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -132,15 +136,85 @@ test('Slice 4 disjoint parallel tasks without local commits halt at READY_FOR_GI
 	}
 });
 
+test('multi-task reconciliation resumes after its branch-created boundary', async () => {
+	let interrupted = false;
+	const fixture = makeRealGraphFixture('s4-branch-recovery', twoTaskScript([
+		'services/billing/src/feat1.ts', 'services/assessment/src/feat2.ts',
+	]), {
+		onBoundary: async (boundary) => {
+			if (boundary === 'branch-created-transition-recorded' && !interrupted) {
+				interrupted = true;
+				throw new Error('simulated crash');
+			}
+		},
+	});
+	try {
+		const approved = await reachSpecApproved(fixture);
+		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
+			runId: fixture.runId,
+			approvedSpecHash: approved.approvedSpecHash,
+			baseCommitSha: fixture.baseCommitSha,
+			allowedPackages: ['services/billing', 'services/assessment'],
+			allowedPathPrefixes: ['services/billing', 'services/assessment'],
+			createBranch: true,
+			createLocalCommits: true,
+		});
+		await assert.rejects(fixture.runtime.authorize(approved, envelope), /simulated crash/);
+		const resumed = await fixture.runtime.continue(fixture.store.getRun(fixture.runId));
+		assert.equal(resumed.state, 'DONE', JSON.stringify(resumed.lastError ?? resumed));
+		assert.equal(fixture.store.listEvents(fixture.runId).filter((event) => event.eventType === 'GIT_BRANCH_CREATED').length, 1);
+	} finally {
+		fixture.close();
+	}
+});
+
+test('multi-task recovery refuses a recorded branch that moved after the crash', async () => {
+	let interrupted = false;
+	const fixture = makeRealGraphFixture('s4-branch-moved', twoTaskScript([
+		'services/billing/src/feat1.ts', 'services/assessment/src/feat2.ts',
+	]), {
+		onBoundary: async (boundary) => {
+			if (boundary === 'branch-created-transition-recorded' && !interrupted) {
+				interrupted = true;
+				throw new Error('simulated crash');
+			}
+		},
+	});
+	try {
+		const approved = await reachSpecApproved(fixture);
+		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
+			runId: fixture.runId,
+			approvedSpecHash: approved.approvedSpecHash,
+			baseCommitSha: fixture.baseCommitSha,
+			allowedPackages: ['services/billing', 'services/assessment'],
+			allowedPathPrefixes: ['services/billing', 'services/assessment'],
+			createBranch: true,
+			createLocalCommits: true,
+		});
+		await assert.rejects(fixture.runtime.authorize(approved, envelope), /simulated crash/);
+		const git = (args) => execFileSync('git', args, { cwd: fixture.rootDir, encoding: 'utf8' }).trim();
+		git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'external change']);
+		const movedSha = git(['rev-parse', 'HEAD']);
+		git(['update-ref', `refs/heads/${envelope.targetBranch}`, movedSha]);
+		await assert.rejects(fixture.runtime.continue(fixture.store.getRun(fixture.runId)), { code: 'BRANCH_ALREADY_EXISTS' });
+		assert.equal(git(['rev-parse', `refs/heads/${envelope.targetBranch}`]), movedSha);
+	} finally {
+		fixture.close();
+	}
+});
+
 test('Slice 4 shared package serialization serializes kernel before consumer (AC 16)', async () => {
 	const surfaces = [
 		'packages/shared-base/src/feat.ts',
 		'services/billing/src/feat.ts',
 	];
-	const fixture = makeGraphFixture('s4-shared-kernel', twoTaskScript(surfaces), { profile: 'slice4' });
+	const fixture = makeRealGraphFixture('s4-shared-kernel', twoTaskScript(surfaces));
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -180,10 +254,11 @@ test('Slice 4 contract producer serialization orders producer before consumer (A
 		'services/registry/src/contracts.ts',
 		'services/authentication/src/auth.ts',
 	];
-	const fixture = makeGraphFixture('s4-contract-producer', twoTaskScript(surfaces), { profile: 'slice4' });
+	const fixture = makeRealGraphFixture('s4-contract-producer', twoTaskScript(surfaces));
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -227,10 +302,11 @@ test('Slice 4 single-task backward compatibility reuses legacy worktree and iden
 		},
 	];
 
-	const fixture = makeGraphFixture('s4-single-task', script, { profile: 'slice4' });
+	const fixture = makeRealGraphFixture('s4-single-task', script);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -259,12 +335,11 @@ test('Slice 4 single-task backward compatibility reuses legacy worktree and iden
 });
 
 test('@ac AC-03 @case AC-03.2 execute_reviewer under default workflow does not dispatch phase=code critic', async () => {
-	const fixture = makeGraphFixture('s4-no-default-code', slice4ImplementerScript(), {
-		profile: 'slice4',
-	});
+	const fixture = makeRealGraphFixture('s4-no-default-code', slice4ImplementerScript());
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,

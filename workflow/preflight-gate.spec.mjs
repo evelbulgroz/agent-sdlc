@@ -10,6 +10,7 @@ import { createMockExecCli, makeFixture } from '../testing/test-support.mjs';
 import { collectQaBriefAndAdvisories } from './node-helpers.ts';
 import { applyAcCoverageGate, blockFinalCoverageFailure, executePreflightForSnapshot } from './preflight-gate.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
+import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
 
 function persistRuntimeSnapshot(fixture, snapshot) {
 	fixture.store.database
@@ -19,15 +20,15 @@ function persistRuntimeSnapshot(fixture, snapshot) {
 
 function prepareVerifierSnapshot(fixture, state) {
 	const approvedSpecHash = 'a'.repeat(64);
-	const baseCommitSha = 'b'.repeat(40);
-	const targetTreeSha = 'c'.repeat(40);
+	const worktree = path.join(fixture.runtimeDir, 'worktree');
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktree);
 	const initial = fixture.runtime.initialize({ runId: fixture.runId, goal: 'Retire autonomous repair' });
 	const snapshot = {
 		...initial,
 		state,
 		approvedSpecHash,
-		worktreePath: fixture.runtimeDir,
-		integrationWorktreePath: fixture.runtimeDir,
+		worktreePath: worktree,
+		integrationWorktreePath: worktree,
 		targetTreeSha,
 		activeGeneration: 0,
 	};

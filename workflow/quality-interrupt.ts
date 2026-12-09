@@ -1,4 +1,5 @@
 import type { IntegrationFailureRecord } from '../cli/status-integration-failure.ts';
+import type { PreflightFailResult } from '../review/verifier.ts';
 import { sha256 } from '../policy/contracts.ts';
 import type { RuntimeState } from '../policy/contracts/runtime-vocabulary.ts';
 import { SdlcError } from '../policy/errors.ts';
@@ -40,6 +41,7 @@ export async function blockQualityCheckpoint({
 	reason,
 	findings = [],
 	integrationFailure = null,
+	candidateVerification,
 }: {
 	runtime: WorkflowRuntimeLike;
 	snapshot: Readonly<RuntimeState>;
@@ -48,6 +50,7 @@ export async function blockQualityCheckpoint({
 	reason: string;
 	findings?: readonly unknown[];
 	integrationFailure?: IntegrationFailureRecord | null;
+	candidateVerification?: PreflightFailResult['candidateVerification'];
 }): Promise<Readonly<RuntimeState>> {
 	if (context.correctionId) {
 		runtime.runtimeStore.quality.setCorrectionStatus(
@@ -56,7 +59,7 @@ export async function blockQualityCheckpoint({
 			'failed',
 		);
 		const failed = blockFailedCorrection({
-			runtime, snapshot, correctionId: context.correctionId, message: reason, code: status,
+			runtime, snapshot, correctionId: context.correctionId, message: reason, code: status, candidateVerification,
 		});
 		await runtime.onBoundary('quality-correction-review-failed', {
 			runId: failed.runId,
@@ -131,6 +134,7 @@ export async function blockQualityCheckpoint({
 				metadata: {
 					requestArtifact,
 					...(integrationFailure ? { integrationFailure } : {}),
+					...(candidateVerification ? { candidateVerification } : {}),
 				},
 			},
 		},
@@ -142,6 +146,7 @@ export async function blockQualityCheckpoint({
 			bindingHash,
 			findingIds,
 			...(integrationFailure ? { integrationFailure } : {}),
+			...(candidateVerification ? { candidateVerification } : {}),
 		},
 		effects: {
 			createInterrupt: {

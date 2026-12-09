@@ -29,6 +29,8 @@ import { checkFinalObligationEvidence } from './final-obligation-evidence.ts';
 import { blockQualityCheckpoint } from './quality-interrupt.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
 import { hydrateWorktree, invalidateHydrationMarker } from './hydration.ts';
+import { blockCandidatePreflight } from './candidate-preflight-failure.ts';
+import { offerPreflightRepair } from './preflight-repair-offer.ts';
 
 function boundQualityContext(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
 	if (!snapshot.qualityCheckpointId && !snapshot.qualityCheckpointKind &&
@@ -352,6 +354,9 @@ export async function executePreflightForSnapshot(
 		baseCommitSha: auth.baseCommitSha,
 		targetTreeSha: snapshot.targetTreeSha ?? '',
 		targetPaths: auth.allowedPathPrefixes,
+		candidateWorkspace: auth.candidateWorkspace,
+		allowedPackages: auth.allowedPackages,
+		candidateCoverage: auth.candidateCoverage,
 		artifactStore: runtime.artifactStore,
 		execCli: runtime.execCli,
 		prepare: finalPreparationHook({
@@ -394,6 +399,7 @@ export async function executePreflightForSnapshot(
 					status: 'PREFLIGHT_FAILED',
 					reason: 'Canonical final preflight failed for the bound quality candidate',
 					findings: verifierResult.failurePacket ? [verifierResult.failurePacket] : [],
+					candidateVerification: verifierResult.candidateVerification,
 					integrationFailure: buildIntegrationFailure({
 						haltPath: 'QUALITY_CHECKPOINT_PREFLIGHT',
 						failurePacket: verifierResult.failurePacket,
@@ -402,6 +408,7 @@ export async function executePreflightForSnapshot(
 				}),
 			};
 		}
+		if (verifierResult.candidateVerification) return blockCandidatePreflight(runtime, snapshot, verifierResult);
 		if (verifierResult.repairable === false) {
 			const integrationFailure = buildIntegrationFailure({
 				haltPath: 'VERIFICATION_OUTSIDE_AUTHORIZED_SCOPE',
@@ -440,6 +447,8 @@ export async function executePreflightForSnapshot(
 			});
 			return { snapshot: next };
 		}
+		const repairOffer = await offerPreflightRepair(runtime, snapshot, auth, verifierResult);
+		if (repairOffer) return { snapshot: repairOffer };
 		return escalateAutonomousRepairRetired(runtime, snapshot, {
 			causalId: `verifier-fail-${snapshot.runtimeRevision}`,
 			failurePacket: verifierResult.failurePacket,

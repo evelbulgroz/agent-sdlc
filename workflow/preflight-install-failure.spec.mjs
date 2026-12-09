@@ -8,36 +8,39 @@ import { canonicalJson, sha256 } from '../policy/contracts.ts';
 import { makeFixture, createMockExecCli } from '../testing/test-support.mjs';
 import { getHydrationMarkerPath } from './hydration.ts';
 import { executePreflightForSnapshot } from './preflight-gate.ts';
+import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
 
 function fixture(t, outputs, installError = null) {
 	const f = makeFixture('preflight-install');
-	const marker = getHydrationMarkerPath(f.runtimeDir);
+	const worktree = path.join(f.runtimeDir, 'worktree');
+	const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktree);
+	const marker = getHydrationMarkerPath(worktree);
 	t.after(() => { fs.rmSync(marker, { force: true }); f.close(); });
 	const initial = f.runtime.initialize({ runId: f.runId, goal: 'Check install retry' });
 	const snapshot = {
 		...initial, state: 'VERIFYING_PREFLIGHT', approvedSpecHash: 'a'.repeat(64),
-		targetTreeSha: 'c'.repeat(40), worktreePath: f.runtimeDir, integrationWorktreePath: f.runtimeDir,
+		targetTreeSha, worktreePath: worktree, integrationWorktreePath: worktree,
 		draftArtifact: f.artifacts.writeJson('draft', { goal: 'Ready', acceptanceCriteria: ['AC-01: Ready'] }),
 	};
 	f.store.saveAuthorization(createDefaultAuthorizationEnvelope({
-		runId: f.runId, approvedSpecHash: snapshot.approvedSpecHash, baseCommitSha: 'b'.repeat(40),
+		runId: f.runId, approvedSpecHash: snapshot.approvedSpecHash, baseCommitSha,
 		allowedPackages: ['services/billing'], allowedPathPrefixes: ['services/billing'],
 	}));
 	f.store.database.prepare('UPDATE runs SET state=?,state_json=?,state_hash=? WHERE run_id=?')
 		.run(snapshot.state, canonicalJson(snapshot), sha256(snapshot), f.runId);
 	fs.writeFileSync(marker, '{}');
-	fs.writeFileSync(path.join(f.runtimeDir, '.hydration-fingerprint.json'), 'old');
+	fs.writeFileSync(path.join(worktree, '.hydration-fingerprint.json'), 'old');
 	let verifies = 0, installs = 0;
 	const events = [];
-	const pass = createMockExecCli({ preflightStatus: 'OK', baseCommitSha: 'b'.repeat(40) });
+	const pass = createMockExecCli({ preflightStatus: 'OK', baseCommitSha });
 	f.runtime.execCli = (command, args, options) => {
 		if (command === 'pnpm' && args[0] === 'install') {
 			installs++;
 			events.push('install');
 			assert.equal(fs.existsSync(marker), false);
-			assert.equal(fs.existsSync(path.join(f.runtimeDir, '.hydration-fingerprint.json')), false);
+			assert.equal(fs.existsSync(path.join(worktree, '.hydration-fingerprint.json')), false);
 			if (installError) throw installError;
-			fs.mkdirSync(path.join(f.runtimeDir, 'node_modules'), { recursive: true });
+			fs.mkdirSync(path.join(worktree, 'node_modules'), { recursive: true });
 			return '';
 		}
 		if (command === 'pnpm' && args.includes('agent:verify')) {
@@ -48,7 +51,7 @@ function fixture(t, outputs, installError = null) {
 		}
 		return '';
 	};
-	return { ...f, snapshot, events, counts: () => ({ verifies, installs }) };
+	return { ...f, runtimeDir: worktree, snapshot, events, counts: () => ({ verifies, installs }) };
 }
 
 test('@ac AC-02 @case AC-02.1 missing node_modules reinstalls once and reruns preflight', async t => {

@@ -1,80 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runCli } from '../cli.ts';
-import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
-import { FakeModelGovernor } from '../../testing/fake-model-governor.ts';
-import { citingSpecWriteAction, completeProposal, createMockExecCli, createMockGitCli, grammaticalAcceptance } from '../../testing/test-support.mjs';
-import { slug, cleanupRun, writeResponse } from '../../testing/cli-test-support.ts';
+import { makeRealGraphFixture } from '../../testing/real-graph-fixture.ts';
+import { citingSpecWriteAction, completeProposal, grammaticalAcceptance } from '../../testing/test-support.mjs';
+import { slug, writeResponse as writeGlobalResponse } from '../../testing/cli-test-support.ts';
 
 test('CLI authorize command, status projection of worktree, and READY_FOR_GIT_APPROVAL presentation', async () => {
 	const testSlug = slug('authorize-lifecycle');
-	const baseCommitSha = '1'.repeat(40);
-	const targetTreeSha = '2'.repeat(40);
-
-	const gitCli = (cmd, args = [], opts = {}) => {
-		if (cmd === 'git') {
-			const sub = args[0];
-			if (sub === 'rev-parse' && args[1] === 'HEAD') return `${baseCommitSha}\n`;
-			if (sub === 'worktree' && args[1] === 'add') {
-				const targetDir = args[3] || args[2];
-				fs.mkdirSync(targetDir, { recursive: true });
-				return '';
-			}
-			if (sub === 'write-tree') return `${targetTreeSha}\n`;
-			if (sub === 'ls-tree') return '100644 blob cccc\tservices/billing/src/file.ts\n';
-			if (sub === 'diff' && args.includes('--name-only')) {
-				const names = [];
-				const cwd = opts.cwd;
-				if (cwd && fs.existsSync(cwd)) {
-					const stack = [cwd];
-					while (stack.length > 0) {
-						const current = stack.pop();
-						let entries = [];
-						try {
-							entries = fs.readdirSync(current, { withFileTypes: true });
-						} catch {
-							continue;
-						}
-						for (const entry of entries) {
-							if (entry.name === 'node_modules' || entry.name === '.git') continue;
-							const full = path.join(current, entry.name);
-							if (entry.isDirectory()) stack.push(full);
-							else if (/\.(spec|test|e2e-spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
-								names.push(path.relative(cwd, full).split(path.sep).join('/'));
-							}
-						}
-					}
-				}
-				return names.length > 0 ? `${names.join('\n')}\n` : '';
-			}
-			if (sub === 'diff') return '--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n+implemented\n';
-		}
-		return '';
-	};
-
-	const execCli = (cmd, args = [], opts = {}) => {
-		if (cmd === 'pnpm' && args.includes('agent:verify')) {
-			const preflightDir = path.join(opts.cwd || REPOSITORY_ROOT, 'tools');
-			fs.mkdirSync(preflightDir, { recursive: true });
-			fs.writeFileSync(
-				path.join(preflightDir, '.agent-preflight-last.json'),
-				JSON.stringify({
-					status: 'OK',
-					canonical: true,
-					base: baseCommitSha,
-					gitHeadSha: baseCommitSha,
-					changeClass: 'A',
-					exitCode: 0,
-				}),
-			);
-			return `agent-preflight: RESULT status=OK class=A sha=${baseCommitSha} exitCode=0 canonical=true\n`;
-		}
-		return 'OK\n';
-	};
-
-	const governor = new FakeModelGovernor([
+	const fixture = makeRealGraphFixture('authorize-lifecycle', [
 		completeProposal({ touchedSurfaces: ['tools'] }),
 		citingSpecWriteAction('tools/example.spec.mjs'),
 		{
@@ -87,6 +23,8 @@ test('CLI authorize command, status projection of worktree, and READY_FOR_GIT_AP
 		// reviewer role findings:
 		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
 	]);
+	const { rootDir: REPOSITORY_ROOT, baseCommitSha, governor, gitCli, execCli } = fixture;
+	const writeResponse = (id, name, value) => writeGlobalResponse(id, name, value, REPOSITORY_ROOT);
 
 	let runId;
 	try {
@@ -162,7 +100,12 @@ test('CLI authorize command, status projection of worktree, and READY_FOR_GIT_AP
 		assert.equal(authorized.exitCode, 0);
 		assert.equal(authorized.result.state, 'READY_FOR_GIT_APPROVAL');
 		assert.equal(authorized.result.baseCommitSha, baseCommitSha);
-		assert.equal(authorized.result.targetTreeSha, targetTreeSha);
+		const worktree = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc', runId, 'worktree');
+		const env = { ...process.env, GIT_INDEX_FILE: path.join(fixture.runtimeDir, 'verify-index') };
+		const git = (args) => execFileSync('git', args, { cwd: worktree, env, encoding: 'utf8' }).trim();
+		git(['read-tree', baseCommitSha]);
+		git(['add', '-A']);
+		assert.equal(authorized.result.targetTreeSha, git(['write-tree']));
 		assert.equal(authorized.result.activeGeneration, 0);
 		assert.equal(authorized.result.semanticRepairsCount, 0);
 
@@ -187,29 +130,21 @@ test('CLI authorize command, status projection of worktree, and READY_FOR_GIT_AP
 		assert.equal(reAuth.exitCode, 64);
 		assert.equal(reAuth.result.error.code, 'INVALID_TRANSITION');
 	} finally {
-		if (runId) cleanupRun(runId);
+		fixture.close();
 	}
 });
 
 test('CLI authorize with local commit flags reaches DONE', async () => {
 	const testSlug = slug('authorize-done');
-	const baseCommitSha = '1'.repeat(40);
-	const targetTreeSha = '2'.repeat(40);
-	const commitSha = '3'.repeat(40);
-	const gitCli = createMockGitCli({
-		baseCommitSha,
-		targetTreeSha,
-		commitSha,
-		stagedPath: 'tools/example.mjs',
-	});
-	const execCli = createMockExecCli({ baseCommitSha, commitSha });
-	const governor = new FakeModelGovernor([
+	const fixture = makeRealGraphFixture('authorize-done', [
 		completeProposal({ touchedSurfaces: ['tools'] }),
 		citingSpecWriteAction('tools/example.spec.mjs'),
 		{ action: { kind: 'complete', summary: 'Implemented slice 3' } },
 		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
 		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
 	]);
+	const { rootDir: REPOSITORY_ROOT, governor, gitCli, execCli } = fixture;
+	const writeResponse = (id, name, value) => writeGlobalResponse(id, name, value, REPOSITORY_ROOT);
 
 	let runId;
 	try {
@@ -283,7 +218,8 @@ test('CLI authorize with local commit flags reaches DONE', async () => {
 				: JSON.stringify(authorized.result),
 		);
 		assert.equal(authorized.result.state, 'DONE');
-		assert.equal(authorized.result.commitSha, commitSha);
+		const worktree = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc', runId, 'worktree');
+		assert.equal(authorized.result.commitSha, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' }).trim());
 
 		const statusHuman = await runCli(['status', '--run', runId], {
 			rootDir: REPOSITORY_ROOT,
@@ -295,22 +231,22 @@ test('CLI authorize with local commit flags reaches DONE', async () => {
 		assert.match(statusHuman.human, /DONE/);
 		assert.match(statusHuman.human, /committed tree/);
 	} finally {
-		if (runId) cleanupRun(runId);
+		fixture.close();
 	}
 });
 
 test('CLI authorize with --push and --open-pr reaches DONE, pushes branch, and opens draft PR', async () => {
 	const testSlug = slug('authorize-pr');
-	const baseCommitSha = '1'.repeat(40);
-	const targetTreeSha = '2'.repeat(40);
-	const commitSha = '3'.repeat(40);
 	const pushedRefs = [];
-	const baseGitCli = createMockGitCli({
-		baseCommitSha,
-		targetTreeSha,
-		commitSha,
-		stagedPath: 'tools/example.mjs',
-	});
+	const fixture = makeRealGraphFixture('authorize-pr', [
+		completeProposal({ touchedSurfaces: ['tools'] }),
+		citingSpecWriteAction('tools/example.spec.mjs'),
+		{ action: { kind: 'complete', summary: 'Implemented slice 5A feature' } },
+		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
+		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
+	]);
+	const { rootDir: REPOSITORY_ROOT, governor, execCli, gitCli: baseGitCli } = fixture;
+	const writeResponse = (id, name, value) => writeGlobalResponse(id, name, value, REPOSITORY_ROOT);
 	const gitCli = (cmd, args = [], opts = {}) => {
 		if (cmd === 'git' && args[0] === 'push') {
 			const remote = args.includes('-u') ? args[2] : args[1];
@@ -320,7 +256,6 @@ test('CLI authorize with --push and --open-pr reaches DONE, pushes branch, and o
 		}
 		return baseGitCli(cmd, args, opts);
 	};
-	const execCli = createMockExecCli({ baseCommitSha, commitSha });
 	const ghCliCalls = [];
 	const ghCli = (cmd, args = [], opts = {}) => {
 		ghCliCalls.push({ cmd, args, opts });
@@ -329,13 +264,6 @@ test('CLI authorize with --push and --open-pr reaches DONE, pushes branch, and o
 		}
 		throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
 	};
-	const governor = new FakeModelGovernor([
-		completeProposal({ touchedSurfaces: ['tools'] }),
-		citingSpecWriteAction('tools/example.spec.mjs'),
-		{ action: { kind: 'complete', summary: 'Implemented slice 5A feature' } },
-		{ action: { kind: 'complete', summary: 'Audit confirmed' } },
-		{ schemaVersion: '1.0.0', status: 'PASS', findings: [] },
-	]);
 
 	let runId;
 	try {
@@ -392,7 +320,8 @@ test('CLI authorize with --push and --open-pr reaches DONE, pushes branch, and o
 		);
 		assert.equal(authorized.exitCode, 0, JSON.stringify(authorized.result));
 		assert.equal(authorized.result.state, 'DONE');
-		assert.equal(authorized.result.commitSha, commitSha);
+		const worktree = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc', runId, 'worktree');
+		assert.equal(authorized.result.commitSha, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' }).trim());
 		assert.equal(pushedRefs.length, 1);
 		assert.equal(pushedRefs[0].remote, 'origin');
 		assert.equal(pushedRefs[0].branch, authorized.result.branch);
@@ -420,6 +349,6 @@ test('CLI authorize with --push and --open-pr reaches DONE, pushes branch, and o
 		assert.match(statusHuman.human, /DONE/);
 		assert.match(statusHuman.human, /Pull Request:\s+https:\/\/github\.com\/evelbulgroz\/agent-sdlc\/pull\/99 \(#99\) \[draft\]/);
 	} finally {
-		if (runId) cleanupRun(runId);
+		fixture.close();
 	}
 });

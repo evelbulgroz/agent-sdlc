@@ -90,12 +90,12 @@ export function collectLocalImportGraph(entry: string): Set<string> {
 	return visited;
 }
 
-export async function startWaitingForApproval(label: string, proposal = completeProposal()) {
+export async function startWaitingForApproval(label: string, proposal = completeProposal(), rootDir = REPOSITORY_ROOT) {
 	const testSlug = `sdlc-${label}-${trackTestRun(crypto.randomUUID().slice(0, 8))}`;
 	const governor = new FakeModelGovernor([proposal]);
 	const started = await runCli(
 		['start', '--slug', testSlug, '--goal', 'Exercise approval branch recovery'],
-		{ rootDir: REPOSITORY_ROOT, governor },
+		{ rootDir, governor },
 	);
 	const startedResult = setupResult(started);
 	const runId = startedResult.runId;
@@ -112,7 +112,7 @@ export async function startWaitingForApproval(label: string, proposal = complete
 		],
 	};
 	const responseFile = path.join(
-		REPOSITORY_ROOT,
+		rootDir,
 		'tools/.agent-sdlc',
 		runId,
 		'approval-branch-setup.json',
@@ -120,7 +120,7 @@ export async function startWaitingForApproval(label: string, proposal = complete
 	fs.writeFileSync(responseFile, JSON.stringify(response), { mode: 0o600 });
 	const waiting = await runCli(
 		['answer', '--run', runId, '--interrupt', pending.interruptId, '--response-file', responseFile],
-		{ rootDir: REPOSITORY_ROOT, governor },
+		{ rootDir, governor },
 	);
 	const waitingResult = setupResult(waiting);
 	assert.equal(
@@ -132,8 +132,8 @@ export async function startWaitingForApproval(label: string, proposal = complete
 	return { runId, governor, pending: waitingResult.pendingInterrupt };
 }
 
-export async function startSpecApproved(label: string, proposal = completeProposal()) {
-	const { runId, governor, pending } = await startWaitingForApproval(label, proposal);
+export async function startSpecApproved(label: string, proposal = completeProposal(), rootDir = REPOSITORY_ROOT) {
+	const { runId, governor, pending } = await startWaitingForApproval(label, proposal, rootDir);
 	const approval = {
 		schemaVersion: '1.0.0',
 		interruptId: pending.interruptId,
@@ -144,7 +144,7 @@ export async function startSpecApproved(label: string, proposal = completePropos
 		changes: [],
 	};
 	const approvalFile = path.join(
-		REPOSITORY_ROOT,
+		rootDir,
 		'tools/.agent-sdlc',
 		runId,
 		'approval-setup.json',
@@ -152,7 +152,7 @@ export async function startSpecApproved(label: string, proposal = completePropos
 	fs.writeFileSync(approvalFile, JSON.stringify(approval), { mode: 0o600 });
 	const approved = await runCli(
 		['answer', '--run', runId, '--interrupt', pending.interruptId, '--response-file', approvalFile],
-		{ rootDir: REPOSITORY_ROOT, governor },
+		{ rootDir, governor },
 	);
 	assert.equal(setupResult(approved).state, 'SPEC_APPROVED');
 	return { runId, governor };

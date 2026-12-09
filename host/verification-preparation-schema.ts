@@ -16,6 +16,20 @@ export const VerificationPreparationBuildSchema = z.strictObject({
 
 export type VerificationPreparationBuild = z.infer<typeof VerificationPreparationBuildSchema>;
 
+export const VerificationPrerequisiteSchema = z.strictObject({
+	id: Token,
+	targetPackages: z.array(Token).min(1),
+	packagePath: Token,
+	argv: z.array(Token).min(1),
+	outputPathPrefixes: z.array(Token).min(1),
+	requiredOutputs: z.array(Token).min(1),
+	runtimePaths: z.array(Token).min(1),
+	dependencyPaths: z.array(Token),
+	dependsOn: z.array(Token).optional(),
+});
+
+export type VerificationPrerequisite = z.infer<typeof VerificationPrerequisiteSchema>;
+
 /** Returns a reason when `candidate` is not a clean relative POSIX path, or null when it is. */
 export function relativePathProblem(candidate: string, { allowDot = false }: { allowDot?: boolean } = {}): string | null {
 	if (candidate.startsWith('/') || candidate.includes('\\') || /^[A-Za-z]:/.test(candidate)) return 'must be relative';
@@ -54,7 +68,10 @@ export function orderPreparationBuilds(
 }
 
 export const VerificationPreparationSchema = z
-	.strictObject({ builds: z.array(VerificationPreparationBuildSchema) })
+	.strictObject({
+		builds: z.array(VerificationPreparationBuildSchema),
+		prerequisites: z.array(VerificationPrerequisiteSchema).optional(),
+	})
 	.superRefine((value, ctx) => {
 		const seen = new Set<string>();
 		value.builds.forEach((build, index) => {
@@ -72,9 +89,48 @@ export const VerificationPreparationSchema = z
 				if (problem) ctx.addIssue({ code: 'custom', path: at('outputPathPrefixes'), message: `output '${output}' ${problem}` });
 			}
 		});
-		if (seen.size !== value.builds.length) return;
+		const prerequisites = value.prerequisites ?? [];
+		const buildIds = new Set(seen);
+		prerequisites.forEach((step, index) => {
+			const at = (field: string): (string | number)[] => ['prerequisites', index, field];
+			if (seen.has(step.id)) ctx.addIssue({ code: 'custom', path: at('id'), message: `duplicate preparation id '${step.id}'` });
+			seen.add(step.id);
+			for (const [field, values, allowDot] of [
+				['packagePath', [step.packagePath], true],
+				['targetPackages', step.targetPackages, true],
+				['outputPathPrefixes', step.outputPathPrefixes, false],
+				['requiredOutputs', step.requiredOutputs, false],
+				['dependencyPaths', step.dependencyPaths, false],
+			] as const) {
+				for (const candidate of values) {
+					const problem = relativePathProblem(candidate, { allowDot });
+					if (problem || /[\0\r\n]/.test(candidate)) {
+						ctx.addIssue({ code: 'custom', path: at(field), message: `${field} ${problem ?? 'contains control characters'}` });
+					}
+				}
+			}
+			for (const required of step.requiredOutputs) {
+				if (!step.outputPathPrefixes.some((prefix) => required === prefix.replace(/\/+$/, '') || required.startsWith(`${prefix.replace(/\/+$/, '')}/`))) {
+					ctx.addIssue({ code: 'custom', path: at('requiredOutputs'), message: `required output '${required}' is outside declared outputs` });
+				}
+			}
+			for (const runtime of step.runtimePaths) {
+				const segments = runtime.split('/');
+				if (!runtime.startsWith('/') || runtime === '/' || runtime.includes('\\') ||
+					/[\0\r\n]/.test(runtime) || segments.slice(1).some((part) => !part || part === '.' || part === '..') ||
+					['home', 'root', 'tmp', 'run', 'proc', 'sys', 'dev', 'etc', 'var', 'workspace'].includes(segments[1] ?? '')) {
+					ctx.addIssue({ code: 'custom', path: at('runtimePaths'), message: `runtime path '${runtime}' is not an allowed absolute toolchain path` });
+				}
+			}
+		});
+		if (seen.size !== value.builds.length + prerequisites.length) return;
+		for (const [index, build] of value.builds.entries()) {
+			if ((build.dependsOn ?? []).some((id) => !buildIds.has(id) && seen.has(id))) {
+				ctx.addIssue({ code: 'custom', path: ['builds', index, 'dependsOn'], message: 'build cannot depend on a prerequisite' });
+			}
+		}
 		try {
-			orderPreparationBuilds(value.builds);
+			orderPreparationBuilds([...value.builds, ...prerequisites]);
 		} catch (error: unknown) {
 			ctx.addIssue({ code: 'custom', path: ['builds'], message: (error as Error).message });
 		}
@@ -92,6 +148,16 @@ export function preparationContainmentPaths(
 		for (const output of build.outputPathPrefixes) {
 			const joined = build.packagePath === '.' ? output : `${build.packagePath}/${output}`;
 			paths.push([joined.replace(/\/+$/, ''), 'verificationPreparation.builds.outputPathPrefixes']);
+		}
+	}
+	for (const step of config?.prerequisites ?? []) {
+		paths.push([step.packagePath, 'verificationPreparation.prerequisites.packagePath']);
+		for (const output of step.outputPathPrefixes) {
+			const joined = step.packagePath === '.' ? output : `${step.packagePath}/${output}`;
+			paths.push([joined.replace(/\/+$/, ''), 'verificationPreparation.prerequisites.outputPathPrefixes']);
+		}
+		for (const dependency of step.dependencyPaths) {
+			paths.push([dependency, 'verificationPreparation.prerequisites.dependencyPaths']);
 		}
 	}
 	return paths;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { attachApprovedQualityPlan } from './quality-planning.ts';
 import { adapterBindingHash, qualityPolicyHash } from './contracts/quality-schema.ts';
-import { hashTaskPlanProjection, projectTaskPlan } from './contracts/dag-schema.ts';
+import { hashTaskPlanProjection, projectTaskPlan, validateTaskPlan } from './contracts/dag-schema.ts';
 import { sha256 } from './contracts/primitives.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
 
@@ -124,4 +124,72 @@ test('attachApprovedQualityPlan rejects empty, missing, foreign, duplicate and u
 		...item, layer: 'browser', requiredCapabilities: ['native-browser'],
 	}));
 	assert.throws(() => attachApprovedQualityPlan(legacyPlan(), unsupported, criteria), /support|capability/i);
+});
+
+test('@ac AC-01 @case AC-01.1 test-only implementation evidence is rejected at the plan gate', () => {
+	const quality = approvedQuality();
+	quality.evidenceObligations[0].implementationPaths = ['src/main.spec.ts'];
+	assert.throws(() => attachApprovedQualityPlan(legacyPlan(), quality, criteria), (error) =>
+		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'TEST_ONLY_IMPLEMENTATION' &&
+		error.metadata.obligationId === 'obligation-1' && error.metadata.criterionId === 'AC-01');
+});
+
+test('@ac AC-02 @case AC-02.1 dependent verification task may use an implementation owner in its slice', () => {
+	const plan = legacyPlan();
+	const implementation = plan.tasks[0];
+	implementation.authoredPaths = ['src/main.ts'];
+	const verification = { ...implementation, taskId: 'verify-task', title: 'Verify result',
+		authoredPaths: ['src/main.spec.ts'], dependsOn: ['task-one'], integrationOrder: 1,
+		worktreeSubdir: 'worktrees/verify-task' };
+	plan.tasks.push(verification);
+	plan.integrationOrder.push('verify-task');
+	const quality = approvedQuality();
+	quality.evidenceObligations.forEach((item) => { item.owner.id = 'verify-task'; });
+	const result = attachApprovedQualityPlan(plan, quality, criteria);
+	assert.deepEqual(result.evidenceObligations[0].implementationPaths, ['src/main.ts']);
+	verification.dependsOn = [];
+	assert.throws(() => attachApprovedQualityPlan(plan, quality, criteria), (error) =>
+		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'UNORDERED_IMPLEMENTATION_OWNER' &&
+		error.metadata.path === 'src/main.ts');
+});
+
+test('@ac AC-03 @case AC-03.1 missing implementation owners identify the source path', () => {
+	const plan = legacyPlan();
+	plan.tasks[0].authoredPaths = ['src/main.spec.ts'];
+	assert.throws(() => attachApprovedQualityPlan(plan, approvedQuality(), criteria), (error) =>
+		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'MISSING_IMPLEMENTATION_OWNER' &&
+		error.metadata.path === 'src/main.ts' && error.metadata.obligationId === 'obligation-1');
+});
+
+test('@ac AC-02 @case AC-02.2 the plan gate rejects an implementation path outside the run envelope', () => {
+	assert.throws(() => attachApprovedQualityPlan(legacyPlan(), approvedQuality(), criteria, {
+		allowedPackages: ['packages/example'], allowedPathPrefixes: ['src/main.spec.ts'],
+	}), (error) => error.code === 'TASK_PLAN_INVALID' &&
+		error.metadata.reason === 'PATH_OUTSIDE_AUTHORIZATION' && error.metadata.path === 'src/main.ts');
+});
+
+test('missing implementation paths are reported with structured ownership metadata', () => {
+	const quality = approvedQuality();
+	quality.evidenceObligations[0].implementationPaths = [];
+	assert.throws(() => attachApprovedQualityPlan(legacyPlan(), quality, criteria), (error) =>
+		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'MISSING_IMPLEMENTATION_PATH' &&
+		error.metadata.path === null && error.metadata.obligationId === 'obligation-1');
+});
+
+test('@ac AC-03 @case AC-03.2 documentation-only tasks can own their documentation evidence', () => {
+	const plan = legacyPlan();
+	plan.tasks[0].deliveryLayers = ['documentation'];
+	plan.tasks[0].authoredPaths = ['src/guide.md'];
+	const quality = approvedQuality();
+	quality.evidenceObligations.forEach((item) => {
+		item.implementationPaths = ['src/guide.md'];
+		item.testCases[0].file = 'src/guide.md';
+	});
+	assert.deepEqual(attachApprovedQualityPlan(plan, quality, criteria).evidenceObligations[0].implementationPaths, ['src/guide.md']);
+});
+
+test('frozen legacy v2 plans with test-only implementation paths remain readable', () => {
+	const frozen = structuredClone(attachApprovedQualityPlan(legacyPlan(), approvedQuality(), criteria));
+	frozen.evidenceObligations[0].implementationPaths = ['src/main.spec.ts'];
+	assert.deepEqual(validateTaskPlan(projectTaskPlan(frozen)).evidenceObligations[0].implementationPaths, ['src/main.spec.ts']);
 });

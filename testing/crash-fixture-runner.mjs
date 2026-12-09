@@ -2,6 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { runCli } from '../cli/cli.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { FakeModelGovernor } from './fake-model-governor.ts';
@@ -56,6 +57,7 @@ const onBoundary = async (name, details) => {
 };
 
 const mockSystem = args.has('--mock-system');
+const realGit = process.env.SDLC_TEST_REAL_GIT === '1';
 const isSlice4 = args.has('--slice4');
 const governorError = args.get('--governor-error');
 const failPreflightCalls = Number(args.get('--fail-preflight-calls') ?? '0');
@@ -74,7 +76,9 @@ const governor = governorError
 			? createSlice2SmartGovernor({ failReview })
 			: new FakeModelGovernor([completeProposal()]);
 
-const gitCli = isSlice4
+const gitCli = realGit
+	? execFileSync
+	: isSlice4
 	? createMockGitCli({
 			onWorktreeAdd: (dir) => {
 				seedCitingSpecs(dir);
@@ -88,9 +92,13 @@ const gitCli = isSlice4
 		: undefined;
 const execCli = isSlice4 || mockSystem
 	? createMockExecCli({
+			...(realGit ? {
+				baseCommitSha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: rootDir, encoding: 'utf8' }).trim(),
+				gitCli,
+			} : {}),
 			preflightStatus: args.has('--fail-preflight') && failPreflightCalls === 0 ? 'FAIL' : 'OK',
 			failPreflightFirstNCalls: failPreflightCalls,
-			commitSha: args.has('--create-local-commits') ? 'c'.repeat(40) : null,
+			commitSha: !realGit && args.has('--create-local-commits') ? 'c'.repeat(40) : null,
 		})
 	: undefined;
 

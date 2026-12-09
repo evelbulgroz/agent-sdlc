@@ -1,6 +1,7 @@
 import '../testing/use-fixture-monorepo.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,23 +9,21 @@ import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
 import { RoleRegistry } from '../roles/role-registry.ts';
 import {
-	createMockExecCli,
-	createMockGitCli,
 	leanWriteAction,
-	seedWorkspacePackageManifest,
 } from '../testing/test-support.mjs';
 import {
 	billingProposal,
 	implementerScript,
-	makeGraphFixture,
 	reachSpecApproved,
 } from '../testing/graph-fixtures.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 
 test('Slice 3 authorized local commits complete through DONE', async () => {
-	const fixture = makeGraphFixture('slice3-done', implementerScript(), { profile: 'slice3' });
+	const fixture = makeRealGraphFixture('slice3-done', implementerScript());
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -39,8 +38,8 @@ test('Slice 3 authorized local commits complete through DONE', async () => {
 
 		const commit = fixture.store.getGitCommit(fixture.runId);
 		assert.ok(commit);
-		assert.equal(commit.commitSha, fixture.commitSha);
-		assert.equal(commit.treeSha, fixture.targetTreeSha);
+		assert.equal(commit.commitSha, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: terminal.worktreePath, encoding: 'utf8' }).trim());
+		assert.equal(commit.treeSha, execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: terminal.worktreePath, encoding: 'utf8' }).trim());
 		assert.equal(commit.parentSha, fixture.baseCommitSha);
 		assert.match(commit.targetBranch, /^agent-sdlc\//);
 
@@ -62,10 +61,11 @@ test('Slice 3 authorized local commits complete through DONE', async () => {
 });
 
 test('Slice 3 without local commits still halts at READY_FOR_GIT_APPROVAL', async () => {
-	const fixture = makeGraphFixture('slice3-ready', implementerScript(), { profile: 'slice3' });
+	const fixture = makeRealGraphFixture('slice3-ready', implementerScript());
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -88,7 +88,7 @@ test('Slice 3 without local commits still halts at READY_FOR_GIT_APPROVAL', asyn
 });
 
 test('@ac AC-08 uncovered acceptance criteria in a legacy run block with AC_COVERAGE_FAILED before QA', async () => {
-	const fixture = makeGraphFixture('slice3-ac-uncovered',  [
+	const fixture = makeRealGraphFixture('slice3-ac-uncovered',  [
 		billingProposal(),
 		leanWriteAction(
 			'services/billing/src/feature.ts',
@@ -103,14 +103,15 @@ test('@ac AC-08 uncovered acceptance criteria in a legacy run block with AC_COVE
 			summary: 'Implementation looks solid',
 			findings: [],
 		},
-	], { profile: 'slice3', 
+	], {
 		// The role ends without a citing spec. The package test stays green.
 		// Under AC-05, missing docblock annotations do not block approval.
-		execCli: createMockExecCli({ requireAcceptanceCitation: false }),
+		requireAcceptanceCitation: false,
 	});
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -135,19 +136,18 @@ test('@ac AC-08 uncovered acceptance criteria in a legacy run block with AC_COVE
 });
 
 test('Slice 3 empty staged diff with createLocalCommits halts at READY_FOR_GIT_APPROVAL', async () => {
-	const gitCli = createMockGitCli({
-		onWorktreeAdd: seedWorkspacePackageManifest,
-	});
-	const emptyGitCli = (cmd, args = [], opts = {}) => {
-		if (cmd === 'git' && args[0] === 'diff' && args.includes('--cached')) {
+	const fixture = makeRealGraphFixture('slice3-empty', implementerScript());
+	const gitCli = fixture.runtime.gitCli;
+	fixture.runtime.gitCli = (cmd, args = [], opts = {}) => {
+		if (cmd === 'git' && args[0] === 'add' && !opts.env?.GIT_INDEX_FILE) {
 			return '';
 		}
 		return gitCli(cmd, args, opts);
 	};
-	const fixture = makeGraphFixture('slice3-empty',  implementerScript(), { profile: 'slice3',  gitCli: emptyGitCli });
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -211,13 +211,12 @@ test('@ac AC-03 @case AC-03.2 Slice 3 extended-role fixture inserts optional rol
 		}),
 	);
 
-	const fixture = makeGraphFixture(
+	const fixture = makeRealGraphFixture(
 		'slice3-roles',
 		[
 			...implementerScript(),
 			{ status: 'PASS', findings: [] },
 		],
-		{ profile: 'slice3' },
 	);
 	const customRegistry = new RoleRegistry({ rootDir: tempRoot, workflowPath });
 	const baseLoadRole = fixture.registry.loadRole.bind(fixture.registry);
@@ -228,6 +227,7 @@ test('@ac AC-03 @case AC-03.2 Slice 3 extended-role fixture inserts optional rol
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -260,12 +260,11 @@ const QA_P1_FINDING = {
 };
 
 test('@ac AC-05 @case AC-05.1 repairable verifier FAIL escalates without a repairer and keeps the failure packet', async () => {
-	const fixture = makeGraphFixture('slice3-repair-retired',  implementerScript(), { profile: 'slice3', 
-		execCli: createMockExecCli({ preflightStatus: 'FAIL' }),
-	});
+	const fixture = makeRealGraphFixture('slice3-repair-retired', implementerScript(), { preflightStatus: 'FAIL' });
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,

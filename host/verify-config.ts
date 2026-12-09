@@ -15,6 +15,7 @@ export const VerifySchema = z.strictObject({
 	resultPath: NonEmptyTokenSchema.optional(),
 	require: z.strictObject({ status: z.literal('OK'), canonical: z.literal(true) }).optional(),
 	headField: NonEmptyTokenSchema.optional(),
+	coverage: z.strictObject({ mode: z.enum(['all', 'reported']) }).optional(),
 });
 
 export type HostVerifyConfig = {
@@ -22,6 +23,7 @@ export type HostVerifyConfig = {
 	resultPath?: string;
 	require?: { status: 'OK'; canonical: true };
 	headField?: string;
+	coverage?: { mode: 'all' | 'reported' };
 };
 
 function invalidVerifyConfig(detail: string, metadata: Record<string, unknown> = {}): never {
@@ -96,7 +98,8 @@ export function resolveHostVerifyConfig(
 				'verify.require and verify.headField require verify.resultPath to be specified',
 			);
 		}
-		return { argv: [...verify.argv] };
+		if (verify.coverage?.mode === 'reported') invalidVerifyConfig('verify.coverage.mode reported requires verify.resultPath');
+		return { argv: [...verify.argv], ...(verify.coverage ? { coverage: verify.coverage } : {}) };
 	}
 
 	checkRel?.(verify.resultPath, 'verify.resultPath');
@@ -107,5 +110,6 @@ export function resolveHostVerifyConfig(
 			? { status: verify.require.status, canonical: verify.require.canonical }
 			: { ...DEFAULT_VERIFY_REQUIRE },
 		headField: verify.headField ?? DEFAULT_VERIFY_HEAD_FIELD,
+		...(verify.coverage ? { coverage: verify.coverage } : {}),
 	};
 }

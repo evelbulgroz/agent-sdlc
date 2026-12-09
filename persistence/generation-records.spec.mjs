@@ -1,8 +1,40 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { createGenerationRecords } from './generation-records.ts';
+import { createDefaultAuthorizationEnvelope, validateAuthorizationEnvelope } from '../policy/authorization.ts';
 import { makeFixture } from '../testing/test-support.mjs';
+
+test('workspace-bound authorization retains its frozen map and explicit target branch across storage', (t) => {
+	const fixture = makeFixture('workspace-authorization', []);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-workspace-store-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	fs.mkdirSync(path.join(root, '.agents'));
+	fs.writeFileSync(path.join(root, '.agents/sdlc-host.json'), JSON.stringify({
+		schemaVersion: '1.7.0', profileId: 'fixture', repositoryId: 'fixture', adapter: 'script',
+		hydration: [['pnpm', 'install']], commands: [['pnpm', 'test']],
+		workspace: { directories: ['services/billing'] },
+		verify: { argv: ['pnpm', 'test'], coverage: { mode: 'all' } },
+	}));
+	try {
+		fixture.runtime.initialize({ runId: fixture.runId, goal: 'Persist authorization' });
+		const auth = createDefaultAuthorizationEnvelope({
+			runId: fixture.runId, approvedSpecHash: 'a'.repeat(64), baseCommitSha: 'b'.repeat(40),
+			allowedPackages: ['services/billing'], allowedPathPrefixes: ['services/billing'],
+			createBranch: true, targetBranch: 'feature/example', rootDir: root,
+		});
+		fixture.store.saveAuthorization(auth);
+		const saved = fixture.store.getAuthorization(fixture.runId);
+		assert.deepEqual(saved.candidateWorkspace, auth.candidateWorkspace);
+		assert.equal(saved.targetBranch, 'feature/example');
+		assert.equal(validateAuthorizationEnvelope(saved, { rootDir: root }).approvedPlanPolicyHash, auth.approvedPlanPolicyHash);
+	} finally {
+		fixture.close();
+	}
+});
 
 test('runtime store persists and retrieves authorizations, generations, tool executions, and repair counts', () => {
 	const fixture = makeFixture('store-v3', []);

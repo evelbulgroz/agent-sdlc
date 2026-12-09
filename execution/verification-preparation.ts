@@ -12,7 +12,11 @@ import {
 	assertPreparationSelectionBinding,
 	freezePreparationSelection,
 	type PreparationPlanStep,
+	validatePreparationPolicy,
 } from '../host/verification-preparation.ts';
+import { snapshotPreparationWorktree } from './preparation-worktree-snapshot.ts';
+import { runPreparationWithPrerequisites } from './prerequisite-preparation.ts';
+import type { IsolatedPreparationFailure } from './isolated-prerequisites.ts';
 import { type CommandExecFn, COMMAND_MAX_BUFFER_BYTES, ROLE_COMMAND_TIMEOUT_MS } from './tool-commands.ts';
 
 export type PreparationPurpose = 'verification' | 'exploratory';
@@ -22,7 +26,8 @@ export type PreparationFailureReason =
 	| 'timeout'
 	| 'interrupted'
 	| 'missing-output'
-	| 'source-modified';
+	| 'source-modified'
+	| IsolatedPreparationFailure;
 
 export interface PreparationStepEvidence {
 	readonly id: string;
@@ -43,6 +48,7 @@ export interface PreparationEvidence {
 	readonly selectionHash: string;
 	/** Digest of candidate source inputs (prerequisite packages and task scope), excluding declared outputs. */
 	readonly candidateDigest: string;
+	readonly snapshotKind?: 'whole-worktree';
 	readonly status: 'passed' | 'failed';
 	readonly steps: readonly PreparationStepEvidence[];
 	readonly failure: { readonly stepId: string; readonly reason: PreparationFailureReason; readonly paths?: readonly string[] } | null;
@@ -126,7 +132,7 @@ export function snapshotCandidateSources(
 	return files;
 }
 
-function digestOf(files: ReadonlyMap<string, string>): string {
+export function digestPreparationSources(files: ReadonlyMap<string, string>): string {
 	const hash = crypto.createHash('sha256');
 	for (const rel of [...files.keys()].sort()) hash.update(`${rel}\0${files.get(rel)}\n`);
 	return hash.digest('hex');
@@ -151,7 +157,14 @@ export function isPreparationEvidenceCurrent(
 ): boolean {
 	if (!evidence || evidence.status !== 'passed') return false;
 	const roots = candidateRootsFor(steps, candidateRoots);
-	return digestOf(snapshotCandidateSources(evidence.worktreeDir, roots, declaredOutputs(steps))) === evidence.candidateDigest;
+	try {
+		const snapshot = evidence.snapshotKind === 'whole-worktree'
+			? snapshotPreparationWorktree(evidence.worktreeDir, declaredOutputs(steps))
+			: snapshotCandidateSources(evidence.worktreeDir, roots, declaredOutputs(steps));
+		return digestPreparationSources(snapshot) === evidence.candidateDigest;
+	} catch {
+		return false;
+	}
 }
 
 function runStep(
@@ -210,7 +223,7 @@ export function runVerificationPreparation(input: RunPreparationInput): RunPrepa
 			worktreeDir,
 			preparationPolicyHash: input.preparationPolicyHash as string,
 			selectionHash: input.selectionHash as string,
-			candidateDigest: digestOf(before),
+			candidateDigest: digestPreparationSources(before),
 			status: failure ? 'failed' : 'passed',
 			steps: Object.freeze([...records]),
 			failure,
@@ -277,6 +290,10 @@ export function prepareForVerification(input: PrepareForVerificationInput): RunP
 		input.frozenSelectionHash,
 	);
 	const plan = input.scope === 'final' ? binding.final : binding.tasks[input.scope];
+	if (plan?.prerequisites?.length) {
+		validatePreparationPolicy({ profile, rootDir: input.worktreeDir });
+		return runPreparationWithPrerequisites(input, plan, runVerificationPreparation);
+	}
 	return runVerificationPreparation({
 		...input,
 		steps: plan?.steps ?? [],

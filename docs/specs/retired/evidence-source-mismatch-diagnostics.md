@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-08 (implemented on `7a8a261`). This file is no longer a `check-spec` goal.
+
 ## Goal
 
 Give implementers and operators actionable, source-bound diagnostics when a command evidence report contains a requested acceptance case in the wrong test file or with the wrong criterion tags. Preserve the existing fail-closed evidence decision while carrying validated mismatch details from report reconciliation through checkpoint feedback, durable failure evidence, and operator-shell status.
@@ -12,7 +14,7 @@ The motivating host run was `2026-12-06-strength-e1rm-02-session-history`. Its o
 - Adding automatic repairs, additional retries, new continuation actions, or recovery of the motivating halted run.
 - Generalizing all evidence errors, exposing raw reports or arbitrary exception text, or adding model calls.
 - Changing the host specification workflow or requiring existing tests when checking a draft.
-- Reimplementing the separate ready spec `docs/specs/ready/failed-evidence-returns-the-case-text.md`, which covers assertion-message propagation and failed-operation reuse rather than structural source mismatches.
+- Reimplementing the separate retired spec `docs/specs/retired/failed-evidence-returns-the-case-text.md`, which covers assertion-message propagation and failed-operation reuse rather than structural source mismatches.
 
 ## Owning context
 
@@ -85,6 +87,6 @@ _None_
 ## Assumptions
 
 - The fix is implemented in the standalone agent-sdlc repository, not the fitness-app host.
-- Coordinate shared edits to `host/evidence-port.ts` and `workflow/quality-checkpoints.ts` with `failed-evidence-returns-the-case-text.md`; preserve its existing behavior and tests rather than replacing its case-message mechanism with source diagnostics.
+- Coordinate shared edits to `host/evidence-port.ts` and `workflow/quality-checkpoints.ts` with `docs/specs/retired/failed-evidence-returns-the-case-text.md`; preserve its existing behavior and tests rather than replacing its case-message mechanism with source diagnostics.
 - The observed host run is motivation and reproduction evidence only; its artifacts and worktrees are not modified or imported into engine tests.
 - Structured failure details are an additive observability change, not authorization to repair or resume a halted run.

@@ -4,30 +4,28 @@ import test from 'node:test';
 import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
 import {
 	citingSpecWriteAction,
-	createMockExecCli,
 	leanWriteAction,
 } from '../testing/test-support.mjs';
 import {
 	billingProposal,
 	implementerScript,
-	makeGraphFixture,
 	reachSpecApproved,
 	slice4ImplementerScript,
 } from '../testing/graph-fixtures.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 
 test('QA critic runs once after task verification PASS', async () => {
 	const execCalls = [];
-	const execCli = createMockExecCli();
-	const recordingExecCli = (cmd, args = [], opts = {}) => {
+	const fixture = makeRealGraphFixture('slice3-qa-once', implementerScript());
+	const execCli = fixture.runtime.execCli;
+	fixture.runtime.execCli = (cmd, args = [], opts = {}) => {
 		execCalls.push({ cmd, args });
 		return execCli(cmd, args, opts);
 	};
-	const fixture = makeGraphFixture('slice3-qa-once',  implementerScript(), { profile: 'slice3', 
-		execCli: recordingExecCli,
-	});
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -54,12 +52,11 @@ test('QA critic runs once after task verification PASS', async () => {
 });
 
 test('verifier FAIL does not invoke QA critic', async () => {
-	const fixture = makeGraphFixture('slice3-qa-skip-fail',  implementerScript(), { profile: 'slice3', 
-		execCli: createMockExecCli({ preflightStatus: 'FAIL' }),
-	});
+	const fixture = makeRealGraphFixture('slice3-qa-skip-fail', implementerScript(), { preflightStatus: 'FAIL' });
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -114,10 +111,11 @@ test('@ac AC-02 reviewer advisory reaches one QA critic without creating a repai
 			],
 		},
 	];
-	const fixture = makeGraphFixture('slice3-qa-after-repair', script, { profile: 'slice3' });
+	const fixture = makeRealGraphFixture('slice3-qa-after-repair', script);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -139,17 +137,18 @@ test('@ac AC-02 reviewer advisory reaches one QA critic without creating a repai
 });
 
 test('@ac AC-02 QA critic P1 is advisory and does not rewrite green preflight', async () => {
-	const fixture = makeGraphFixture('slice3-qa-p1-repair', [
+	const fixture = makeRealGraphFixture('slice3-qa-p1-repair', [
 		...implementerScript(),
 		{
 			__role: 'critic',
 			status: 'FAIL',
 			findings: [QA_P1_FINDING],
 		},
-	], { profile: 'slice3' });
+	]);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -162,7 +161,7 @@ test('@ac AC-02 QA critic P1 is advisory and does not rewrite green preflight', 
 			.listCriticReviews(fixture.runId)
 			.filter((review) => review.phase === 'qa');
 		assert.equal(qaReviews.length, 1);
-		assert.equal(qaReviews[0].hasP1, true);
+		assert.equal(qaReviews[0].hasP1, true, JSON.stringify({ review: qaReviews[0], remaining: fixture.governor.script }));
 		const events = fixture.store.listEvents(fixture.runId);
 		const qaP1Advisory = events.find(
 			(event) =>
@@ -184,7 +183,7 @@ test('@ac AC-02 QA critic P1 is advisory and does not rewrite green preflight', 
 });
 
 test('@ac AC-02 QA critic P1 on an out-of-scope high-risk path remains advisory', async () => {
-	const fixture = makeGraphFixture('slice3-qa-p1-highrisk', [
+	const fixture = makeRealGraphFixture('slice3-qa-p1-highrisk', [
 		...implementerScript(),
 		{
 			__role: 'critic',
@@ -196,10 +195,11 @@ test('@ac AC-02 QA critic P1 on an out-of-scope high-risk path remains advisory'
 				},
 			],
 		},
-	], { profile: 'slice3' });
+	]);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -242,17 +242,18 @@ const QA_P1_FINDING = {
 };
 
 test('@ac AC-02 QA P1 advisory does not dispatch a second model critic or repairer', async () => {
-	const fixture = makeGraphFixture('s4-code-from-qa', [
+	const fixture = makeRealGraphFixture('s4-code-from-qa', [
 		...slice4ImplementerScript(),
 		{
 			__role: 'critic',
 			status: 'FAIL',
 			findings: [QA_P1_FINDING],
 		},
-	], { profile: 'slice4' });
+	]);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,
@@ -287,7 +288,7 @@ test('@ac AC-02 QA P1 advisory does not dispatch a second model critic or repair
 });
 
 test('@ac AC-02 out-of-scope QA P1 is advisory and cannot trigger high-risk repair escalation', async () => {
-	const fixture = makeGraphFixture('s4-code-highrisk', [
+	const fixture = makeRealGraphFixture('s4-code-highrisk', [
 		...slice4ImplementerScript(),
 		{
 			__role: 'critic',
@@ -299,10 +300,11 @@ test('@ac AC-02 out-of-scope QA P1 is advisory and cannot trigger high-risk repa
 				},
 			],
 		},
-	], { profile: 'slice4' });
+	]);
 	try {
 		const approved = await reachSpecApproved(fixture);
 		const envelope = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: approved.approvedSpecHash,
 			baseCommitSha: fixture.baseCommitSha,

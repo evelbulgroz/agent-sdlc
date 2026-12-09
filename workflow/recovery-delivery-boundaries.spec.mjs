@@ -2,32 +2,36 @@ import '../testing/use-fixture-monorepo.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fork } from 'node:child_process';
+import { execFileSync, fork as forkProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { runCli } from '../cli/cli.ts';
-import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 import {
 	cleanupRun,
-	seedSlice4CrashWorktree,
 	startSpecApproved,
 	waitForBoundary,
 } from '../testing/recovery-fixtures.ts';
 import {
-	createMockExecCli,
-	createMockGitCli,
+	completeProposal,
 	createSlice2SmartGovernor,
 	createSlice4SmartGovernor,
 	multiPackageProposal,
-	seedCitingSpecs,
 } from '../testing/test-support.mjs';
 
+const fork = (module, args, options) => forkProcess(module, args, {
+	...options, env: { ...process.env, SDLC_TEST_REAL_GIT: '1' },
+});
+
 test('Slice 3 git and commit crash boundaries resume without duplicate commits', async (t) => {
-	const commitSha = 'c'.repeat(40);
+	const fixture = makeRealGraphFixture('recovery-delivery', []);
+	const REPOSITORY_ROOT = fixture.rootDir;
+	const proposal = completeProposal({ touchedSurfaces: ['tools'] });
+	t.after(() => fixture.close());
 
 	await t.test('branch-created-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('s3-branch');
+		const { runId } = await startSpecApproved('s3-branch', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -55,8 +59,8 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({ commitSha, onWorktreeAdd: seedCitingSpecs }),
-				execCli: createMockExecCli({ commitSha }),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -65,14 +69,16 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 					? `${resumed.result.error.code}: ${resumed.result.error.message}`
 					: JSON.stringify(resumed.result),
 			);
-			assert.equal(resumed.result.commitSha, commitSha);
+			assert.equal(resumed.result.commitSha, execFileSync('git', ['rev-parse', 'HEAD'], {
+				cwd: resumed.result.worktreePath, encoding: 'utf8',
+			}).trim());
 		} finally {
 			cleanupRun(runId);
 		}
 	});
 
 	await t.test('committed-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('s3-commit');
+		const { runId } = await startSpecApproved('s3-commit', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -100,12 +106,8 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({
-					commitSha,
-					initialHead: commitSha,
-					initialBranch: `agent-sdlc/${runId}`,
-				}),
-				execCli: createMockExecCli({ commitSha, assumeCommitted: true }),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(resumed.result.state, 'DONE');
 
@@ -125,7 +127,7 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 	});
 
 	await t.test('done-transition-recorded', async () => {
-		const { runId } = await startSpecApproved('s3-done');
+		const { runId } = await startSpecApproved('s3-done', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -153,12 +155,8 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice2SmartGovernor(),
-				gitCli: createMockGitCli({
-					commitSha,
-					initialHead: commitSha,
-					initialBranch: `agent-sdlc/${runId}`,
-				}),
-				execCli: createMockExecCli({ commitSha, assumeCommitted: true }),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(resumed.result.state, 'DONE');
 		} finally {
@@ -168,11 +166,14 @@ test('Slice 3 git and commit crash boundaries resume without duplicate commits',
 });
 
 test('Slice 4 multi-task execution and reconciliation crash boundaries resume cleanly', async (t) => {
+	const fixture = makeRealGraphFixture('recovery-multitask', []);
+	const REPOSITORY_ROOT = fixture.rootDir;
 	const surfaces = ['packages/shared-base', 'services/billing'];
+	t.after(() => fixture.close());
 
 	await t.test('parent completed before child worktree add - child dir absent and resumes cleanly', async () => {
 		const proposal = multiPackageProposal(surfaces);
-		const { runId } = await startSpecApproved('s4-parent-done', proposal);
+		const { runId } = await startSpecApproved('s4-parent-done', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -215,8 +216,8 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice4SmartGovernor({ surfaces }),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedSlice4CrashWorktree }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -248,7 +249,7 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 
 	await t.test('child worktree add crash - resume reuses stored parent commit', async () => {
 		const proposal = multiPackageProposal(surfaces);
-		const { runId } = await startSpecApproved('s4-child-wt', proposal);
+		const { runId } = await startSpecApproved('s4-child-wt', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -304,8 +305,8 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 			const resumed = await runCli(['resume', '--run', runId], {
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice4SmartGovernor({ surfaces }),
-				gitCli: createMockGitCli({ onWorktreeAdd: seedSlice4CrashWorktree }),
-				execCli: createMockExecCli(),
+				gitCli: fixture.gitCli,
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,
@@ -337,7 +338,7 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 
 	await t.test('reconciliation started crash - integration worktree recreated from baseCommitSha without git reset --hard', async () => {
 		const proposal = multiPackageProposal(surfaces);
-		const { runId } = await startSpecApproved('s4-recon-crash', proposal);
+		const { runId } = await startSpecApproved('s4-recon-crash', proposal, REPOSITORY_ROOT);
 		try {
 			const child = fork(
 				fileURLToPath(new URL('../testing/crash-fixture-runner.mjs', import.meta.url)),
@@ -372,7 +373,7 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 			fs.writeFileSync(path.join(integrationWorktreeDir, 'dirty-leftover.txt'), 'corrupt');
 
 			const gitCommands = [];
-			const baseGitCli = createMockGitCli({ onWorktreeAdd: seedSlice4CrashWorktree });
+			const baseGitCli = fixture.gitCli;
 			const spyGitCli = (cmd, args, opts) => {
 				gitCommands.push({ cmd, args, opts });
 				return baseGitCli(cmd, args, opts);
@@ -382,7 +383,7 @@ test('Slice 4 multi-task execution and reconciliation crash boundaries resume cl
 				rootDir: REPOSITORY_ROOT,
 				governor: createSlice4SmartGovernor({ surfaces }),
 				gitCli: spyGitCli,
-				execCli: createMockExecCli(),
+				execCli: fixture.execCli,
 			});
 			assert.equal(
 				resumed.result.state,

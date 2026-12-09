@@ -1,5 +1,5 @@
-import { caseIdsInTitle, staticTestTitles, type StaticTestTitle } from '../acceptance/test-titles.ts';
-import { extractBraced } from './brace-span.ts';
+import ts from 'typescript';
+import { caseIdsInTitle, staticTestTitles } from '../acceptance/test-titles.ts';
 import type { TouchedTestFileObject } from './excerpt-extractor.ts';
 import { SdlcError } from '../policy/errors.ts';
 
@@ -8,34 +8,6 @@ function quotedTitle(title: string): string {
 	if (!title.includes("'")) return `'${title}'`;
 	if (!title.includes('`')) return `\`${title}\``;
 	return `"${title.replaceAll('"', "'").replaceAll('`', "'")}"`;
-}
-
-/** Rewrites the call with the rendered title so the excerpt contains `@case ID`. */
-function excerptSlice(source: string, hit: StaticTestTitle): string {
-	const rest = callbackSlice(source, hit.index + hit.length);
-	const closing = source.slice(hit.index + hit.length + rest.length).match(/^[ \t]*\)[ \t]*;?/)?.[0] ?? '';
-	return `test(${quotedTitle(hit.title)}${rest}${closing}`;
-}
-
-function callbackSlice(source: string, fromIndex: number): string {
-	const rest = source.slice(fromIndex);
-	const brace = rest.indexOf('{');
-	const arrow = rest.indexOf('=>');
-	if (arrow !== -1 && (brace === -1 || arrow < brace)) {
-		const after = rest.slice(arrow + 2);
-		const trimmed = after.trimStart();
-		const pad = after.length - trimmed.length;
-		if (trimmed.startsWith('{')) {
-			const open = fromIndex + arrow + 2 + pad;
-			return source.slice(fromIndex, open + extractBraced(source, open).length);
-		}
-		const lineEnd = trimmed.indexOf('\n');
-		const end = fromIndex + arrow + 2 + pad + (lineEnd === -1 ? trimmed.length : lineEnd);
-		return source.slice(fromIndex, end);
-	}
-	if (brace === -1) return rest.slice(0, 500);
-	const open = fromIndex + brace;
-	return source.slice(fromIndex, open + extractBraced(source, open).length);
 }
 
 /** Keeps the it/test bodies whose titles cite the obligated case ids. */
@@ -50,14 +22,32 @@ export function excerptObligatedCases({
 	const requested = new Set(caseIds);
 	const found = new Set<string>();
 	const slices: string[] = [];
+	const parsed = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true,
+		filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+	if (!('parseDiagnostics' in parsed) || !Array.isArray(parsed.parseDiagnostics) || parsed.parseDiagnostics.length) {
+		return { text: '', missingCaseIds: [...caseIds] };
+	}
+	const calls = new Map<string, ts.CallExpression>();
+	const visit = (node: ts.Node): void => {
+		if (ts.isCallExpression(node) && node.arguments.length >= 2) {
+			const title = node.arguments[0];
+			if (title) calls.set(`${node.getStart(parsed)}:${title.end}`, node);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(parsed);
 	for (const hit of staticTestTitles(source)) {
 		if (hit.unresolved) continue;
 		const cited = caseIdsInTitle(hit.title).filter((id) => requested.has(id));
 		if (cited.length === 0) continue;
-		const callback = callbackSlice(source, hit.index + hit.length);
-		if (!callback.includes('expect(') && !callback.includes('assert')) continue;
+		const call = calls.get(`${hit.index}:${hit.index + hit.length}`);
+		const callback = call?.arguments[1];
+		if (!call || !callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) continue;
+		const body = callback.body.getText(parsed);
+		if (!body.includes('expect(') && !body.includes('assert')) continue;
 		for (const id of cited) found.add(id);
-		slices.push(excerptSlice(source, hit));
+		const semicolon = source.slice(call.end).match(/^[ \t]*;/)?.[0] ?? '';
+		slices.push(`test(${quotedTitle(hit.title)}${source.slice(hit.index + hit.length, call.end)}${semicolon}`);
 	}
 	const missingCaseIds = caseIds.filter((id) => !found.has(id));
 	if (missingCaseIds.length > 0 || slices.length === 0) {

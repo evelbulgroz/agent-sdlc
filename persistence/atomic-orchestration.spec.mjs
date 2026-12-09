@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,15 +14,32 @@ import {
 } from '../cli/hitl.ts';
 import { reconcileTasks } from '../workflow/reconciliation.ts';
 import { makeFixture } from '../testing/test-support.mjs';
+import { makeRealGraphFixture } from '../testing/real-graph-fixture.ts';
 
 test('@ac AC-06 manifest orchestration remains detached until graph preflight approves the reconciled tree', async () => {
-	const fixture = makeFixture('atomic-orchestration', [
+	const fixture = makeRealGraphFixture('atomic-orchestration', [
 		{ status: 'PASS', summary: 'Atomic orchestration is valid', findings: [] },
 	]);
-	const baseCommitSha = 'a'.repeat(40);
-	const reconciledTreeSha = 'b'.repeat(40);
+	const baseCommitSha = fixture.baseCommitSha;
 	const gitCalls = [];
 	try {
+		const index = path.join(fixture.runtimeDir, 'candidate-test-index');
+		const gitEnv = { ...process.env, GIT_INDEX_FILE: index };
+		const git = (args, input) => execFileSync('git', args, {
+			cwd: fixture.rootDir, env: gitEnv, encoding: 'utf8', input,
+		}).trim();
+		git(['read-tree', baseCommitSha]);
+		const baseTreeSha = git(['write-tree']);
+		const addFile = (name, contents) => {
+			const blob = git(['hash-object', '-w', '--stdin'], contents);
+			git(['update-index', '--add', '--cacheinfo', `100644,${blob},${name}`]);
+			return git(['write-tree']);
+		};
+		const firstTreeSha = addFile('tools/agent-sdlc/a.mjs', 'export const a = 1;\n');
+		const reconciledTreeSha = addFile(
+			'tools/agent-sdlc/atomic-proof.spec.mjs',
+			"test('@ac AC-06 atomic proof', () => { assert.equal(true, true); });\n",
+		);
 		const initial = fixture.runtime.initialize({
 			runId: fixture.runId,
 			goal: [
@@ -69,8 +87,8 @@ test('@ac AC-06 manifest orchestration remains detached until graph preflight ap
 					integrationOrder: 0,
 					worktreeSubdir: 'worktrees/task-a',
 					baseCommitSha,
-					parentTreeSha: baseCommitSha,
-					targetTreeSha: 'c'.repeat(40),
+					parentTreeSha: baseTreeSha,
+					targetTreeSha: firstTreeSha,
 				},
 				{
 					taskId: 'task-b',
@@ -82,8 +100,8 @@ test('@ac AC-06 manifest orchestration remains detached until graph preflight ap
 					integrationOrder: 1,
 					worktreeSubdir: 'worktrees/task-b',
 					baseCommitSha,
-					parentTreeSha: 'c'.repeat(40),
-					targetTreeSha: 'd'.repeat(40),
+					parentTreeSha: firstTreeSha,
+					targetTreeSha: reconciledTreeSha,
 				},
 			],
 			integrationOrder: ['task-a', 'task-b'],
@@ -91,25 +109,14 @@ test('@ac AC-06 manifest orchestration remains detached until graph preflight ap
 		};
 		const gitCli = (command, args, options = {}) => {
 			gitCalls.push({ command, args, cwd: options.cwd });
-			if (args[0] === 'rev-parse') return `${baseCommitSha}\n`;
-			if (args[0] === 'worktree' && args[1] === 'add') {
-				fs.mkdirSync(args[3], { recursive: true });
-				return '';
-			}
-			if (args[0] === 'diff-tree' && args[1] === '-p') {
-				return 'diff --git a/tools/agent-sdlc/a.mjs b/tools/agent-sdlc/a.mjs\n+x';
-			}
-			if (args[0] === 'diff-tree' && args[1] === '--name-only') {
-				return 'tools/agent-sdlc/a.mjs\n';
-			}
-			if (args[0] === 'write-tree') return `${reconciledTreeSha}\n`;
-			return '';
+			return execFileSync(command, args, options);
 		};
 
 		const reconciled = await reconcileTasks({
 			runId: fixture.runId,
 			taskPlan,
 			runtimeStore: fixture.store,
+			rootDir: fixture.rootDir,
 			gitCli,
 			taskPlanFrozen: true,
 			snapshot: { taskPlanFrozen: true },
@@ -129,18 +136,9 @@ test('@ac AC-06 manifest orchestration remains detached until graph preflight ap
 			reconciled.integrationWorktreePath,
 		);
 		assert.equal(reconciled.reconciledTreeSha, reconciledTreeSha);
-		const proofPath = path.join(
-			reconciled.integrationWorktreePath,
-			'tools/agent-sdlc/atomic-proof.spec.mjs',
-		);
-		fs.mkdirSync(path.dirname(proofPath), { recursive: true });
-		fs.writeFileSync(
-			proofPath,
-			"test('@ac AC-06 atomic proof', () => { assert.equal(true, true); });\n",
-		);
-
 		const taskManifestHash = '2'.repeat(64);
 		const authorization = createDefaultAuthorizationEnvelope({
+			rootDir: fixture.rootDir,
 			runId: fixture.runId,
 			approvedSpecHash: initial.draftHash,
 			taskManifestHash,
@@ -198,11 +196,7 @@ test('@ac AC-06 manifest orchestration remains detached until graph preflight ap
 			);
 			return 'agent-preflight: RESULT status=OK canonical=true\n';
 		};
-		fixture.runtime.gitCli = (_command, args) => {
-			if (args[0] === 'rev-parse') return `${baseCommitSha}\n`;
-			if (args[0] === 'diff') return '';
-			return '';
-		};
+		fixture.runtime.gitCli = gitCli;
 		const reviewed = await executePreflightForSnapshot(fixture.runtime, verifying);
 		assert.equal(
 			reviewed.snapshot.state,

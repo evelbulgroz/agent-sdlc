@@ -1,0 +1,53 @@
+{
+  "schemaVersion":"1.0.0",
+  "slices":[
+    {"sliceId":"prerequisite-policy","kind":"enabling","goal":"Declare and bind ordered prerequisite policy.","acceptanceCriteria":[],"dependsOn":[]},
+    {"sliceId":"prerequisite-sandbox","kind":"enabling","goal":"Execute declared prerequisites under enforced isolation.","acceptanceCriteria":[],"dependsOn":["prerequisite-policy"]},
+    {"sliceId":"prerequisite-verifier","kind":"enabling","goal":"Block the verifier after any failed prerequisite.","acceptanceCriteria":[],"dependsOn":["prerequisite-sandbox"]},
+    {"sliceId":"prerequisite-gate","kind":"vertical","goal":"Run isolated prerequisites before final verification.","acceptanceCriteria":["AC-01","AC-02","AC-03"],"dependsOn":["prerequisite-verifier"]}
+  ],
+  "tasks":[
+    {
+      "taskId":"prerequisite-policy","sliceId":"prerequisite-policy","targetPackage":"host",
+      "authoredPaths":["host/verification-preparation-schema.ts","host/verification-preparation.ts","host/verification-prerequisites.spec.mjs"],
+      "pathPrefixes":["host"],"generatedOutputs":[],"dependsOn":[],"deliveryLayers":["configuration"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject invalid argv, output paths, dependencies and policy drift.","timeout":"No commands run during validation.","empty":"Omitted prerequisites preserve existing hashes and selections.","boundary":"Builds run first; prerequisite policy and selection are authorization-bound."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"prerequisite-inputs","sliceId":"prerequisite-sandbox","targetPackage":"execution",
+      "authoredPaths":["execution/preparation-worktree-snapshot.ts","execution/preparation-worktree-snapshot.spec.mjs","execution/prerequisite-candidate-view.ts","execution/prerequisite-candidate-view.spec.mjs","execution/prerequisite-syscall-filter.ts","execution/prerequisite-syscall-filter.spec.mjs","execution/prerequisite-output-validation.ts","execution/prerequisite-output-validation.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["prerequisite-policy"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject unsafe inputs, containment failures and unsupported sandbox ABIs.","timeout":"No host commands execute in input preparation.","empty":"No selected prerequisite keeps previous behavior.","boundary":"Exclude credentials and block unauditable asynchronous file interfaces."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"prerequisite-audit","sliceId":"prerequisite-sandbox","targetPackage":"execution",
+      "authoredPaths":["execution/prerequisite-syscall-audit.ts","execution/prerequisite-syscall-audit.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["prerequisite-inputs"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject denied writes and incomplete audit streams.","timeout":"An interrupted or truncated trace never passes.","empty":"Missing trace data fails closed.","boundary":"Inspect syscall attempts without retaining secret-bearing trace text."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"prerequisite-sandbox","sliceId":"prerequisite-sandbox","targetPackage":"execution",
+      "authoredPaths":["execution/verification-preparation.ts","execution/isolated-prerequisites.ts","execution/isolated-prerequisites.spec.mjs","execution/prerequisite-preparation.ts","execution/prerequisite-preparation.spec.mjs"],
+      "pathPrefixes":["execution"],"generatedOutputs":[],"dependsOn":["prerequisite-audit"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Fail closed if isolation or containment is unavailable.","timeout":"Terminate sandbox descendants and clean private temporary paths.","empty":"No selected prerequisite preserves existing preparation behavior.","boundary":"Never run a prerequisite unsandboxed or persist secret-bearing output."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"prerequisite-verifier","sliceId":"prerequisite-verifier","targetPackage":"review",
+      "authoredPaths":["review/verifier.ts","review/verification-prerequisites.spec.mjs"],
+      "pathPrefixes":["review"],"generatedOutputs":[],"dependsOn":["prerequisite-sandbox"],"deliveryLayers":["adapters"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"A failed prerequisite blocks the host verifier.","timeout":"Preserve preparation timeout classification.","empty":"No preparation retains existing verifier behavior.","boundary":"Do not reclassify preparation as a passing product test."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"prerequisite-gate","sliceId":"prerequisite-gate","targetPackage":"workflow",
+      "authoredPaths":["workflow/preflight-gate.ts","workflow/preflight-prerequisites.spec.mjs"],
+      "pathPrefixes":["workflow"],"generatedOutputs":[],"dependsOn":["prerequisite-verifier"],"deliveryLayers":["application"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Report the failing step and missing output without canonical success.","timeout":"Preserve failure through resume.","empty":"Hosts without prerequisites remain unchanged.","boundary":"Maintain existing builds order and use helpers for near-ceiling files."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    }
+  ]
+}

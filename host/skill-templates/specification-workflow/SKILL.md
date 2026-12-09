@@ -129,6 +129,7 @@ or `acceptanceEvidence.canary.spec`.
     "layer": "unit",
     "profileId": "unit",
     "testFile": "pkg/example.spec.mjs",
+    "implementationPaths": ["pkg/example.mjs"],
     "caseKey": "month-default",
     "observableOutcome": "The month control is selected.",
     "setupAction": "Open the landing page.",
@@ -148,6 +149,10 @@ closed to the keys above, plus optional `capabilities`.
 - `testFile` is a repository-relative path with no `.` or `..` segment, and
   it must sit under the run's allowed path prefixes. The test title contains
   `@case AC-NN.N` equal to `caseId`.
+- `implementationPaths` is a nonempty array of unique authorized relative paths.
+  Code obligations need a non-test path owned by an implementation task in the
+  same slice; a separate test owner must depend on that task. An explicitly
+  documentation-only task may use the documentation file.
 - Each `caseId` must be absent from `testFile` when the draft is checked. A
   missing `testFile` is fine. When `check-spec` or `shell start` reports an
   occupied case, follow that reported remedy. Do not delete tests to make a

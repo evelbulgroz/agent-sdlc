@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { QualityAnswerSchema, type QualityAnswer, type TaskRevision, type ClosureRecord } from '../policy/contracts/quality-schema.ts';
 import { HASH_PATTERN, IDENTIFIER_PATTERN, sha256 } from '../policy/contracts/primitives.ts';
 import type { createQualityBudget } from './quality-budget.ts';
+import { invalidateCorrectionEvidence } from './quality-correction-invalidation.ts';
 import { qualityFailure, type QualityStorage } from './quality-storage.ts';
 
 const Id = z.string().regex(IDENTIFIER_PATTERN);
@@ -18,11 +19,18 @@ const InterruptBindingSchema = z.strictObject({
 export type QualityInterruptBinding = z.infer<typeof InterruptBindingSchema>;
 export type CorrectionStatus = 'approved' | 'invalidated' | 'materializing' | 'executing' |
 	'verifying' | 'rebuilding' | 'completed' | 'failed' | 'interrupted';
-export interface QualityCorrection {
+export interface QualityReviewCorrection {
 	runId: string; correctionId: string; answerId: string; answerHash: string;
 	binding: QualityInterruptBinding; owners: NonNullable<QualityAnswer['correction']>['owners'];
 	status: CorrectionStatus;
 }
+export interface QualityPreflightCorrection {
+	runId: string; correctionId: string; source: 'preflight'; basisArtifact: string;
+	binding: { runId: string; bindingHash: string; expectedRevisions: { taskId: string; executionRevision: number }[];
+		affectedTaskIds: string[] };
+	status: CorrectionStatus;
+}
+export type QualityCorrection = QualityReviewCorrection | QualityPreflightCorrection;
 export interface ConsumeQualityAnswer {
 	runId: string; answer: QualityAnswer; expectedBindingHash: string;
 	affectedTaskIds: string[]; correctionId: string;
@@ -31,6 +39,7 @@ export interface CompleteQualityCorrection {
 	runId: string; correctionId: string; expectedBudgetLedgerHash: string;
 	stagedRevisions: { taskId: string; executionRevision: number }[];
 	closures: { checkpointId: string; candidateRevision: number }[];
+	candidateTreeSha?: string;
 }
 interface Dependencies {
 	getTaskRevision(runId: string, taskId: string, revision: number): TaskRevision | null;
@@ -138,35 +147,10 @@ export function createQualityCorrections(storage: QualityStorage,
 					runId: input.runId, correctionId: input.correctionId, answerId: answer.answerId, answerHash: hash,
 					binding, owners: answer.correction.owners, status: 'approved',
 				});
-				for (const taskId of binding.affectedTaskIds) {
-					ctx.database.prepare('UPDATE quality_current_revisions SET eligible=0 WHERE run_id=? AND task_id=?')
-						.run(input.runId, taskId);
-				}
-				const invalidate = (kind: string, id: string) => ctx.database.prepare(
-					'INSERT OR IGNORE INTO quality_invalidations VALUES (?,?,?,?)',
-				).run(input.runId, kind, id, input.correctionId);
-				for (const revision of binding.expectedRevisions) {
-					if (binding.affectedTaskIds.includes(revision.taskId)) {
-						invalidate('revision', dependencies.revisionId(revision.taskId, revision.executionRevision));
-						const prior = dependencies.getTaskRevision(input.runId, revision.taskId, revision.executionRevision);
-						for (const hash of prior?.receiptHashes ?? []) invalidate('verification-receipt', hash);
-						for (const completion of storage.list<{ receipt: { operationId: string } }>(input.runId, 'completion')) {
-							if (prior?.receiptHashes.includes(sha256(completion.receipt))) {
-								invalidate('receipt', completion.receipt.operationId);
-							}
-						}
-					}
-				}
-				for (const closure of storage.list<ClosureRecord>(input.runId, 'closure')) {
-					if (!closure.selectedRevisions.some(r => binding.affectedTaskIds.includes(r.taskId))) continue;
-					invalidate('closure', dependencies.closureId(closure.binding.checkpointId, closure.binding.candidateRevision));
-					for (const completion of storage.list<{ receipt: { operationId: string }; invocation: { bindingHash: string } }>(
-						input.runId, 'completion')) {
-						if (completion.invocation.bindingHash === sha256(closure.binding)) {
-							invalidate('receipt', completion.receipt.operationId);
-						}
-					}
-				}
+				invalidateCorrectionEvidence(storage, dependencies, {
+					runId: input.runId, correctionId: input.correctionId,
+					affectedTaskIds: binding.affectedTaskIds, expectedRevisions: binding.expectedRevisions,
+				});
 				storage.status(input.runId, 'correction', input.correctionId, 'invalidated');
 			}
 			const result = { answerHash: hash, correctionId: answer.correction ? input.correctionId : null };
@@ -196,6 +180,11 @@ export function createQualityCorrections(storage: QualityStorage,
 		return ctx.transaction(() => {
 			const correction = getCorrection(input.runId, input.correctionId);
 			if (!correction) qualityFailure('Correction not found');
+			if ('source' in correction && correction.source === 'preflight') {
+				if (!input.candidateTreeSha || !/^([a-f0-9]{40})$/.test(input.candidateTreeSha)) {
+					qualityFailure('Preflight correction requires candidate-bound quality selection');
+				}
+			}
 			const existing = storage.get(input.runId, 'correction-completion', input.correctionId);
 			if (existing) {
 				storage.put(input.runId, 'correction-completion', input.correctionId, input);
@@ -232,6 +221,14 @@ export function createQualityCorrections(storage: QualityStorage,
 				}
 				storage.status(input.runId, 'closure', dependencies.closureId(
 					selected.checkpointId, selected.candidateRevision), finalStatus);
+			}
+			if ('source' in correction && correction.source === 'preflight') {
+				const final = input.closures.map(selected =>
+					dependencies.getClosure(input.runId, selected.checkpointId, selected.candidateRevision))
+					.find(closure => closure?.binding.checkpointKind === 'final');
+				if (!final || final.binding.treeSha !== input.candidateTreeSha) {
+					qualityFailure('Preflight correction final candidate does not match rebuilt quality candidate');
+				}
 			}
 			const invalidated = storage.list<ClosureRecord>(input.runId, 'closure')
 				.filter(c => storage.invalidated(input.runId, 'closure',

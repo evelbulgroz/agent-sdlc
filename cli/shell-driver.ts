@@ -24,6 +24,7 @@ import { SdlcError } from '../policy/errors.ts';
 import { parseSpecification } from '../workflow/specification.ts';
 import { mergeCorrectionReply } from './correction-reply.ts';
 import { mergeQualityReply } from './quality-reply.ts';
+import { mergePreflightRepairReply } from './preflight-repair-reply.ts';
 import { priorTaskFlags } from '../workflow/prior-task-tree.ts';
 import { assertStartSiblings } from './shell-start-files.ts';
 import { specPromptStartRefusal } from './spec-prompt-start.ts';
@@ -402,7 +403,8 @@ export async function shellReply({
 		'response file',
 	);
 	const filled = fillResponseDocument(card, payload);
-	const filledDocument = mergeQualityReply(card, payload, filled)
+	const filledDocument = mergePreflightRepairReply(card, payload, filled)
+		?? mergeQualityReply(card, payload, filled)
 		?? mergeCorrectionReply(card, payload, filled);
 	const tempResponsePath = writeTempResponseFile(rootDir, validRunId, filledDocument);
 	const argv = card.argv.map((segment) =>

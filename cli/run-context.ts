@@ -92,6 +92,7 @@ export function openContext({
 		const resolvedGovernor =
 			governor ?? new RepositoryModelGovernor({ rootDir: effectiveRoot, localPolicyPath });
 		const runtime = new SdlcWorkflowRuntime({
+			rootDir: effectiveRoot,
 			runtimeStore: store,
 			artifactStore: artifacts,
 			registry: resolvedRegistry,

@@ -124,6 +124,7 @@ export async function authorizeRun(
 			let baseCommitSha: string;
 			try {
 				baseCommitSha = gitText(context.runtime.gitCli, ['rev-parse', 'HEAD'], {
+					cwd: rootDir,
 					encoding: 'utf8',
 					stdio: ['ignore', 'pipe', 'pipe'],
 				}).trim();
@@ -136,6 +137,7 @@ export async function authorizeRun(
 			const { allowedPackages, allowedPathPrefixes } = deriveScopeFromDraft(
 				draft,
 				taskManifest,
+				{ rootDir },
 			);
 
 			if (!parsed.booleans.has('--json') && streams?.stdout) {

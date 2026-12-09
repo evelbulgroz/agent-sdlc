@@ -7,6 +7,7 @@ Inner-loop implementer execution (`--executor minimal`), allowlisted workspace t
 - `execution/minimal-executor.ts` — The sole implementer executor (`GovernedWorkingSetWorker`: capped at 150 calls, 60 minutes, and 3 verification attempts).
 - `execution/minimal-prompt.ts` & `execution/minimal-verification.ts` — Compact working-set prompt assembly, two-call `AUDIT_REQUIRED` completion gate, and post-done verification runner.
 - `execution/task-executor.ts` — Task-level orchestration inside isolated worktrees (`task-worktree-preparation.ts`, `task-verification-plan.ts`, `task-acceptance-evidence.ts`, `task-quality-gate.ts`, `task-tree-delta.ts`, `task-scope.ts`).
+- `execution/preflight-repair-executor.ts` and `execution/preflight-repair-reconcile.ts` — Approved-edit capture and owner-only reconciliation proof for legacy-plan preflight repair.
 - `execution/tools.ts` — Allowlisted tool dispatcher (`tool-read.ts`, `tool-search.ts`, `tool-mutations.ts`, `tool-commands.ts`, `tool-path-guards.ts`, `read-window.ts`).
 - `execution/ac-coverage.ts` — Deterministic `@ac AC-NN` and `@case AC-NN.N` test citation and execution-evidence verifier (`ac-citations.ts`, `ac-worktree-coverage.ts`, `ac-author-feedback.ts`, `test-execution-evidence.ts`, `coverage-advisory.ts`).
 - `execution/pipeline-executor.ts` & `execution/pipeline-deterministic-roles.ts` — Post-implement (`cleaner`, `hardener`) and pre-review (`architect`) role pipeline runner.

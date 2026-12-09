@@ -1,5 +1,6 @@
 import { assertProjectionSafe } from '../persistence/artifacts.ts';
 import { readCorrectionOffer, type CorrectionOffer } from './correction-reply.ts';
+import { readPreflightRepairCard, type PreflightRepairCard } from './preflight-repair-card.ts';
 import {
 	HOST_APPROVAL_CHOICES,
 	HOST_FORBIDDEN_FLAGS,
@@ -12,7 +13,7 @@ import {
 	hostInvocationChangeSlots,
 	validateHostInvocation,
 } from '../policy/contracts.ts';
-import { HOST_CORRECTION_CHOICES, HOST_QUALITY_ACTIONS } from '../policy/contracts/host-invocation-schema.ts';
+import { HOST_CORRECTION_CHOICES, HOST_PREFLIGHT_REPAIR_CHOICES, HOST_QUALITY_ACTIONS } from '../policy/contracts/host-invocation-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { exitCodeForContinuation } from './exit-codes.ts';
 import {
@@ -336,6 +337,19 @@ function correctionCard(
 	});
 }
 
+function preflightRepairCard(
+	runId: string, offer: PreflightRepairCard, exitCode: number,
+): Readonly<HostInvocationRecord> {
+	return finishCard({
+		executable: true, packetConsumed: true, exitCode,
+		argv: baseArgv(runId, 'resume', ['--response-file', '{response-file}']),
+		retryAllowed: false,
+		responseDocument: { schemaVersion: '1.0.0', interruptId: `preflight-${offer.bindingHash.slice(0, 40)}`,
+			bindingHash: offer.bindingHash, action: null },
+		responseSlots: { field: 'action', choices: [...HOST_PREFLIGHT_REPAIR_CHOICES] },
+	});
+}
+
 /**
  * Pure host card for one run snapshot. The host executes argv when executable
  * is true. retry.allowed does not suppress that argv; the engine enforces the
@@ -375,6 +389,8 @@ export function projectHostInvocation(
 	}
 	if (continuation.action === 'stop') return consumedStop(exitCode);
 	const runId = requireRunId(state);
+	const repair = readPreflightRepairCard(state, authorization, highRiskPaths);
+	if (repair && !pending) return preflightRepairCard(runId, repair, exitCode);
 	const correction = readCorrectionOffer(state, authorization, highRiskPaths);
 	if (correction && !pending) return correctionCard(runId, correction, exitCode);
 	if (continuation.action === 'authorize') {

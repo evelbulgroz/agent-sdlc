@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import {
 	executePreflightVerifier,
 } from '../review/verifier.ts';
 import { makeFixture } from '../testing/test-support.mjs';
+import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
 import {
 	HOST_PROFILE_RELATIVE_PATH,
 	loadHostProfile,
@@ -52,10 +54,9 @@ test('@ac AC-03 @case AC-03.1 executePreflightVerifier substitutes baseSha, read
 	const fixture = makeFixture('verify-runner-ac03-1', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const baseCommitSha = '1'.repeat(40);
-		const targetTreeSha = '2'.repeat(40);
 		fs.mkdirSync(path.join(worktreeDir, 'tools'), { recursive: true });
 		writeRawProfile(worktreeDir, PREFLIGHT_PROFILE);
+		const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 		fs.writeFileSync(
 			path.join(worktreeDir, 'tools/.agent-preflight-last.json'),
 			JSON.stringify({
@@ -93,11 +94,12 @@ test('@ac AC-03 @case AC-03.2 executeCommittedPreflightVerifier checks headField
 	const fixture = makeFixture('verify-runner-ac03-2', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const baseCommitSha = '1'.repeat(40);
-		const commitSha = '3'.repeat(40);
-		const targetTreeSha = '4'.repeat(40);
 		fs.mkdirSync(path.join(worktreeDir, 'tools'), { recursive: true });
 		writeRawProfile(worktreeDir, PREFLIGHT_PROFILE);
+		const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
+		execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'verified'],
+			{ cwd: worktreeDir });
+		const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktreeDir, encoding: 'utf8' }).trim();
 		fs.writeFileSync(
 			path.join(worktreeDir, 'tools/.agent-preflight-last.json'),
 			JSON.stringify({
@@ -116,12 +118,7 @@ test('@ac AC-03 @case AC-03.2 executeCommittedPreflightVerifier checks headField
 			targetTreeSha,
 			artifactStore: fixture.artifacts,
 			execCli: () => '',
-			gitCli: (_cmd, args) => {
-				if (args[0] === 'status') return '';
-				if (args[1] === 'HEAD') return `${commitSha}\n`;
-				if (args[1] === 'HEAD^{tree}') return `${targetTreeSha}\n`;
-				return '';
-			},
+			gitCli: execFileSync,
 		});
 
 		assert.equal(result.status, 'PASS');
@@ -354,9 +351,7 @@ test('@ac AC-02 @case AC-02.1 executePreflightVerifier and executeCommittedPrefl
 	const fixture = makeFixture('verify-runner-ac02-1', []);
 	try {
 		const worktreeDir = path.join(fixture.runtimeDir, 'worktree');
-		const baseCommitSha = '5'.repeat(40);
-		const commitSha = '6'.repeat(40);
-		const targetTreeSha = '7'.repeat(40);
+		const { baseCommitSha, targetTreeSha } = initializeCandidateFixture(worktreeDir);
 		const exitCodeVerify = { argv: ['npm', 'test'] };
 
 		const recorded = [];
@@ -380,6 +375,9 @@ test('@ac AC-02 @case AC-02.1 executePreflightVerifier and executeCommittedPrefl
 		assert.ok(preflightRes.preflightResultHash);
 		assert.equal(preflightRes.preflightResult.gitHeadSha, baseCommitSha);
 
+		execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'verified'],
+			{ cwd: worktreeDir });
+		const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktreeDir, encoding: 'utf8' }).trim();
 		const committedRes = await executeCommittedPreflightVerifier({
 			runId: fixture.runId,
 			worktreeDir,
@@ -389,12 +387,7 @@ test('@ac AC-02 @case AC-02.1 executePreflightVerifier and executeCommittedPrefl
 			targetTreeSha,
 			artifactStore: fixture.artifacts,
 			execCli: () => 'all tests passed',
-			gitCli: (_cmd, args) => {
-				if (args[0] === 'status') return '';
-				if (args[1] === 'HEAD') return `${commitSha}\n`;
-				if (args[1] === 'HEAD^{tree}') return `${targetTreeSha}\n`;
-				return '';
-			},
+			gitCli: execFileSync,
 		});
 		assert.equal(committedRes.status, 'PASS');
 		assert.equal(committedRes.commitSha, commitSha);

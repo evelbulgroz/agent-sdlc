@@ -34,7 +34,9 @@ test('createPlanTasksNode returns the stored snapshot when the run already advan
 });
 
 test('createPlanTasksNode freezes and binds the full v2 plan projection before plan criticism', async () => {
-	const draft = readinessDraft();
+	const draft = readinessDraft({ touchedSurfaces: [
+		'tools/agent-sdlc/policy/task-planner.mjs', 'tools/agent-sdlc/policy/result.spec.mjs',
+	] });
 	const fixture = makeFixture('quality-plan-projection', [
 		{ __role: 'critic', status: 'PASS', findings: [] },
 	]);
@@ -65,7 +67,7 @@ test('createPlanTasksNode freezes and binds the full v2 plan projection before p
 				expectedResult: 'The result is displayed.',
 				layer: 'unit',
 				requiredCapabilities: [],
-				implementationPaths: ['tools/agent-sdlc/policy'],
+				implementationPaths: ['tools/agent-sdlc/policy/task-planner.mjs'],
 				testCases: [{ file: 'tools/agent-sdlc/policy/result.spec.mjs', caseKey: 'visible' }],
 				adapterBindingHash: sha256(adapter),
 				profileId: 'unit',

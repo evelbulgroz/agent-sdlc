@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { liveRunRoot } from '../persistence/run-paths.ts';
 import { materializeClosureTree } from '../execution/eligible-closure.ts';
+import { captureCandidateInventory } from '../execution/candidate-inventory.ts';
 import type { ExecutableTask } from '../execution/task-executor.ts';
 import { evaluateAcCoverageFromWorktree } from '../execution/ac-worktree-coverage.ts';
 import type { TaskRevision, ClosureRecord } from '../policy/contracts/quality-schema.ts';
@@ -13,6 +14,7 @@ import { hydrateWorktree } from './hydration.ts';
 import { checkpointHydrationBinding, checkpointPreparationSelection } from './checkpoint-hydration.ts';
 import { createTaskSourceObserver, executeCheckpointObligations, sourcePreparationHash } from './quality-checkpoints.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from './node-helpers.ts';
+import { assertPlanFrozenThenCreateWorktree } from './worktree-guard.ts';
 
 export async function rebuildCorrectedFinal({
 	runtime, snapshot, plan, tasks, revisions, correctionId,
@@ -29,7 +31,9 @@ export async function rebuildCorrectedFinal({
 	const treeSha = materializeClosureTree({ baseTreeSha: String(runtime.gitCli('git',
 		['rev-parse', `${plan.baseCommitSha}^{tree}`], { cwd: runtime.rootDir, encoding: 'utf8' })).trim(),
 		tasks, rootDir: runtime.rootDir, gitCli: runtime.gitCli });
-	const relativePath = 'worktrees/integration';
+	const correction = quality.getCorrection(snapshot.runId, correctionId);
+	const isPreflightCorrection = !!correction && 'source' in correction && correction.source === 'preflight';
+	const relativePath = isPreflightCorrection ? 'worktrees/preflight-quality-final' : 'worktrees/integration';
 	const worktreeDir = path.join(liveRunRoot(runtime.rootDir), snapshot.runId, relativePath);
 	const preparationSelection = checkpointPreparationSelection(runtime.execCli, { preparationPolicyHash: auth.preparationPolicyHash ?? null,
 		preparationSelectionHash: snapshot.preparationSelectionHash ?? null, adapters: plan.adapterBindings });
@@ -52,8 +56,23 @@ export async function rebuildCorrectedFinal({
 		preparationHash: sourcePreparationHash(task, preparationSelection) };
 	quality.registerWorktree({ runId: snapshot.runId, registryId: checkpointId, kind: 'final',
 		ownerId: null, relativePath, bindingHash: sha256(binding), sourceHash: sha256(treeSha) });
-	await materializeCorrectedFinal({ runtime, snapshot, correctionId, binding, worktreeDir,
-		observeSource: () => createTaskSourceObserver(runtime, task, worktreeDir, preparationSelection)() });
+	if (isPreflightCorrection) {
+		assertPlanFrozenThenCreateWorktree({ runId: snapshot.runId, baseCommitSha: plan.baseCommitSha,
+			worktreeDir, rootDir: runtime.rootDir, gitCli: runtime.gitCli,
+			snapshot, taskPlanFrozen: true });
+		const baseTreeSha = String(runtime.gitCli('git', ['rev-parse', `${plan.baseCommitSha}^{tree}`],
+			{ cwd: runtime.rootDir, encoding: 'utf8' })).trim();
+		try {
+			captureCandidateInventory({ worktreeDir, baseCommitSha: plan.baseCommitSha, targetTreeSha: treeSha });
+		} catch {
+			captureCandidateInventory({ worktreeDir, baseCommitSha: plan.baseCommitSha, targetTreeSha: baseTreeSha });
+			runtime.gitCli('git', ['read-tree', '--reset', '-u', treeSha], { cwd: worktreeDir });
+			captureCandidateInventory({ worktreeDir, baseCommitSha: plan.baseCommitSha, targetTreeSha: treeSha });
+		}
+	} else {
+		await materializeCorrectedFinal({ runtime, snapshot, correctionId, binding, worktreeDir,
+			observeSource: () => createTaskSourceObserver(runtime, task, worktreeDir, preparationSelection)() });
+	}
 	await hydrateWorktree({ worktreeDir, allowedPackages: auth.allowedPackages, runner: runtime.execCli,
 		checkpoint: checkpointHydrationBinding(plan, snapshot, auth) });
 	const receiptHashes = await executeCheckpointObligations({ runtime, snapshot, plan, binding, worktreeDir,
@@ -65,11 +84,13 @@ export async function rebuildCorrectedFinal({
 		gitCli: runtime.gitCli, worktreeDir, allowedPathPrefixes: auth.allowedPathPrefixes,
 		touchedTestFiles: [...new Set(plan.evidenceObligations.flatMap(entry => entry.testCases.map(test => test.file)))] });
 	if (!coverage.pass) throw new SdlcError('POLICY_VIOLATION', 'Corrected final coverage failed');
-	const preflight = await executePreflightVerifier({ runId: snapshot.runId, worktreeDir,
+	const preflightResult = await executePreflightVerifier({ runId: snapshot.runId, worktreeDir,
 		rootDir: runtime.rootDir, baseCommitSha: plan.baseCommitSha, targetTreeSha: treeSha,
-		targetPaths: auth.allowedPathPrefixes, artifactStore: runtime.artifactStore, execCli: runtime.execCli });
-	if (preflight.status !== 'PASS') throw new SdlcError('POLICY_VIOLATION', 'Corrected final preflight failed');
-	const preflightBindingArtifact = runtime.artifactStore.writeJson('corrected-final-preflight', preflight.binding);
+		targetPaths: auth.allowedPathPrefixes, candidateWorkspace: auth.candidateWorkspace, allowedPackages: auth.allowedPackages,
+		candidateCoverage: auth.candidateCoverage,
+		artifactStore: runtime.artifactStore, execCli: runtime.execCli });
+	if (preflightResult.status !== 'PASS') throw new SdlcError('POLICY_VIOLATION', 'Corrected final preflight failed');
+	const preflightBindingArtifact = runtime.artifactStore.writeJson('corrected-final-preflight', preflightResult.binding);
 	const staged = quality.getStagedClosure(snapshot.runId, correctionId, checkpointId, binding.candidateRevision);
 	const closure: ClosureRecord = staged ?? { schemaVersion: '1.0.0', binding, selectedRevisions,
 		registryId: checkpointId, status: 'reviewing', receiptHashes, reviewOperationIds: [] };

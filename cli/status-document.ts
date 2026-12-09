@@ -12,7 +12,7 @@ import {
 } from '../policy/contracts.ts';
 import type { GitCliFn } from '../workflow/git-manager.ts';
 import type { CandidateLearningItem } from './projection-artifacts.ts';
-import { integrationFailureFromState } from './status-integration-failure.ts';
+import { candidateVerificationFromState, integrationFailureFromState } from './status-integration-failure.ts';
 
 function gitText(
 	gitCli: GitCliFn,
@@ -435,6 +435,8 @@ export function buildStatusDocument({
 	};
 	const integrationFailure = integrationFailureFromState(state);
 	if (integrationFailure) baseStatus.integrationFailure = integrationFailure;
+	const candidateVerification = candidateVerificationFromState(state);
+	if (candidateVerification) baseStatus.verification.candidateVerification = candidateVerification;
 	if (quality) baseStatus.quality = quality;
 	if (preparation) baseStatus.verification.preparation = preparation;
 	if (falseEconomyDiagnostics.length > 0) {

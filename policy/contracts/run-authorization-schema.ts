@@ -30,6 +30,18 @@ export const AllowedOperationsSchema = z.object({
 });
 export type AllowedOperations = z.infer<typeof AllowedOperationsSchema>;
 
+const CandidateWorkspaceSchema = z.array(z.strictObject({
+	path: z.string().min(1).refine((value) => value === '.' || (!value.startsWith('/') &&
+		!value.includes('\\') && value.split('/').every((part) => part !== '' && part !== '.' && part !== '..'))),
+	packageId: z.string().min(1),
+})).max(1024).superRefine((entries, ctx) => {
+	if (new Set(entries.map((entry) => entry.path)).size !== entries.length ||
+		new Set(entries.map((entry) => entry.packageId)).size !== entries.length ||
+		entries.some((entry, index) => index > 0 && entries[index - 1].path >= entry.path)) {
+		ctx.addIssue({ code: 'custom', message: 'candidate workspace paths and package ids must be unique and sorted by path' });
+	}
+});
+
 export const RunAuthorizationRecordSchema = z.object({
 	schemaVersion: z.literal(RUNTIME_SCHEMA_VERSION),
 	runId: z.string(),
@@ -38,6 +50,8 @@ export const RunAuthorizationRecordSchema = z.object({
 	approvedPlanPolicyHash: z.string(),
 	/** Hash of the host's normalized verificationPreparation policy; absent when the host declares none. */
 	preparationPolicyHash: z.string().optional(),
+	candidateWorkspace: CandidateWorkspaceSchema.readonly().optional(),
+	candidateCoverage: z.strictObject({ mode: z.enum(['all', 'reported']) }).optional(),
 	repositoryId: z.string(),
 	baseCommitSha: z.string(),
 	allowedPackages: z.array(z.string()).readonly(),
@@ -61,6 +75,8 @@ export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizat
 		'approvedSpecHash',
 		'approvedPlanPolicyHash',
 		'preparationPolicyHash',
+		'candidateWorkspace',
+		'candidateCoverage',
 		'taskManifestHash',
 		'repositoryId',
 		'baseCommitSha',
@@ -94,6 +110,13 @@ export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizat
 		input.preparationPolicyHash ?? null,
 		'runAuthorization.preparationPolicyHash',
 	);
+	const candidateWorkspace = input.candidateWorkspace === undefined
+		? undefined : CandidateWorkspaceSchema.parse(input.candidateWorkspace);
+	const candidateCoverage = input.candidateCoverage === undefined ? undefined
+		: z.strictObject({ mode: z.enum(['all', 'reported']) }).parse(input.candidateCoverage);
+	if ((candidateWorkspace === undefined) !== (candidateCoverage === undefined)) {
+		failContract('runAuthorization candidate workspace and coverage must be bound together');
+	}
 	const repositoryId = contractNonEmptyString(input.repositoryId, 'runAuthorization.repositoryId');
 	if (typeof input.baseCommitSha !== 'string' || !GIT_SHA.test(input.baseCommitSha)) {
 		failContract('runAuthorization.baseCommitSha must be a 40-character hex commit SHA');
@@ -201,6 +224,8 @@ export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizat
 		taskManifestHash,
 		approvedPlanPolicyHash: input.approvedPlanPolicyHash,
 		...(preparationPolicyHash ? { preparationPolicyHash } : {}),
+		...(candidateWorkspace ? { candidateWorkspace: Object.freeze(candidateWorkspace.map((entry) => Object.freeze(entry))) } : {}),
+		...(candidateCoverage ? { candidateCoverage: Object.freeze(candidateCoverage) } : {}),
 		repositoryId,
 		baseCommitSha: input.baseCommitSha,
 		allowedPackages: Object.freeze([...allowedPackages]),

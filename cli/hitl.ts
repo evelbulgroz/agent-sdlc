@@ -318,11 +318,13 @@ export function validateAuthorizationAction(
 	response: unknown,
 	interrupt: InterruptRef,
 	request: { baseCommitSha?: string; approvedSpecHash?: string },
+	rootDir?: string,
 ): RunAuthorizationRecord {
 	assertCurrentResponse(response, interrupt);
 	const rec = response && typeof response === 'object' ? (response as { envelope?: unknown }) : {};
 	const envelopeInput = rec.envelope ?? response;
 	return validateAuthorizationEnvelope(envelopeInput, {
+		rootDir,
 		currentBaseCommitSha: request.baseCommitSha,
 		currentSpecHash: request.approvedSpecHash,
 	});
@@ -335,6 +337,7 @@ export function validatePendingResponse({
 	response,
 	draft,
 	artifacts,
+	rootDir,
 }: {
 	state: { taskPlanHash?: string | null; draftHash?: string | null; qualityCheckpointBindingHash?: string | null };
 	interrupt: InterruptRef;
@@ -342,6 +345,7 @@ export function validatePendingResponse({
 	response: unknown;
 	draft?: unknown;
 	artifacts?: { readJson(hash: string): Record<string, unknown>; read?(hash: string): string };
+	rootDir?: string;
 }): Readonly<{
 	response: Record<string, unknown>;
 	revisedDraft: Readonly<SpecDraft> | null;
@@ -370,7 +374,7 @@ export function validatePendingResponse({
 				typeof request.approvedSpecHash === 'string'
 					? request.approvedSpecHash
 					: undefined,
-		});
+		}, rootDir);
 		return Object.freeze({ response: validatedAuth, revisedDraft: null });
 	}
 	if (interrupt.kind === 'plan_critic') {

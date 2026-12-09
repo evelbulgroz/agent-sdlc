@@ -94,6 +94,7 @@ export const HOST_RECONCILIATION_CHOICES = Object.freeze(['escalate', 'cancel'] 
 export const HOST_HIGH_RISK_REVIEW_CHOICES = Object.freeze(['approve', 'cancel'] as const);
 
 export const HOST_CORRECTION_CHOICES = Object.freeze(['approve-correction', 'stop'] as const);
+export const HOST_PREFLIGHT_REPAIR_CHOICES = Object.freeze(['approve-preflight-repair', 'stop'] as const);
 
 const HOST_EXIT_CODES = new Set([0, 2, 3, 4]);
 
@@ -251,6 +252,11 @@ function validateHostResponse(document: unknown, slots: unknown): void {
 	}
 	validateOpaqueId(doc.interruptId, 'hostInvocation.responseDocument.interruptId');
 	if (Object.hasOwn(doc, 'bindingHash')) {
+		if (slots && typeof slots === 'object' && !Array.isArray(slots) &&
+			sameJson((slots as { choices?: unknown }).choices, HOST_PREFLIGHT_REPAIR_CHOICES)) {
+			validatePreflightRepairDocument(doc, slots);
+			return;
+		}
 		validateQualityDocument(doc, slots);
 		return;
 	}
@@ -337,6 +343,19 @@ function validateHostResponse(document: unknown, slots: unknown): void {
 	) {
 		failContract('hostInvocation action choices are invalid');
 	}
+	if (slots.field !== 'action') failContract('hostInvocation.responseSlots.field must be action');
+}
+
+function validatePreflightRepairDocument(doc: Record<string, unknown>, slots: unknown): void {
+	assertClosedContract(doc, ['schemaVersion', 'interruptId', 'bindingHash', 'action'], 'hostInvocation.responseDocument');
+	if (typeof doc.bindingHash !== 'string' || !HASH_PATTERN.test(doc.bindingHash)) {
+		failContract('hostInvocation.responseDocument.bindingHash is invalid');
+	}
+	if (doc.action !== null) failContract('hostInvocation action must be null');
+	if (!slots || typeof slots !== 'object' || Array.isArray(slots)) {
+		failContract('hostInvocation.responseSlots must be an object');
+	}
+	assertClosedContract(slots, ['field', 'choices'], 'hostInvocation.responseSlots');
 	if (slots.field !== 'action') failContract('hostInvocation.responseSlots.field must be action');
 }
 

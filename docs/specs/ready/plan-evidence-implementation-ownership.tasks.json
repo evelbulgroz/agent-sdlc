@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {"sliceId":"product-paths","kind":"enabling","goal":"Preserve explicit product implementation paths and reject missing paths.","acceptanceCriteria":[],"dependsOn":[]},
+    {"sliceId":"ownership-contract","kind":"enabling","goal":"Check evidence ownership and ordering in assembled quality plans.","acceptanceCriteria":[],"dependsOn":["product-paths"]},
+    {"sliceId":"ownership-gate","kind":"vertical","goal":"Reject missing or unauthorized implementation owners before worktree creation.","acceptanceCriteria":["AC-01","AC-02","AC-03"],"dependsOn":["ownership-contract"]}
+  ],
+  "tasks": [
+    {
+      "taskId":"product-paths","sliceId":"product-paths","targetPackage":"policy",
+      "authoredPaths":["policy/product-quality-plan.ts","policy/product-quality-plan.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":[],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject missing code paths with an actionable migration error.","timeout":"No command or model call is added.","empty":"Keep no-product-evidence behavior unchanged.","boundary":"Copy explicit paths and do not rewrite frozen records."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"ownership-contract","sliceId":"ownership-contract","targetPackage":"policy",
+      "authoredPaths":["policy/contracts/quality-validation.ts","policy/contracts/quality-ownership.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":["product-paths"],"deliveryLayers":["contracts"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Reject test-only and unordered implementation owners.","timeout":"Validate before worktree creation.","empty":"Allow an explicitly documentation-only owner with a documentation path.","boundary":"Retain the nonempty evidence-path schema and task authorization."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    },
+    {
+      "taskId":"ownership-gate","sliceId":"ownership-gate","targetPackage":"policy",
+      "authoredPaths":["policy/quality-planning.ts","policy/quality-ownership.spec.mjs"],
+      "pathPrefixes":["policy"],"generatedOutputs":[],"dependsOn":["ownership-contract"],"deliveryLayers":["tooling"],"dependencyMutations":[],
+      "shadowPaths":{"unhappy":"Return TASK_PLAN_INVALID with typed ownership details.","timeout":"Do not create a worktree on rejection.","empty":"Keep unrelated plan failures unchanged.","boundary":"Do not widen run or task authorization."},
+      "verificationCommand":["pnpm","run","test:unit"],"generatorCommand":null
+    }
+  ]
+}

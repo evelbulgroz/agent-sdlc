@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { commandBindingHash, commandScope, recordPins, resolveExecutable, type PinSpec } from '../host/command-evidence.ts';
 import type { ProductCommandConfig, ProductEvidenceConfig } from '../host/product-evidence-schema.ts';
-import { sha256 } from './contracts/primitives.ts';
+import { isTestFilePath, sha256 } from './contracts/primitives.ts';
 import {
 	AuthorizedQualityPlanSchema,
 	Capability,
@@ -48,6 +48,7 @@ const ProductObligationSchema = z.strictObject({
 	layer: Layer,
 	profileId: Id,
 	testFile: RelPath,
+	implementationPaths: UniqueStrings(RelPath).refine((paths) => paths.length > 0, 'must not be empty'),
 	caseKey: Id,
 	observableOutcome: z.string().trim().min(1),
 	setupAction: z.string().trim().min(1),
@@ -64,7 +65,7 @@ type ProductObligation = ProductObligationsDocument['obligations'][number];
 
 export interface ProductObligationManifest {
 	slices?: readonly { sliceId: string; kind?: string; acceptanceCriteria?: readonly string[] }[];
-	tasks?: readonly { taskId: string; sliceId: string; acceptanceCriteria?: readonly string[] }[];
+	tasks?: readonly { taskId: string; sliceId: string; acceptanceCriteria?: readonly string[]; deliveryLayers?: readonly string[] }[];
 }
 
 function fail(code: ProductQualityCode, message: string): never {
@@ -199,6 +200,7 @@ function evidenceObligations(
 	rows: readonly ProductObligation[],
 	registrations: readonly CommandRegistration[],
 	allowedPathPrefixes: readonly string[],
+	taskManifest: ProductObligationManifest | null,
 	code: ProductQualityCode,
 ) {
 	const byProfile = new Map(registrations.map((entry) => [entry.profiles[0]?.profileId, entry]));
@@ -216,6 +218,16 @@ function evidenceObligations(
 		if (!pathAllowed(allowedPathPrefixes, row.testFile)) {
 			fail(code, `obligation test file is outside the authorized paths: ${row.testFile}`);
 		}
+		const layers = taskManifest?.tasks?.find((task) => task.taskId === row.ownerTaskId)?.deliveryLayers;
+		const documentationOnly = !!layers?.length && layers.every((layer) => layer === 'documentation');
+		if (!documentationOnly && !row.implementationPaths.some((file) => file !== row.testFile && !isTestFilePath(file))) {
+			fail(code, `obligation '${row.obligationId}' implementationPaths must include a non-test implementation path`);
+		}
+		for (const file of row.implementationPaths) {
+			if (!pathAllowed(allowedPathPrefixes, file)) {
+				fail(code, `obligation '${row.obligationId}' implementation path is outside the authorized paths: ${file}`);
+			}
+		}
 		const obligation = {
 			obligationId: row.obligationId,
 			criterionId: row.criterionId,
@@ -226,7 +238,7 @@ function evidenceObligations(
 			expectedResult: row.expectedResult,
 			layer: row.layer,
 			requiredCapabilities: [...capabilities],
-			implementationPaths: [row.testFile],
+			implementationPaths: [...row.implementationPaths],
 			testCases: [{ file: row.testFile, caseKey: row.caseKey }],
 			adapterBindingHash: sha256(registration),
 			profileId: row.profileId,
@@ -272,6 +284,15 @@ export function acceptProductObligations(input: AcceptProductObligationsInput): 
 	if (obligations === null) {
 		fail(code, 'productEvidence requires a product obligations file covering every acceptance case');
 	}
+	if (typeof obligations === 'object' && obligations !== null && 'obligations' in obligations &&
+		Array.isArray(obligations.obligations)) {
+		for (const row of obligations.obligations) {
+			if (row && typeof row === 'object' && !Array.isArray(row) && row.implementationPaths === undefined) {
+				const id = typeof row.obligationId === 'string' ? row.obligationId : '<unknown>';
+				fail(code, `obligation '${id}' must declare implementationPaths; add authorized implementation paths`);
+			}
+		}
+	}
 	const parsed = ProductObligationsDocumentSchema.safeParse(obligations);
 	if (!parsed.success) {
 		const issue = parsed.error.issues[0];
@@ -289,7 +310,7 @@ export function acceptProductObligations(input: AcceptProductObligationsInput): 
 	const plan = AuthorizedQualityPlanSchema.parse({
 		qualityPolicy: PRODUCT_QUALITY_POLICY,
 		adapterBindings: registrations,
-		evidenceObligations: evidenceObligations(document.obligations, registrations, input.allowedPathPrefixes, code),
+		evidenceObligations: evidenceObligations(document.obligations, registrations, input.allowedPathPrefixes, input.taskManifest, code),
 	});
 	return { document, plan };
 }

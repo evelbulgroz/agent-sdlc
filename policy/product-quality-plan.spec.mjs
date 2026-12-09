@@ -18,6 +18,7 @@ function obligation(overrides = {}) {
 		layer: 'unit',
 		profileId: 'unit',
 		testFile: 'pkg/widget.spec.ts',
+		implementationPaths: ['pkg/widget.ts'],
 		caseKey: 'month-default',
 		observableOutcome: 'The month control is selected.',
 		setupAction: 'Open the landing page.',
@@ -69,6 +70,44 @@ function accept(root, overrides = {}) {
 		...rest,
 	});
 }
+
+test('@ac AC-01 @case AC-01.3 missing implementation paths produce a migration diagnostic', (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'product-plan-migration-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	assert.throws(() => accept(root, { code: 'INVALID_INPUT', obligations: document([obligation({ implementationPaths: undefined })]) }), (error) =>
+		error.code === 'INVALID_INPUT' && /month-default/.test(error.message) && /implementationPaths/.test(error.message));
+});
+
+test('@ac AC-03 @case AC-03.3 explicit implementation paths survive product ingestion', (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'product-plan-source-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const accepted = accept(root, { obligations: document([obligation({ implementationPaths: ['pkg/widget.ts'] })]) });
+	assert.deepEqual(accepted.plan.evidenceObligations[0].implementationPaths, ['pkg/widget.ts']);
+});
+
+test('@ac AC-02 @case AC-02.2 product implementation paths must be nonempty, unique, authorized and non-test', (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'product-plan-paths-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	for (const paths of [null, [], ['pkg/widget.ts', 'pkg/widget.ts'], ['pkg/widget.spec.ts'], ['other/widget.ts']]) {
+		assert.throws(() => accept(root, { obligations: document([obligation({ implementationPaths: paths })]) }),
+			(error) => error.code === 'AUTHORIZATION_INVALID');
+	}
+});
+
+test('@ac AC-03 @case AC-03.2 documentation-only ownership can use an authorized documentation path', (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'product-plan-docs-'));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const tasks = manifest();
+	tasks.tasks[0].deliveryLayers = ['documentation'];
+	const result = accept(root, { taskManifest: tasks, obligations: document([obligation({
+		testFile: 'pkg/guide.md', implementationPaths: ['pkg/guide.md'],
+	})]) });
+	assert.deepEqual(result.plan.evidenceObligations[0].implementationPaths, ['pkg/guide.md']);
+	tasks.tasks[0].deliveryLayers.push('tooling');
+	assert.throws(() => accept(root, { taskManifest: tasks, obligations: document([obligation({
+		testFile: 'pkg/guide.md', implementationPaths: ['pkg/guide.md'],
+	})]) }), /non-test implementation path/);
+});
 
 test('acceptProductObligations builds a checkpoint plan for a covering obligations file', () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'product-plan-'));
@@ -166,6 +205,7 @@ test('acceptProductObligations accepts the implicit task-0 owner when no manifes
 			obligations: document([obligation({
 				ownerTaskId: 'task-0',
 				testFile: 'policy/widget.spec.ts',
+				implementationPaths: ['policy/widget.ts'],
 			})]),
 		});
 

@@ -228,6 +228,7 @@ export async function answerRun(
 		const request = context.artifacts.readJson(pending.requestArtifact);
 		const draft = context.artifacts.readJson(state.draftArtifact);
 		const validated = validatePendingResponse({
+			rootDir,
 			state,
 			interrupt: pending,
 			request,

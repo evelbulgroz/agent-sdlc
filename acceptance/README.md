@@ -35,6 +35,8 @@ Host-neutral acceptance-evidence primitives, driven by the `acceptanceEvidence` 
 | `canary-execution.ts` | `buildCaseMap`, `buildCanaryExecution(source, caseMapReference)`. The engine CLI wrapper is deferred. |
 | `run-authorization.ts` | `loadObligations` (validates the host obligations file against the configured canary files and commands), `allowedPaths`, `buildQualityPlan`, `buildAuthorization(root, config, …)`. Run id and repository id come from the caller and profile. |
 
+Canary obligations must declare nonempty `implementationPaths` including a non-test file explicitly listed in `acceptanceEvidence.canary.files`. Existing test-only canaries require operator migration of their files and task plan; the engine does not widen their authorization.
+
 Specs: `acceptance-core.spec.mjs`. Bind escapes (`../`, absolute, symlink) are refused twice: by the profile loader and by `namespaceArgv` itself.
 
 Not yet moved: admission, authorization, qualification, supervisor, governor and live-run modules (S2b, S2c). Several of them hold host logic beyond path literals (canary file lists, pretest generation), so they need extra config keys or stay in the host.

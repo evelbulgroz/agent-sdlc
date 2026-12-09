@@ -1,7 +1,9 @@
 // Generation snapshot, reviewer, preflight verifier, and QA critic nodes.
 
 import { executeRolePipeline } from '../../execution/pipeline-executor.ts';
+import { captureCandidateInventory } from '../../execution/candidate-inventory.ts';
 import { type RuntimeState, sha256 } from '../../policy/contracts.ts';
+import { SdlcError } from '../../policy/errors.ts';
 import { runQaCritic, type CriticGateResult } from '../../review/critic-gate.ts';
 import { getEvaluator } from '../../review/evaluator-registry.ts';
 import { executeReviewerWithRetry } from '../../review/review-execution.ts';
@@ -34,6 +36,11 @@ export function createSnapshotGenerationNode(runtime: WorkflowRuntimeLike) {
 		if (advanced) return { snapshot: advanced };
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		const worktreeDir = resolvePreflightWorktree(snapshot);
+		const repaired = snapshot.lastError?.code === 'PREFLIGHT_SEMANTIC_REPAIR_APPLIED';
+		const checkRepairCandidate = () => captureCandidateInventory({
+			worktreeDir, baseCommitSha: auth.baseCommitSha, targetTreeSha: snapshot.targetTreeSha ?? '',
+		});
+		if (repaired) checkRepairCandidate();
 		const genRecord = materializeGenerationTree({
 			runId: snapshot.runId,
 			worktreeDir,
@@ -41,9 +48,16 @@ export function createSnapshotGenerationNode(runtime: WorkflowRuntimeLike) {
 			allowedPackages: auth.allowedPackages,
 			allowedPathPrefixes: auth.allowedPathPrefixes,
 			generation: snapshot.activeGeneration ?? 0,
-			runtimeStore: runtime.runtimeStore,
+			runtimeStore: repaired ? null : runtime.runtimeStore,
 			gitCli: runtime.gitCli,
 		});
+		if (repaired) {
+			checkRepairCandidate();
+			if (genRecord.targetTreeSha !== snapshot.targetTreeSha) {
+				throw new SdlcError('POLICY_VIOLATION', 'Repaired candidate changed during generation materialization');
+			}
+			runtime.runtimeStore.saveGeneration(genRecord);
+		}
 		const next = runtime.transition(snapshot, {
 			to: 'REVIEWING_GENERATION',
 			eventType: 'GENERATION_MATERIALIZED',

@@ -17,6 +17,7 @@ const document = {
 		layer: 'unit',
 		profileId: 'unit',
 		testFile: 'pkg/widget.spec.ts',
+		implementationPaths: ['pkg/widget.ts'],
 		caseKey: 'month-default',
 		observableOutcome: 'The month control is selected.',
 		setupAction: 'Open the landing page.',
@@ -154,7 +155,7 @@ const criterion = 'AC-01: The month is selected. Given the landing page. Then th
 const draft = {
 	goal: 'Show the month.',
 	acceptanceCriteria: [criterion],
-	touchedSurfaces: ['pkg/widget.spec.ts'],
+	touchedSurfaces: ['pkg/widget.ts', 'pkg/widget.spec.ts'],
 };
 const taskManifest = {
 	schemaVersion: '1.0.0',
@@ -228,13 +229,13 @@ test('check-spec reports an occupied case id and does not scan when no obligatio
 		const obligationsFile = path.join(root, 'obligations.json');
 		fs.writeFileSync(obligationsFile, JSON.stringify({
 			...document,
-			obligations: [{ ...document.obligations[0], testFile: 'tools/widget.spec.ts' }],
+			obligations: [{ ...document.obligations[0], testFile: 'tools/widget.spec.ts', implementationPaths: ['tools/widget.ts'] }],
 		}));
 		const goal = [
 			'# Intent', '', '## Goal', '', 'Show the month.', '',
 			'## Non-goals', '', '- No deploy', '',
 			'## Owning context', '', 'tools', '',
-			'## Touched surfaces', '', '- tools/widget.spec.ts', '',
+			'## Touched surfaces', '', '- tools/widget.ts', '- tools/widget.spec.ts', '',
 			'## Invariants and constraints', '', '- Fail closed', '',
 			'## Public contract impact', '', 'None. The page stays local.', '',
 			'## Acceptance criteria', '', `1. ${criterion}`, '',

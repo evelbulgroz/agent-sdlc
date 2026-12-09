@@ -80,7 +80,7 @@ for (const interruption of ['none', 'consumer-conflict', 'completion', 'completi
 		rootDir: f.rootDir, gitCli: execFileSync, taskPlanFrozen: true });
 	assert.equal(initial.status, 'RECONCILIATION_COMPLETED');
 	const preflight = await executePreflightVerifier({ runId: f.runId, worktreeDir: initial.integrationWorktreePath,
-		rootDir: f.rootDir, baseCommitSha: f.base, targetTreeSha: initial.reconciledTreeSha,
+		...f.auth, targetPaths: ['src'], rootDir: f.rootDir, baseCommitSha: f.base, targetTreeSha: initial.reconciledTreeSha,
 		artifactStore: f.artifacts, execCli: f.runtime.execCli });
 	assert.equal(preflight.status, 'PASS');
 	let snapshot = { ...f.snapshot, state: 'REVIEWING_QA', authorVendor: 'google', targetTreeSha: initial.reconciledTreeSha,

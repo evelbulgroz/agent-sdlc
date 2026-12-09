@@ -173,3 +173,16 @@ test('@ac AC-04 @case AC-04.2 a run with no preflight failure omits integrationF
 	assert.equal(escalatedWithoutReason.blockedReason, null);
 	assert.equal(Object.hasOwn(escalatedWithoutReason, 'integrationFailure'), false);
 });
+
+test('@ac AC-02 @case AC-02.2 status exposes a closed candidate diagnostic without projecting a passing preflight', () => {
+	const candidateVerification = { reason: 'UNVERIFIED_PATH', candidateTreeSha: 'a'.repeat(40),
+		unverifiedPaths: ['services/billing/src/a.ts'] };
+	const state = { ...INPUT.state, state: 'ESCALATED', blockedReason: 'PREFLIGHT_FAILED',
+		lastError: { code: 'PREFLIGHT_FAILED', message: 'unverified', metadata: { candidateVerification } } };
+	const status = buildStatusDocument({ ...INPUT, state, continuation: computeContinuation(state) });
+	assert.deepEqual(status.verification.candidateVerification, candidateVerification);
+	assert.notEqual(status.verification.preflight?.status, 'OK');
+	const invalid = buildStatusDocument({ ...INPUT, state: { ...state,
+		lastError: { ...state.lastError, metadata: { candidateVerification: { ...candidateVerification, extra: true } } } } });
+	assert.equal(Object.hasOwn(invalid.verification, 'candidateVerification'), false);
+});

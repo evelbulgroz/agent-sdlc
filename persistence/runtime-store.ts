@@ -90,7 +90,10 @@ export class RuntimeStore {
 			this.projections = createProjectionRecords(context, this.ledger);
 			this.learning = createLearningRecords(context, this.ledger);
 			this.friction = createFrictionRecords(context, this.ledger);
-			this.quality = createQualityRecords(context, databasePath);
+			this.quality = createQualityRecords(context, databasePath, {
+				getAuthorization: runId => this.generations.getAuthorization(runId),
+				getTaskPlan: runId => this.taskPlans.getTaskPlan(runId),
+			});
 			this.integrity = createStoreIntegrity(context, {
 				ledger: this.ledger,
 				projections: this.projections,

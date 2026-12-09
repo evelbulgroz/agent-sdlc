@@ -14,6 +14,26 @@ export const INTEGRATION_HALT_PATHS = Object.freeze([
 
 export type IntegrationHaltPath = (typeof INTEGRATION_HALT_PATHS)[number];
 
+export function candidateVerificationFromState(state: { lastError?: { metadata?: unknown } | null }) {
+	const metadata = state.lastError?.metadata;
+	if (!metadata || typeof metadata !== 'object' || !('candidateVerification' in metadata)) return null;
+	const value = metadata.candidateVerification;
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	const fields = value as Record<string, unknown>;
+	const unverifiedPaths = fields.unverifiedPaths;
+	const reasons = ['CANDIDATE_MISMATCH', 'CANDIDATE_IDENTITY_MISSING', 'PACKAGE_COVERAGE_MISSING', 'UNVERIFIED_PATH', 'CANDIDATE_CHANGED'];
+	if (Object.keys(fields).sort().join() !== 'candidateTreeSha,reason,unverifiedPaths' ||
+		typeof fields.reason !== 'string' || !reasons.includes(fields.reason) ||
+		typeof fields.candidateTreeSha !== 'string' ||
+		(fields.candidateTreeSha !== '' && !/^[a-f0-9]{40}$/.test(fields.candidateTreeSha)) ||
+		!Array.isArray(unverifiedPaths) || !unverifiedPaths.every((item) =>
+			typeof item === 'string' && item.length > 0 && !item.startsWith('/') &&
+			!item.includes('\\') && item.split('/').every((part) => part !== '' && part !== '.' && part !== '..')) ||
+		new Set(unverifiedPaths).size !== unverifiedPaths.length ||
+		unverifiedPaths.some((item, index) => index > 0 && unverifiedPaths[index - 1] >= item)) return null;
+	return { reason: fields.reason, candidateTreeSha: fields.candidateTreeSha, unverifiedPaths: [...unverifiedPaths] };
+}
+
 export interface IntegrationFailureRecord {
 	readonly haltPath: IntegrationHaltPath;
 	readonly classification: string;

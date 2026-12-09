@@ -2,9 +2,13 @@
 import { type ContinuationRecord, validateContinuation } from '../policy/contracts.ts';
 import { isGovernorRecoverableError } from '../policy/errors.ts';
 import { readCorrectionOffer } from './correction-reply.ts';
+import { readPreflightRepairCard } from './preflight-repair-card.ts';
 
 export interface ContinuationStateLike {
 	state?: string | null;
+	runId?: string | null;
+	runtimeRevision?: number | null;
+	targetTreeSha?: string | null;
 	blockedReason?: string | null;
 	pendingInterruptId?: string | null;
 	lastError?: {
@@ -139,6 +143,9 @@ export function computeContinuation(
 	}
 
 	if (state.state === 'FAILED' || state.state === 'ESCALATED') {
+		if (readPreflightRepairCard(state, authorization, highRiskPaths)) {
+			return validateContinuation({ action: 'answer', reason: 'HUMAN_RESPONSE_REQUIRED' });
+		}
 		if (readCorrectionOffer(state, authorization, highRiskPaths)) {
 			return validateContinuation({ action: 'answer', reason: 'HUMAN_RESPONSE_REQUIRED' });
 		}

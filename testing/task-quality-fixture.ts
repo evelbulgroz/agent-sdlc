@@ -40,6 +40,7 @@ export function taskQualityFixture(
 	fs.mkdirSync(path.join(rootDir, '.agents'));
 	fs.writeFileSync(path.join(rootDir, '.agents/sdlc-host.json'), JSON.stringify({
 		schemaVersion: '1.4.0', profileId: 'quality-fixture', repositoryId: 'fixture/repo', adapter: 'default',
+		workspace: { repositoryScopes: ['src'] }, verify: { argv: ['npm', 'test'], coverage: { mode: 'all' } },
 		...(recordedReport ? { commandPolicy: { repositoryScripts: [['pnpm', 'run', 'test:unit', 'src/task-report.xml']] } } : {}),
 	}));
 	const runId = `2026-11-01-quality-proof-${crypto.randomUUID().slice(0, 8)}`;
@@ -85,6 +86,7 @@ export function taskQualityFixture(
 		status: 'pending' as const, integrationOrder: index, worktreeSubdir: `worktrees/${taskId}`, baseCommitSha: base,
 		parentTreeSha: null, targetTreeSha: null, parentCommitSha: null, patchHash: null,
 		failurePacketArtifact: null, repairCount: 0, authoredPaths, generatedOutputs: [], acceptanceCriteria: criteria,
+		deliveryLayers: ['application'],
 		verificationCommand: ['pnpm', '--filter', 'src', 'run', 'test'],
 	});
 	const criteria = ['AC-01: Value is visible. Given a value. Then it is visible. Cases: AC-01.1: Read value.',

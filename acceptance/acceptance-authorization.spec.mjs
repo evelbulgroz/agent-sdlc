@@ -7,7 +7,7 @@ import { acceptanceConfig } from './config.ts';
 import { allowedPaths, buildQualityPlan, loadObligations } from './run-authorization.ts';
 
 const CANARY = { spec: 'spec.md', tasks: 'tasks.json', corpus: 'corpus.json', obligations: 'obligations.json',
-  files: [{ path: 'pkg/a.spec.ts', kind: 'unit' }, { path: 'pkg/b.spec.ts', kind: 'browser' }] };
+  files: [{ path: 'pkg/a.spec.ts', kind: 'unit' }, { path: 'pkg/b.spec.ts', kind: 'browser' }, { path: 'pkg/a.ts', kind: 'support' }] };
 const config = acceptanceConfig({ profileId: 'p', repositoryId: 'r', acceptanceEvidence: {
   canaryId: 'c1', slug: 's', evidenceDir: 'ev', runtimeDir: 'rt', helpersDir: 'h', nodeExecutable: '/usr/bin/node',
   caseManifest: 'cm.json', runtimeSources: 'rs.json', package: { root: 'pkg' }, sandbox: { readOnlyBinds: [] },
@@ -15,7 +15,8 @@ const config = acceptanceConfig({ profileId: 'p', repositoryId: 'r', acceptanceE
   canary: CANARY } }, '/repo');
 
 const row = (overrides = {}) => ({ criterionId: 'AC-01', caseId: 'AC-01.1', caseKey: 'case-one', taskId: 't1', layer: 'unit',
-  profileId: 'unit', capabilities: [], file: 'pkg/a.spec.ts', observableOutcome: 'o', setupAction: 's', expectedResult: 'e', ...overrides });
+  profileId: 'unit', capabilities: [], file: 'pkg/a.spec.ts', implementationPaths: ['pkg/a.ts'],
+  observableOutcome: 'o', setupAction: 's', expectedResult: 'e', ...overrides });
 
 function withObligations(rows, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'obligations-'));
@@ -24,7 +25,7 @@ function withObligations(rows, fn) {
 }
 
 test('allowed paths are exactly the configured canary files', () => {
-  assert.deepEqual(allowedPaths(config), ['pkg/a.spec.ts', 'pkg/b.spec.ts']);
+  assert.deepEqual(allowedPaths(config), ['pkg/a.spec.ts', 'pkg/b.spec.ts', 'pkg/a.ts']);
   assert.throws(() => allowedPaths({ ...config, canary: null }), /canary is not configured/);
 });
 
@@ -37,6 +38,9 @@ test('obligations load only when closed, unique and bound to configured files an
     [[row({ expectedResult: '' })], /invalid obligation$/],
     [[row({ file: 'pkg/other.ts' })], /not a configured canary file/],
     [[row({ profileId: 'missing' })], /not a configured command/],
+    [[row({ implementationPaths: undefined })], /must declare implementationPaths/],
+    [[row({ implementationPaths: ['pkg/a.spec.ts'] })], /configured non-test canary file/],
+    [[row({ implementationPaths: ['pkg/other.ts'] })], /configured non-test canary file/],
     [[row(), row()], /duplicate obligation/],
   ]) withObligations(rows, (root) => assert.throws(() => loadObligations(root, config), pattern));
 });
@@ -48,4 +52,5 @@ test('quality plan binds each obligation to its command registration hash', () =
   assert.deepEqual(plan.evidenceObligations[0].testCases, [{ file: 'pkg/a.spec.ts', caseKey: 'case-one' }]);
   assert.equal(plan.evidenceObligations[0].adapterBindingHash, 'hash-1');
   assert.equal(plan.evidenceObligations[0].owner.id, 't1');
+  assert.deepEqual(plan.evidenceObligations[0].implementationPaths, ['pkg/a.ts']);
 });

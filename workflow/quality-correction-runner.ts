@@ -4,20 +4,20 @@ import { captureTaskDelta } from '../execution/task-tree-delta.ts';
 import { deletedPathsBetween, requireDeletionProof } from '../execution/reference-proof.ts';
 import { eligibleParentTasks, materializeClosureTree } from '../execution/eligible-closure.ts';
 import type { ExecutableTask } from '../execution/task-executor.ts';
-import type { QualityAnswer, TaskRevision, ClosureRecord } from '../policy/contracts/quality-schema.ts';
-import { sha256, type RuntimeState } from '../policy/contracts.ts';
+import type { QualityAnswer, TaskRevision } from '../policy/contracts/quality-schema.ts';
+import { type RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { liveRunRoot } from '../persistence/run-paths.ts';
-import { runCheckpointQaCritic } from '../review/qa-checkpoint.ts';
 import { createSyntheticCommit } from './worktrees.ts';
 import { assertPlanFrozenThenCreateWorktree } from './worktree-guard.ts';
 import { createTaskQualitySession } from './task-quality-session.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from './node-helpers.ts';
 import { hydrateWorktree } from './hydration.ts';
 import { checkpointHydrationBinding } from './checkpoint-hydration.ts';
-import { rebuildCorrectedFinal } from './corrected-final-checkpoint.ts';
+import { rebuildQualityCorrectionClosures } from './quality-correction-closures.ts';
 import { qualityParentRevisionHash } from './quality-checkpoints.ts';
 import { blockFailedCorrection, correctionNeedsAdjudication, pendingCorrectionAdjudication } from './quality-correction-failure.ts';
+import { projectPreflightRepairTaskDelta } from '../execution/preflight-repair-reconcile.ts';
 
 export async function runApprovedQualityCorrection({
 	runtime, snapshot, answer, correctionId,
@@ -34,6 +34,7 @@ export async function runApprovedQualityCorrection({
 	if (!taskPlanHash) throw new SdlcError('INVALID_CONTRACT', 'Correction task plan binding missing');
 	const correction = quality.getCorrection(snapshot.runId, correctionId);
 	if (!correction) throw new SdlcError('INVALID_CONTRACT', 'Correction approval was not consumed');
+	const preflight = 'source' in correction && correction.source === 'preflight';
 	const adjudication = pendingCorrectionAdjudication(runtime, snapshot.runId, correctionId);
 	if (adjudication) return adjudication;
 	const auth = getAndValidateAuthorization(runtime, snapshot);
@@ -46,6 +47,42 @@ export async function runApprovedQualityCorrection({
 		const revision = quality.getTaskRevision(snapshot.runId, selected.taskId, selected.executionRevision);
 		if (!revision) throw new SdlcError('INVALID_CONTRACT', 'Correction selected revision missing');
 		previous.set(revision.taskId, revision);
+	}
+	let preflightProjection: { taskId: string; targetTreeSha: string; patchHash: string } | null = null;
+	if (preflight) {
+		const metadata = snapshot.lastError?.metadata;
+		const card = metadata?.preflightRepairCard;
+		const editHash = metadata?.preflightRepairEditArtifact;
+		if (!card || typeof card !== 'object' || typeof editHash !== 'string') {
+			throw new SdlcError('INVALID_CONTRACT', 'Preflight correction repair evidence missing');
+		}
+		const edit = runtime.artifactStore.readJson(editHash);
+		if (typeof edit.candidateTreeSha !== 'string' || typeof edit.patchHash !== 'string' ||
+			!Array.isArray(edit.changedPaths)) throw new SdlcError('INVALID_CONTRACT', 'Preflight repair edit changed');
+		const baseTreeSha = String(runtime.gitCli('git', ['rev-parse', `${plan.baseCommitSha}^{tree}`],
+			{ cwd: runtime.rootDir, encoding: 'utf8' })).trim();
+		const baselineTasks = plan.tasks.map(task => {
+			const revision = previous.get(task.taskId);
+			return revision ? { ...task, status: 'completed', parentTreeSha: revision.parentTreeSha,
+				targetTreeSha: revision.targetTreeSha, patchHash: revision.patchHash } : { ...task, status: 'pending' };
+		});
+		const ownerTaskId = correction.binding.expectedRevisions.find(selected =>
+			selected.taskId === answer.correction?.owners[0]?.taskId)?.taskId ??
+			answer.correction?.owners[0]?.taskId;
+		if (!ownerTaskId) throw new SdlcError('INVALID_CONTRACT', 'Preflight correction owner missing');
+		const owner = answer.correction?.owners.find(item => item.taskId === ownerTaskId);
+		const cardBinding = card as { binding: { candidateTreeSha: string; editablePaths: string[] } };
+		const patch = Buffer.from(runtime.gitCli('git', ['diff-tree', '-r', '-p', '--binary',
+			cardBinding.binding.candidateTreeSha, edit.candidateTreeSha], { cwd: runtime.rootDir }));
+		const projected = projectPreflightRepairTaskDelta({
+			rootDir: runtime.rootDir, gitCli: runtime.gitCli, baseTreeSha,
+			tasks: baselineTasks, integrationOrder: plan.integrationOrder,
+			taskId: ownerTaskId, failedTreeSha: cardBinding.binding.candidateTreeSha,
+			editablePaths: owner?.editPaths ?? cardBinding.binding.editablePaths,
+			repair: { targetTreeSha: edit.candidateTreeSha, patch, patchHash: edit.patchHash,
+				changedFiles: edit.changedPaths },
+		});
+		preflightProjection = { taskId: ownerTaskId, ...projected };
 	}
 	const revisions = new Map(previous);
 	const tasks: ExecutableTask[] = plan.tasks.map(task => {
@@ -115,7 +152,12 @@ export async function runApprovedQualityCorrection({
 				existing.targetTreeSha !== parentTreeSha && existing.targetTreeSha !== recoveredTreeSha) {
 				throw new SdlcError('POLICY_VIOLATION', 'Interrupted correction worktree has unrecognized edits');
 			}
-			if (staged?.status !== 'verifying' && existing.targetTreeSha === parentTreeSha && patch.length) {
+			const preflightOwner = preflightProjection?.taskId === taskId;
+			if (preflightOwner) {
+				if (!preflightProjection) throw new SdlcError('INVALID_CONTRACT', 'Preflight owner projection missing');
+				runtime.gitCli('git', ['read-tree', '--reset', '-u', preflightProjection.targetTreeSha],
+					{ cwd: worktreeDir });
+			} else if (staged?.status !== 'verifying' && existing.targetTreeSha === parentTreeSha && patch.length) {
 				runtime.gitCli('git', ['apply', '--check', '--binary', '-'], { cwd: worktreeDir, input: patch, stdio: ['pipe', 'pipe', 'pipe'] });
 				runtime.gitCli('git', ['apply', '--binary', '-'], { cwd: worktreeDir, input: patch, stdio: ['pipe', 'pipe', 'pipe'] });
 			}
@@ -125,7 +167,10 @@ export async function runApprovedQualityCorrection({
 			const owner = answer.correction.owners.find(entry => entry.taskId === taskId);
 			// A captured verifying revision is the review-only retry. A packing-ceiling
 			// message does not authorize skipping an approved owner edit.
-			if (owner && staged?.status !== 'verifying') {
+			if (preflightOwner) {
+				task.targetTreeSha = preflightProjection?.targetTreeSha ?? null;
+				task.patchHash = preflightProjection?.patchHash ?? null;
+			} else if (owner && staged?.status !== 'verifying') {
 				quality.saveTaskRevision({ ...progress, status: 'executing' });
 				const executor = new MinimalExecutor({ governor: runtime.governor, runtimeStore: runtime.runtimeStore,
 					artifactStore: runtime.artifactStore, roleRegistry: runtime.registry, execCli: runtime.execCli });
@@ -141,12 +186,20 @@ export async function runApprovedQualityCorrection({
 			}
 			const delta = captureTaskDelta({ task, worktreeDir, rootDir: runtime.rootDir,
 				gitCli: runtime.gitCli, rawPatchHash: true });
+			if (preflightOwner && (!preflightProjection ||
+				delta.targetTreeSha !== preflightProjection.targetTreeSha ||
+				delta.patchHash !== preflightProjection.patchHash)) {
+				throw new SdlcError('RECONCILIATION_CONFLICT', 'Preflight owner revision does not match the approved repair');
+			}
 			const removed = deletedPathsBetween(runtime.gitCli, runtime.rootDir, old.targetTreeSha, delta.targetTreeSha);
 			if (removed.length > 0) {
 				const proof = requireDeletionProof({ rootDir: worktreeDir, roots: [task.targetPackage], deletedPaths: removed });
 				runtime.artifactStore.writeJson('reference-proof', proof);
 			}
-			if (owner) {
+			if (preflightOwner) {
+				task.targetTreeSha = delta.targetTreeSha;
+				task.patchHash = delta.patchHash;
+			} else if (owner) {
 				captureTaskDelta({ task: { ...task, parentTreeSha: expectedTreeSha,
 					authoredPaths: owner.editPaths, pathPrefixes: owner.editPaths }, worktreeDir,
 					rootDir: runtime.rootDir, gitCli: runtime.gitCli, rawPatchHash: true });
@@ -164,35 +217,9 @@ export async function runApprovedQualityCorrection({
 		}
 		quality.setCorrectionStatus(snapshot.runId, correctionId, 'verifying');
 		quality.setCorrectionStatus(snapshot.runId, correctionId, 'rebuilding');
-		const rebuilt: ClosureRecord[] = [];
-		const affectedClosures = quality.listClosures(snapshot.runId).filter(closure =>
-			closure.status === 'invalidated' && closure.binding.checkpointKind !== 'final');
-		for (const slice of plan.slices) {
-			if (!affectedClosures.some(closure => closure.binding.ownerId === slice.sliceId)) continue;
-			const closure = await session.prepareSlice(slice.sliceId, { ...plan, tasks });
-			if (slice.kind !== 'enabling') {
-				const registration = quality.getWorktree(snapshot.runId, closure.registryId);
-				if (!registration) throw new SdlcError('INVALID_CONTRACT', 'Corrected checkpoint registry missing');
-				const reviewSnapshot = { ...snapshot, qualityPolicy: session.policy,
-						qualityCheckpointId: closure.binding.checkpointId, qualityCheckpointKind: 'slice' as const,
-						qualityCheckpointSliceId: slice.sliceId, qualityCheckpointTreeSha: closure.binding.treeSha,
-						qualityCheckpointBindingHash: sha256(closure.binding) };
-				const result = await runCheckpointQaCritic({
-					runtime, snapshot: reviewSnapshot,
-					context: { plan, policy: session.policy, closure,
-						worktreeDir: path.join(liveRunRoot(runtime.rootDir), snapshot.runId, registration.relativePath) },
-				});
-				if (result.hasP1 || !['PASS', 'SKIP'].includes(result.status)) {
-					throw new SdlcError('POLICY_VIOLATION', 'Corrected slice still lacks accepted adequacy');
-				}
-				quality.saveStagedClosure(correctionId, { ...closure, status: 'accepted' });
-			}
-			rebuilt.push(closure);
-		}
-		if (quality.listClosures(snapshot.runId).some(closure => closure.status === 'invalidated' &&
-			closure.binding.checkpointKind === 'final')) {
-			rebuilt.push(await rebuildCorrectedFinal({ runtime, snapshot, plan, tasks, revisions, correctionId }));
-		}
+		const rebuilt = await rebuildQualityCorrectionClosures({
+			runtime, snapshot, plan, tasks, revisions, correctionId, session,
+		});
 		quality.completeCorrection({
 			runId: snapshot.runId, correctionId, expectedBudgetLedgerHash: quality.budgetHash(snapshot.runId),
 			stagedRevisions: correction.binding.affectedTaskIds.map(taskId => {
@@ -203,8 +230,21 @@ export async function runApprovedQualityCorrection({
 			closures: rebuilt.map(closure => ({
 				checkpointId: closure.binding.checkpointId, candidateRevision: closure.binding.candidateRevision,
 			})),
+			...(preflight ? { candidateTreeSha: (() => {
+				const artifact = snapshot.lastError?.metadata?.preflightRepairEditArtifact;
+				if (typeof artifact !== 'string') return undefined;
+				const value: unknown = runtime.artifactStore.readJson(artifact).candidateTreeSha;
+				return typeof value === 'string' ? value : undefined;
+			})() }
+				: {}),
 		});
-		return correctionCompleted(runtime, snapshot, correctionId, correction.binding.affectedTaskIds);
+		const repairedCandidate = preflight ? (() => {
+			const artifact = snapshot.lastError?.metadata?.preflightRepairEditArtifact;
+			if (typeof artifact !== 'string') return undefined;
+			const value: unknown = runtime.artifactStore.readJson(artifact).candidateTreeSha;
+			return typeof value === 'string' ? value : undefined;
+		})() : undefined;
+		return correctionCompleted(runtime, snapshot, correctionId, correction.binding.affectedTaskIds, repairedCandidate);
 	} catch (error) {
 		const blocked = runtime.runtimeStore.transaction(() => {
 			if (quality.getCorrection(snapshot.runId, correctionId)?.status !== 'completed') {
@@ -244,12 +284,15 @@ export async function runApprovedQualityCorrection({
 }
 
 function correctionCompleted(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>,
-	correctionId: string, taskIds: readonly string[]): Readonly<RuntimeState> {
+	correctionId: string, taskIds: readonly string[], repairedCandidate?: string): Readonly<RuntimeState> {
 	if (snapshot.state === 'EXECUTING_IMPLEMENTATION' && !snapshot.pendingInterruptId) return snapshot;
 	return runtime.transition(snapshot, {
 			to: 'EXECUTING_IMPLEMENTATION', eventType: 'QUALITY_CORRECTION_COMPLETED',
 			causalId: `correction-completed-${correctionId}`,
-			updates: { pendingInterruptId: null, blockedReason: null, lastError: null },
-			payload: { correctionId, taskIds },
+			updates: { pendingInterruptId: null, blockedReason: null, lastError: null,
+				...(repairedCandidate ? { targetTreeSha: repairedCandidate,
+					integrationWorktreePath: path.join(liveRunRoot(runtime.rootDir), snapshot.runId,
+						'worktrees/preflight-quality-final') } : {}) },
+			payload: { correctionId, taskIds, ...(repairedCandidate ? { repairedCandidate } : {}) },
 		});
 }

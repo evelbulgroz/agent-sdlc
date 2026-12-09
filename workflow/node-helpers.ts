@@ -104,6 +104,7 @@ export interface WorkflowRuntimeStorePort extends CheckpointerStore {
 	getSemanticRepairsCount(runId: string): number;
 	getGeneration(runId: string, generation: number): Readonly<GenerationRecord> | null;
 	getLatestGeneration(runId: string): Readonly<GenerationRecord> | null;
+	getMaxRecordedGeneration(runId: string): number;
 	saveGeneration(record: unknown): void;
 	getModelOperation(operationId: string): {
 		status?: string;

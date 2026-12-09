@@ -80,7 +80,8 @@ function applyQualityAnswer(runtime: WorkflowRuntimeLike) {
 		const correctionId = `correction-${sha256(answer).slice(0, 40)}`;
 		const recovery = runtime.runtimeStore.quality.getCorrection(snapshot.runId, correctionId);
 		if (recovery && answer.action === 'approve-correction') {
-			if (recovery.answerHash !== sha256(answer) || recovery.binding.bindingHash !== answer.bindingHash) {
+			if (!('answerHash' in recovery) || recovery.answerHash !== sha256(answer) ||
+				recovery.binding.bindingHash !== answer.bindingHash) {
 				throw new SdlcError('INVALID_INPUT', 'Correction replay binding changed');
 			}
 			return { snapshot: await runApprovedQualityCorrection({ runtime, snapshot, answer, correctionId }) };
