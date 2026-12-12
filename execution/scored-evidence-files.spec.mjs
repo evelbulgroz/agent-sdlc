@@ -48,6 +48,23 @@ test('@ac AC-01 @case AC-01.4 a null case id adds no bullet', () => {
 	assert.equal(text, summary());
 });
 
+test('a case id ending in .0 adds no bullet', () => {
+	const text = implementerSpecSummary(summary(), [row({ caseId: 'AC-04.0' })], 'session-write');
+	assert.equal(text, summary());
+});
+
+test('an empty evidence file adds no bullet', () => {
+	const text = implementerSpecSummary(summary(), [row({ testCases: [{ file: '' }] })], 'session-write');
+	assert.equal(text, summary());
+});
+
+test('a summary without the package-local sentence stays unchanged', () => {
+	const bare = '### Current Task Scope: session-write (Write sessions)\n';
+	const text = implementerSpecSummary(bare, [row()], 'session-write');
+	assert.equal(text, bare);
+	assert.equal(text.includes('Scored evidence files:'), false);
+});
+
 test('@ac AC-01 @case AC-01.5 a slice owner adds no bullet', () => {
 	const text = implementerSpecSummary(summary(), [row({ owner: { kind: 'slice', id: 'session-write' } })], 'session-write');
 	assert.equal(text, summary());

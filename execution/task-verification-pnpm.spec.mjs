@@ -158,6 +158,25 @@ test('@ac AC-06 @case AC-06.7 a caller-supplied reporter stays a single trailing
 	assert.equal(kept.includes('--'), false);
 });
 
+test('a package filter named run still inserts the shorthand separator', () => {
+	const shorthand = appendPnpmScriptArgs(
+		['pnpm', '--filter', 'run', 'test'],
+		[PAGE],
+		'--reporter=json',
+	);
+	assert.deepEqual(shorthand, ['pnpm', '--filter', 'run', 'test', '--', PAGE, '--reporter=json']);
+	assert.equal(shorthand.indexOf('--'), shorthand.indexOf('test') + 1);
+	const explicit = appendPnpmScriptArgs(
+		['pnpm', '--filter', 'run', 'run', 'test'],
+		[PAGE],
+		'--reporter=json',
+	);
+	assert.deepEqual(explicit, ['pnpm', '--filter', 'run', 'run', 'test', PAGE, '--reporter=json']);
+	assert.equal(explicit.includes('--'), false);
+	const shortFlag = appendPnpmScriptArgs(['pnpm', '-F', 'run', 'test'], [PAGE], '--reporter=json');
+	assert.deepEqual(shortFlag, ['pnpm', '-F', 'run', 'test', '--', PAGE, '--reporter=json']);
+});
+
 function spawnFilteredEvidence(verificationCommand) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-pnpm-evidence-'));
 	const pkgDir = path.join(root, 'pkg');

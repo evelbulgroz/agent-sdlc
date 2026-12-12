@@ -125,6 +125,15 @@ test('@ac AC-01 @case AC-01.8 absent or empty evidence summary uses suite stdout
 	}
 });
 
+test('a whitespace-only evidence summary is kept', async () => {
+	const { result } = await runMinimal('whitespace-summary', {
+		execCli: () => 'suite stdout',
+		completionValidator: () => ({ pass: false, summary: ' \n\t' }),
+	});
+	assert.equal(result.evidenceSummary, ' \n\t');
+	assert.equal(result.failureReason, 'evidence-failed');
+});
+
 test('@ac AC-01 @case AC-01.9 absent or empty summary and output omit the evidence summary', async () => {
 	for (const summary of [undefined, '']) {
 		const { result } = await runMinimal(`omit-${summary === '' ? 'empty' : 'absent'}`, {

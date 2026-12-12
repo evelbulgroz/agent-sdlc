@@ -1,9 +1,21 @@
 const REPORTER_TOKENS = new Set(['--reporter=json', '--json']);
+const FILTER_FLAGS = new Set(['--filter', '-F']);
+
+function isFilterValue(argv: readonly string[], index: number): boolean {
+	return index > 0 && FILTER_FLAGS.has(argv[index - 1] ?? '');
+}
 
 function scriptNameIndex(argv: readonly string[]): number {
-	const runAt = argv.indexOf('run');
-	if (runAt >= 0 && runAt + 1 < argv.length) return runAt + 1;
-	return argv.findIndex((token) => token === 'test' || token.startsWith('test:'));
+	for (let index = 0; index < argv.length; index += 1) {
+		if (FILTER_FLAGS.has(argv[index] ?? '')) {
+			index += 1;
+			continue;
+		}
+		if (argv[index] === 'run' && index + 1 < argv.length) return index + 1;
+	}
+	return argv.findIndex((token, index) =>
+		!isFilterValue(argv, index) && (token === 'test' || token.startsWith('test:')),
+	);
 }
 
 /** Append script args. Insert one `--` only when the script is not invoked via `run`, and keep one trailing reporter. */
@@ -32,6 +44,8 @@ export function appendPnpmScriptArgs(
 	// `pnpm run <script>` already forwards script args. A `--` there is passed through,
 	// and the test runner then ignores `--reporter=json`. Shorthand `pnpm test` needs
 	// the separator so pnpm 9 does not keep the reporter, and that release strips it.
-	const separator = index > 0 && argv[index - 1] === 'run' ? [] : ['--'];
+	// A `--filter` or `-F` value named `run` is the package selector, not the verb.
+	const invokedThroughRun = index > 0 && argv[index - 1] === 'run' && !isFilterValue(argv, index - 1);
+	const separator = invokedThroughRun ? [] : ['--'];
 	return [...head, ...separator, ...args, ...(chosen === null ? [] : [chosen])];
 }

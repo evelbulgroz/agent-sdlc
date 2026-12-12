@@ -4,7 +4,7 @@
     {
       "sliceId": "pnpm-script-separator",
       "kind": "vertical",
-      "goal": "Insert one -- before appended arguments on shorthand pnpm test, and forward those arguments with no separator on pnpm run.",
+      "goal": "Insert one -- before appended arguments on shorthand pnpm test, including a package filter named run, and forward those arguments with no separator on pnpm run.",
       "acceptanceCriteria": ["AC-06", "AC-07"],
       "dependsOn": []
     }
