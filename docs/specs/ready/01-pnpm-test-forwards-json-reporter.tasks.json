@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "pnpm-script-separator",
+      "kind": "vertical",
+      "goal": "Insert one pnpm script separator before appended evidence arguments.",
+      "acceptanceCriteria": ["AC-06", "AC-07"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "pnpm-script-separator",
+      "sliceId": "pnpm-script-separator",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/pnpm-script-args.ts",
+        "execution/task-verification-plan.ts",
+        "execution/task-verification-plan.spec.mjs",
+        "execution/task-verification-pnpm.spec.mjs"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "An evidence argv that appends --reporter=json with no preceding -- leaves the reporter on pnpm, and the binder reads posttest TAP.",
+        "timeout": "The real pnpm fixture uses the existing runCommandTool deadline.",
+        "empty": "A command with no appended script arguments gains no lone --.",
+        "boundary": "A registered argv and a compound && script gain no --, an argv that already contains the reporter still ends with exactly one reporter token, package e2e paths stay off the unit script, and the allowlist file stays unchanged."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

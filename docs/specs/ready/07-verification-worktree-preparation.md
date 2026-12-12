@@ -78,7 +78,7 @@ Add optional `verificationPreparation.prerequisites`; normalized policy and froz
 
 - Add fixture-based host-profile and execution tests for a generated local test fixture, declared output containment, external symlinks, policy-hash drift, and nonzero/missing-output failures.
 - Exercise the real sandbox where available, including attempted outside reads/writes, caught descriptor-write errors and a symlink escape; separately simulate unavailable namespaces and assert no unsandboxed process starts. Do not silently skip a failed isolation assertion.
-- Keep orchestration in helper modules rather than growing the near-ceiling `workflow/preflight-gate.ts`; use the sibling `verification-worktree-preparation.tasks.json` through `--task-plan-file`. No product-obligations file is needed for this host.
+- Keep orchestration in helper modules rather than growing the near-ceiling `workflow/preflight-gate.ts`; use the sibling `07-verification-worktree-preparation.tasks.json` through `--task-plan-file`. No product-obligations file is needed for this host.
 - Preserve all existing `verificationPreparation.builds` tests and verify hosts without the new declaration retain current behavior.
 - Each new test title cites its exact `@ac AC-NN @case AC-NN.N` and asserts ordering, containment, or failure state.
 - Run `pnpm run build && pnpm run typecheck && pnpm run test:unit && node cli/cli.ts reliability replay`.

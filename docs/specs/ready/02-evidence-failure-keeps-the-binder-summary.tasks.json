@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "evidence-failure-summary",
+      "kind": "vertical",
+      "goal": "Keep the final evidence repair text on the task failure.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "evidence-failure-summary",
+      "sliceId": "evidence-failure-summary",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/evidence-failure-message.ts",
+        "execution/evidence-failure-message.spec.mjs",
+        "execution/evidence-failure-summary.spec.mjs",
+        "execution/minimal-executor.ts",
+        "execution/minimal-executor-types.ts",
+        "execution/task-executor.ts",
+        "execution/minimal-checkpoint-evidence.spec.mjs",
+        "execution/removed-paths.spec.mjs"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A verification-failed result does not gain an evidenceSummary.",
+        "timeout": "The attempt budget stays three attempts and two repairs.",
+        "empty": "A zero-length evidence.summary and a zero-length verification.output omit evidenceSummary and keep the current message.",
+        "boundary": "The chosen repair string, including verification.output when summary is absent, is sliced to 500 UTF-16 code units and failureReason stays evidence-failed."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

@@ -119,7 +119,7 @@ Add host verify coverage declaration, candidate identity and validated-package e
 - Add gate tests for empty package resolution, mismatched candidate identity, and absent identity; assert that none can produce a passing or canonical result.
 - Test both coverage modes, missing declarations, renames/deletions, candidate mutation, ignored generated output, and staged/unstaged conflict; test host and binding boundaries as well as status metadata.
 - Run the existing verifier, preparation, missing-install, preflight-gate, invalidated-final, quality-correction and graph regression files after converting their affected fixtures. Confirm the preflight missing-install test still observes verifier, install, verifier in order and does not lose its existing assertions.
-- Pass the sibling `candidate-bound-verification.tasks.json` with `--task-plan-file`. Its dependent tasks own distinct stages; this host has no product-obligations file.
+- Pass the sibling `06-candidate-bound-verification.tasks.json` with `--task-plan-file`. Its dependent tasks own distinct stages; this host has no product-obligations file.
 - Exercise the existing isolated candidate verification path and its status projection using the exact candidate hash.
 - Run `pnpm run build && pnpm run typecheck && pnpm run test:unit && node cli/cli.ts reliability replay`.
 - Keep every touched file within the repository's 500-line and 20,480-byte ceilings.

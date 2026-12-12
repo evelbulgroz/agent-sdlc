@@ -57,7 +57,7 @@ Product obligations for new code runs must declare real implementation paths; ol
 ## Verification plan
 
 - Add fixture-based policy tests for missing implementation paths, a test-only owner, valid implementation/test tasks with a dependency, and paths outside task or run authorization.
-- Add the sibling `plan-evidence-implementation-ownership.tasks.json` to `check-spec` and `shell start` via `--task-plan-file`. Its dependent contract and plan tasks replace implicit per-directory planning. No product-obligations file is needed for this host.
+- Add the sibling `03-plan-evidence-implementation-ownership.tasks.json` to `check-spec` and `shell start` via `--task-plan-file`. Its dependent contract and plan tasks replace implicit per-directory planning. No product-obligations file is needed for this host.
 - Assert structured diagnostics identify criterion, obligation, and exact uncovered path.
 - Preserve and run `policy/plan-implementors.spec.mjs` unchanged to distinguish declaration-level ownership from the existing source-implementor scan.
 - Each new test title cites its exact `@ac AC-NN @case AC-NN.N` and asserts the resulting plan decision.

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "scored-evidence-files",
+      "kind": "vertical",
+      "goal": "Name each owned evidence file in the implementer task header.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "scored-evidence-files",
+      "sliceId": "scored-evidence-files",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/scored-evidence-files.ts",
+        "execution/scored-evidence-files.spec.mjs",
+        "execution/task-executor.ts"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A row for another task, a null caseId, or a slice owner adds no bullet.",
+        "timeout": "The header formatter adds no command and no model call.",
+        "empty": "Absent or non-array evidenceObligations leaves the summary unchanged.",
+        "boundary": "The plan critic index and task-verification-plan.ts stay unchanged."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
