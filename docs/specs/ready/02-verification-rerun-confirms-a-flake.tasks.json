@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "verification-retry",
+      "kind": "vertical",
+      "goal": "Rerun only the failed verification argv once when this attempt already saw it exit 0.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "verification-retry",
+      "sliceId": "verification-retry",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/verification-retry.ts",
+        "execution/verification-retry.spec.mjs",
+        "execution/minimal-executor.ts"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A second non-zero runVerification consumes the attempt and does not start a third run inside that finishAttempt.",
+        "timeout": "MINIMAL_MAX_ATTEMPTS stays 3, MINIMAL_TOOL_CALL_CAP stays 150, and MINIMAL_ATTEMPT_WALL_MS stays 60 minutes.",
+        "empty": "A post-hoc pass that executes no command, including preparation failure, does not rerun.",
+        "boundary": "A different argv that exited 0, an exit 0 from an earlier attempt, or a throw whose status is 0, does not authorize a rerun. A multi-command confirmation executes only the failed argv."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

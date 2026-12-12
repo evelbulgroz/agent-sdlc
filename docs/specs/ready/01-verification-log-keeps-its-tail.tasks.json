@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "verification-page",
+      "kind": "vertical",
+      "goal": "Show a longer raw verification tail, name the omitted line range, and count lines on the raw concatenation.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "verification-page",
+      "sliceId": "verification-page",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/verification-page.ts",
+        "execution/verification-page.spec.mjs",
+        "execution/minimal-verification.ts"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A page-file write failure stays terminal with reason page-write-failed and is not retried.",
+        "timeout": "MINIMAL_MAX_ATTEMPTS stays 3, MINIMAL_TOOL_CALL_CAP stays 150, and MINIMAL_ATTEMPT_WALL_MS stays 60 minutes.",
+        "empty": "Empty stdout and empty stderr at or below 32000 bytes return an empty string and a null page path.",
+        "boundary": "A write under an allowed prefix with no page read is accepted, EXECUTOR_PAGE_EDGE_LINES stays 40, and stdout with no trailing newline stays glued to stderr."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

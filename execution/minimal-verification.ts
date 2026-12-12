@@ -10,7 +10,7 @@ import {
 } from './test-execution-evidence.ts';
 import { type CommandExecFn, COMMAND_MAX_BUFFER_BYTES, ROLE_COMMAND_TIMEOUT_MS } from './tool-commands.ts';
 import type { RunPreparationResult } from './verification-preparation.ts';
-import { presentPagedText } from './tool-read.ts';
+import { presentVerificationPage } from './verification-page.ts';
 
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
 	'write_file',
@@ -266,7 +266,10 @@ export function runVerification({
 		const ran = captureCommand(execCli, command, worktreeDir, evidenceCommand);
 		let paged: { text: string; byteLength: number; pagedPath: string | null };
 		try {
-			paged = presentPagedText(`${ran.stdout}${ran.stderr}`, {
+			paged = presentVerificationPage({
+				stdout: ran.stdout,
+				stderr: ran.stderr,
+				exitCode: ran.exitCode,
 				worktreeDir,
 				name: `verify-a${attempt}-${crypto.randomBytes(3).toString('hex')}`,
 			});

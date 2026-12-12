@@ -16,8 +16,8 @@ import {
 	checkRemainingRemovedPaths,
 	computeWorktreeDigest,
 	evaluateEvidence,
-	runVerification,
 } from './minimal-verification.ts';
+import { confirmVerification } from './verification-retry.ts';
 import type { CommandExecFn } from './tool-commands.ts';
 import { timedExec, timedSpan } from '../persistence/run-spans.ts';
 import { executeTool, minimalActionSchema } from './tools.ts';
@@ -129,6 +129,7 @@ export class MinimalExecutor {
 		auditState: AuditState = { auditedDigest: null, challenged: false },
 	): Promise<AttemptOutcome> {
 		const started = this.clock();
+		const attemptStart = toolCalls.length;
 		const schema = minimalActionSchema();
 		let feedback = initialFeedback;
 		let attemptToolCalls = 0;
@@ -169,7 +170,7 @@ export class MinimalExecutor {
 					: null;
 			const action = (outObj?.action ?? null) as GovernorActionOutput | null;
 			if (action?.kind === 'complete') {
-				const finished = await this.finishAttempt(input, { attempt, prompt, toolCalls, started, feedback, auditState });
+				const finished = await this.finishAttempt(input, { attempt, prompt, toolCalls, started, feedback, auditState, attemptStart });
 				if (!finished.done && finished.auditRequired) {
 					feedback = finished.feedback;
 					continue;
@@ -214,6 +215,7 @@ export class MinimalExecutor {
 			toolCalls,
 			started,
 			auditState,
+			attemptStart,
 		}: {
 			attempt: number;
 			prompt: string;
@@ -221,6 +223,7 @@ export class MinimalExecutor {
 			started: number;
 			feedback?: string;
 			auditState?: AuditState | null;
+			attemptStart: number;
 		},
 	): Promise<AttemptOutcome> {
 		const scopePaths = input.authoredPaths ?? input.allowedWritePathPrefixes ?? [];
@@ -250,7 +253,15 @@ export class MinimalExecutor {
 			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) return terminalEvidenceFailure(attempt, staticMiss);
 			return { done: false, feedback: staticMiss };
 		}
-		const verification = runVerification({ execCli: this.execCli, runtimeStore: this.runtimeStore, clock: this.clock, input, attempt });
+		const verification = confirmVerification({
+			execCli: this.execCli,
+			runtimeStore: this.runtimeStore,
+			clock: this.clock,
+			input,
+			attempt,
+			toolCalls,
+			attemptStart,
+		});
 		const recorded: MinimalToolCallRecord[] = [...toolCalls];
 		if (verification.output) {
 			const command = input.verificationCommands[0] ?? [];
