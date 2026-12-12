@@ -54,6 +54,7 @@ test('@ac AC-04 derives targeted Jest or Vitest verification from authored tests
 			'--filter',
 			'@fixture/example',
 			'test',
+			'--',
 			'src/ui/Page.spec.tsx',
 		],
 	);
@@ -73,6 +74,7 @@ test('@ac AC-04 derives targeted Jest or Vitest verification from authored tests
 			'--filter',
 			'@fixture/example',
 			'test',
+			'--',
 			'src/ui/Page.spec.tsx',
 		],
 	);
@@ -135,6 +137,7 @@ test('@ac AC-01 AC-04 derives closed JSON evidence commands for supported test r
 			'--filter',
 			'@fixture/example',
 			'test',
+			'--',
 			'src/ui/Page.spec.tsx',
 			'--reporter=json',
 		],
@@ -168,6 +171,7 @@ test('@ac AC-01 AC-04 derives closed JSON evidence commands for supported test r
 			'--filter',
 			'@fixture/example',
 			'test',
+			'--',
 			'src/ui/Page.spec.tsx',
 			'--json',
 		],
@@ -181,6 +185,7 @@ test('@ac AC-01 AC-04 derives closed JSON evidence commands for supported test r
 			'--filter',
 			'@fixture/example',
 			'test',
+			'--',
 			'src/ui/Page.spec.tsx',
 		],
 	);
@@ -413,7 +418,7 @@ test('@ac AC-03 @case AC-03.1 @case AC-03.2 unit specs keep the Vitest evidence 
 		taskId: 'unit', targetPackage: 'frontends/example', pathPrefixes: ['frontends/example'],
 		authoredPaths: [UNIT], verificationCommand: FILTER,
 	}, { scripts: { test: 'vitest run' } });
-	assert.deepEqual(argv, [...FILTER, 'src/ui/Page.spec.tsx', '--reporter=json']);
+	assert.deepEqual(argv, [...FILTER, '--', 'src/ui/Page.spec.tsx', '--reporter=json']);
 	assert.equal(argv.some((token) => token.includes('e2e/')), false);
 });
 

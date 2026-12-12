@@ -71,6 +71,7 @@ export interface MinimalExecuteResult {
 	readonly failureReason: string | null;
 	readonly attempts: number;
 	readonly lastSummary?: string;
+	readonly evidenceSummary?: string;
 	readonly checkpointFailure?: CheckpointFailure;
 }
 

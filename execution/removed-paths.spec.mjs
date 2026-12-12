@@ -71,6 +71,7 @@ test('completion names a removed path that is still on disk and continues when i
 			failureReason: 'evidence-failed',
 			attempts: 3,
 			lastSummary: 'candidate',
+			evidenceSummary: `AUDIT_REQUIRED: Cannot complete until every removed path is absent. Still on disk: ${removed}`,
 		});
 		assert.match(present.governor.calls[1].prompt, new RegExp(`Still on disk: ${removed}`));
 		assert.equal(readTranscripts(present.fixture.artifacts.artifactsDir).length, 3);

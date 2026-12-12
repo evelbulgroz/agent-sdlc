@@ -4,7 +4,7 @@
     {
       "sliceId": "pnpm-script-separator",
       "kind": "vertical",
-      "goal": "Insert one pnpm script separator before appended evidence arguments.",
+      "goal": "Insert one -- before appended arguments on shorthand pnpm test, and forward those arguments with no separator on pnpm run.",
       "acceptanceCriteria": ["AC-06", "AC-07"],
       "dependsOn": []
     }

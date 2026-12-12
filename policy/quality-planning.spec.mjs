@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { attachApprovedQualityPlan } from './quality-planning.ts';
 import { adapterBindingHash, qualityPolicyHash } from './contracts/quality-schema.ts';
@@ -147,10 +148,31 @@ test('@ac AC-02 @case AC-02.1 dependent verification task may use an implementat
 	quality.evidenceObligations.forEach((item) => { item.owner.id = 'verify-task'; });
 	const result = attachApprovedQualityPlan(plan, quality, criteria);
 	assert.deepEqual(result.evidenceObligations[0].implementationPaths, ['src/main.ts']);
-	verification.dependsOn = [];
+});
+
+test('@ac AC-02 @case AC-02.3 verification without a dependency on the implementation owner is rejected', () => {
+	const plan = legacyPlan();
+	const implementation = plan.tasks[0];
+	implementation.authoredPaths = ['src/main.ts'];
+	plan.tasks.push({ ...implementation, taskId: 'verify-task', title: 'Verify result',
+		authoredPaths: ['src/main.spec.ts'], dependsOn: [], integrationOrder: 1,
+		worktreeSubdir: 'worktrees/verify-task' });
+	plan.integrationOrder.push('verify-task');
+	const quality = approvedQuality();
+	quality.evidenceObligations.forEach((item) => { item.owner.id = 'verify-task'; });
 	assert.throws(() => attachApprovedQualityPlan(plan, quality, criteria), (error) =>
 		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'UNORDERED_IMPLEMENTATION_OWNER' &&
-		error.metadata.path === 'src/main.ts');
+		error.metadata.path === 'src/main.ts' && error.metadata.criterionId === 'AC-01');
+});
+
+test('@ac AC-01 @case AC-01.2 test-only rejection creates no worktree', () => {
+	const quality = approvedQuality();
+	quality.evidenceObligations[0].implementationPaths = ['src/ui/Page.spec.tsx'];
+	assert.throws(() => attachApprovedQualityPlan(legacyPlan(), quality, criteria), (error) =>
+		error.code === 'TASK_PLAN_INVALID' && error.metadata.reason === 'TEST_ONLY_IMPLEMENTATION');
+	const source = fs.readFileSync(new URL('./quality-planning.ts', import.meta.url), 'utf8');
+	assert.equal(source.includes('createDetachedWorktree'), false);
+	assert.equal(source.includes('git worktree'), false);
 });
 
 test('@ac AC-03 @case AC-03.1 missing implementation owners identify the source path', () => {

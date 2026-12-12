@@ -22,6 +22,7 @@ import type { CommandExecFn } from './tool-commands.ts';
 import { timedExec, timedSpan } from '../persistence/run-spans.ts';
 import { executeTool, minimalActionSchema } from './tools.ts';
 import { withLastSummary } from './last-summary.ts';
+import { repairFeedback, terminalEvidenceFailure } from './evidence-failure-message.ts';
 import { capResidue, checkpointFailure, feedbackAfterWrite, type CheckpointFailure } from './minimal-executor-helpers.ts';
 import type { RunPreparationResult } from './verification-preparation.ts';
 export { minimalActionSchema };
@@ -239,18 +240,14 @@ export class MinimalExecutor {
 		if (presence) {
 			if (auditState) auditState.auditedDigest = null;
 			await this.writeTranscript(input, { attempt, prompt, toolCalls, failureReason: 'evidence-failed', passed: false, started });
-			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
-				return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt } };
-			}
+			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) return terminalEvidenceFailure(attempt, presence);
 			return { done: false, feedback: presence };
 		}
 		const staticMiss = this.completionValidator?.staticCheck?.() ?? null;
 		if (staticMiss) {
 			if (auditState) auditState.auditedDigest = null;
 			await this.writeTranscript(input, { attempt, prompt, toolCalls, failureReason: 'evidence-failed', passed: false, started });
-			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
-				return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt } };
-			}
+			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) return terminalEvidenceFailure(attempt, staticMiss);
 			return { done: false, feedback: staticMiss };
 		}
 		const verification = runVerification({ execCli: this.execCli, runtimeStore: this.runtimeStore, clock: this.clock, input, attempt });
@@ -275,11 +272,9 @@ export class MinimalExecutor {
 		const evidence = evaluateEvidence(input, toolCalls, verification, this.completionValidator);
 		if (evidence && evidence.pass === false) {
 			if (auditState) auditState.auditedDigest = null;
-			const feedback = evidence.summary || verification.output;
+			const feedback = repairFeedback(evidence.summary, verification.output);
 			await this.writeTranscript(input, { attempt, prompt, toolCalls: recorded, failureReason: 'evidence-failed', passed: false, started });
-			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
-				return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt } };
-			}
+			if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) return terminalEvidenceFailure(attempt, feedback);
 			return { done: false, feedback };
 		}
 		if (input.verifyCheckpointEvidence) {
@@ -289,12 +284,12 @@ export class MinimalExecutor {
 				if (error instanceof SdlcError && error.code !== 'TASK_EXECUTION_FAILED') throw error;
 				if (auditState) auditState.auditedDigest = null;
 				const details = checkpointFailure(error);
+				const feedback = error instanceof Error ? error.message : String(error);
 				await this.writeTranscript(input, { attempt, prompt, toolCalls: recorded, failureReason: 'evidence-failed', passed: false, started, checkpointFailure: details });
 				if (attempt >= (input.maxSourceEditIterations ?? MINIMAL_MAX_ATTEMPTS)) {
-					return { done: true, result: { status: 'failed', failureReason: 'evidence-failed', attempts: attempt,
-						...(details ? { checkpointFailure: details } : {}) } };
+					return terminalEvidenceFailure(attempt, feedback, details ? { checkpointFailure: details } : {});
 				}
-				return { done: false, feedback: error instanceof Error ? error.message : String(error) };
+				return { done: false, feedback };
 			}
 		}
 		if (input.auditGate === true && auditState && !auditState.challenged) {

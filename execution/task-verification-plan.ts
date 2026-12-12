@@ -4,6 +4,7 @@ import { isTestFilePath } from '../policy/contracts.ts';
 import { approvedAcIds, parseTestCitations } from './ac-citations.ts';
 import type { GitShowFn } from './ac-worktree-coverage.ts';
 import type { CompletionValidatorFn } from './minimal-verification.ts';
+import { appendPnpmScriptArgs } from './pnpm-script-args.ts';
 import { acceptRegisteredUnitArgv, createAcceptanceEvidenceValidator } from './task-acceptance-evidence.ts';
 import {
 	type TaskScopePlanLike,
@@ -193,9 +194,9 @@ export function resolveTargetedVerificationCommand(
 	if (selected.name !== 'test') {
 		const packageName = packageJson.name;
 		if (typeof packageName !== 'string' || packageName.length === 0) return null;
-		return ['pnpm', '--filter', packageName, 'run', selected.name, ...selected.paths];
+		return appendPnpmScriptArgs(['pnpm', '--filter', packageName, 'run', selected.name], selected.paths);
 	}
-	return [...verificationCommand, ...selected.paths];
+	return appendPnpmScriptArgs(verificationCommand, selected.paths);
 }
 
 export function resolveAcceptanceEvidenceCommand(
@@ -215,10 +216,9 @@ export function resolveAcceptanceEvidenceCommand(
 	// A compound shell command must not receive a reporter or a spec path. Those
 	// tokens would be forwarded past `&&` and the build fails closed instead.
 	if (selected.command.includes('&&')) return verificationCommand;
-	if (/\bvitest\b/.test(selected.command)) return [...targeted, '--reporter=json'];
-	if (/\bjest\b/.test(selected.command)) return [...targeted, '--json'];
-	if (/\bnode\s+--test\b/.test(selected.command)) return targeted;
-	return null;
+	if (!/\bvitest\b|\bjest\b|\bnode\s+--test\b/.test(selected.command)) return null;
+	const reporter = /\bvitest\b/.test(selected.command) ? '--reporter=json' : /\bjest\b/.test(selected.command) ? '--json' : null;
+	return appendPnpmScriptArgs(targeted, [], reporter);
 }
 
 export function resolveTestFrameworkGuidance(

@@ -30,6 +30,8 @@ import {
 import { DEFAULT_EXECUTOR_STEP_CEILING, calculateTaskStepCapacity, resolveRunMaxPhysicalCalls } from './task-capacity.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
 import { finishTaskExecution } from './task-executor-helpers.ts';
+import { formatTaskFailureMessage } from './evidence-failure-message.ts';
+import { implementerSpecSummary, planEvidenceObligations } from './scored-evidence-files.ts';
 export { DEFAULT_EXECUTOR_STEP_CEILING, calculateTaskStepCapacity, resolveRunMaxPhysicalCalls } from './task-capacity.ts';
 export type { StepCapacityOptions, DetailedStepCapacity } from './task-capacity.ts';
 
@@ -330,6 +332,7 @@ export class TaskExecutor {
 			snapshot,
 			qualityVerifyTask: opts.quality?.verifyTask,
 			qualityVerifyEvidence: opts.quality?.verifyTaskEvidence,
+			evidenceObligations: planEvidenceObligations(taskPlan),
 		});
 		return completed;
 	}
@@ -352,6 +355,7 @@ export class TaskExecutor {
 		preparation?: TaskPreparationHooks;
 		qualityVerifyTask?: TaskQualityHooks['verifyTask'];
 		qualityVerifyEvidence?: TaskQualityHooks['verifyTaskEvidence'];
+		evidenceObligations?: unknown;
 	}): Promise<ExecutableTask> {
 		const { runId, task, worktreeDir, packageJson, effectiveTaskPromptContext } = p;
 		const authoredTestPaths = p.authoredTestPaths ?? [];
@@ -395,7 +399,7 @@ export class TaskExecutor {
 				authoredTestPaths,
 				allowedWritePathPrefixes: taskMutationAllowlist(task),
 				allowedPackages: p.allowedCommandPackages,
-				specSummary: p.scopedSpecSummary,
+				specSummary: implementerSpecSummary(p.scopedSpecSummary, p.evidenceObligations, task.taskId),
 				acceptanceCriteria: effectiveTaskPromptContext.acceptanceCriteria ?? p.acceptanceCriteria,
 				agentsMd: p.agentsMd,
 				auditGate,
@@ -408,8 +412,9 @@ export class TaskExecutor {
 			this.runtimeStore.updateTaskStatus(runId, task.taskId, { status: 'failed' });
 			throw new SdlcError(
 				'TASK_EXECUTION_FAILED',
-				`Implementer failed for task ${task.taskId}: ${String(minimalResult.failureReason)}${minimalResult.lastSummary ? ` (implementer's last message: ${minimalResult.lastSummary})` : ''}`,
+				formatTaskFailureMessage(task.taskId, minimalResult),
 				{ taskId: task.taskId, failureReason: minimalResult.failureReason, lastSummary: minimalResult.lastSummary ?? null,
+					...(minimalResult.evidenceSummary ? { evidenceSummary: minimalResult.evidenceSummary } : {}),
 					...(minimalResult.checkpointFailure ?? {}) },
 			);
 		}

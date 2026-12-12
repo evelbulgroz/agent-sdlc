@@ -18,7 +18,7 @@ for (const limit of [undefined, 1, 2]) {
 				...(limit === undefined ? {} : { maxSourceEditIterations: limit }),
 			});
 			const expected = limit ?? 3;
-			assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: expected, lastSummary: 'candidate' });
+			assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: expected, lastSummary: 'candidate', evidenceSummary: 'Required evidence is absent' });
 			assert.equal(checks, expected);
 			assert.equal(loop.governor.calls.length, expected);
 			assert.deepEqual(readTranscripts(loop.fixture.artifacts.artifactsDir).map(entry => entry.attempt),
@@ -39,7 +39,7 @@ for (const limit of [undefined, 1, 2]) {
 				...(limit === undefined ? {} : { maxSourceEditIterations: limit }),
 			});
 			const expected = limit ?? 3;
-			assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: expected, lastSummary: 'candidate' });
+			assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: expected, lastSummary: 'candidate', evidenceSummary: 'AUDIT_REQUIRED: Cannot complete until all authoredPaths and authoredTestPaths exist on disk. Missing: src/missing.ts, src/missing.spec.ts' });
 			assert.equal(loop.governor.calls.length, expected);
 			assert.equal(commands, 0);
 			assert.equal(readTranscripts(loop.fixture.artifacts.artifactsDir).length, expected);
@@ -165,7 +165,7 @@ test('@ac AC-03 a persistent static coverage miss exhausts the two-repair budget
 	});
 	try {
 		const result = await loop.executor.execute(loopInput(loop.worktreeDir));
-		assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: 3, lastSummary: 'candidate' });
+		assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: 3, lastSummary: 'candidate', evidenceSummary: 'ac-coverage failed' });
 		assert.equal(commands, 0);
 		assert.equal(loop.governor.calls.length, 3);
 	} finally { await loop.close(); }
