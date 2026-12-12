@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-12 (implemented on `74c3e24`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -14,8 +14,8 @@ The motivating host run is `2026-12-06-strength-e1rm-02-session-history`. Obliga
 - Adding the evidence file to the plan-critic obligation index in `review/critic-input-packing.ts`.
 - Editing `execution/task-verification-plan.ts`. That file is 496 lines.
 - Changing which file the evidence binder accepts. A case cited from another file still fails the existing source check.
-- Inserting `--` before pnpm script arguments. `docs/specs/ready/01-pnpm-test-forwards-json-reporter.md` owns that argv.
-- Publishing repair feedback on the terminal task error. `docs/specs/ready/02-evidence-failure-keeps-the-binder-summary.md` owns that message.
+- Inserting `--` before pnpm script arguments. `docs/specs/retired/01-pnpm-test-forwards-json-reporter.md` owns that argv.
+- Publishing repair feedback on the terminal task error. `docs/specs/retired/02-evidence-failure-keeps-the-binder-summary.md` owns that message.
 - Qualifying or merging a canary. Editing `execution/task-executor.ts` changes `boundedPlanningHash`.
 
 ## Owning context
@@ -71,4 +71,4 @@ _None_
 
 - This repository's host profile declares no `productEvidence`, so this goal has no obligations file.
 - A schema 2.0.0 task plan already carries `evidenceObligations` from the approved quality plan. A schema 1.0.0 plan has no such field.
-- `docs/specs/ready/02-evidence-failure-keeps-the-binder-summary.md` also edits `execution/task-executor.ts`, at the `TASK_EXECUTION_FAILED` throw. This goal edits the spec-summary call. Land these goals one at a time.
+- `docs/specs/retired/02-evidence-failure-keeps-the-binder-summary.md` also edits `execution/task-executor.ts`, at the `TASK_EXECUTION_FAILED` throw. This goal edits the spec-summary call. Land these goals one at a time.

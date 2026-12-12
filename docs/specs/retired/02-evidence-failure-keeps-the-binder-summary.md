@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-12 (implemented on `74c3e24`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -10,12 +10,12 @@ The motivating host run is `2026-12-12-pwa-volume-empty-periods-3`. Vitest had a
 
 ## Non-goals
 
-- Inserting `--` before appended pnpm script arguments. `docs/specs/ready/01-pnpm-test-forwards-json-reporter.md` owns that argv.
+- Inserting `--` before appended pnpm script arguments. `docs/specs/retired/01-pnpm-test-forwards-json-reporter.md` owns that argv.
 - Changing `parseTestExecutionEvidence`, accepting Vitest's pretty reporter, or treating posttest TAP as case evidence.
 - Adding an implementer attempt, raising `MINIMAL_MAX_ATTEMPTS`, or editing the repair-budget tests except where a deep-equal must gain `evidenceSummary`.
 - Rewriting checkpoint mismatch diagnostics. An existing `checkpointFailure` object stays on the result and on the error metadata.
 - Editing `execution/task-verification-plan.ts`, `execution/ac-author-feedback.ts`, or `workflow/nodes/execute-tasks.ts`. The run failure already copies this error message into `lastError.message`.
-- Adding scored evidence files to the task header. `docs/specs/ready/04-task-header-names-the-evidence-file.md` owns that prompt text.
+- Adding scored evidence files to the task header. `docs/specs/retired/04-task-header-names-the-evidence-file.md` owns that prompt text.
 - Qualifying or merging a canary. Editing `execution/task-executor.ts` changes `boundedPlanningHash`.
 
 ## Owning context
@@ -80,5 +80,5 @@ _None_
 ## Assumptions
 
 - This repository's host profile declares no `productEvidence`, so this goal has no obligations file.
-- `docs/specs/ready/04-task-header-names-the-evidence-file.md` also edits `execution/task-executor.ts`, at the spec-summary call. This goal edits the `TASK_EXECUTION_FAILED` throw. Land these goals one at a time.
+- `docs/specs/retired/04-task-header-names-the-evidence-file.md` also edits `execution/task-executor.ts`, at the spec-summary call. This goal edits the `TASK_EXECUTION_FAILED` throw. Land these goals one at a time.
 - The run-failed event already stores this error message, so `workflow/nodes/execute-tasks.ts` needs no edit.

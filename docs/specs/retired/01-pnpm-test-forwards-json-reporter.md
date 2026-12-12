@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-12 (implemented on `74c3e24`, with the filter-named-run separator on `3d4749a`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -15,8 +15,8 @@ When a filtered pnpm acceptance-evidence command or targeted verification comman
 - Editing the fitness-app repository, its package scripts, or its Vitest config.
 - Adding a test, a comment, or a title change in `execution/task-verification-plan.spec.mjs`.
 - Raising the 500-line or 20480-byte file ceiling.
-- Publishing the acceptance-evidence repair text on the terminal `TASK_EXECUTION_FAILED` message. That belongs to `docs/specs/ready/02-evidence-failure-keeps-the-binder-summary.md`.
-- Inserting scored evidence files into the implementer task header. That belongs to `docs/specs/ready/04-task-header-names-the-evidence-file.md`.
+- Publishing the acceptance-evidence repair text on the terminal `TASK_EXECUTION_FAILED` message. That belongs to `docs/specs/retired/02-evidence-failure-keeps-the-binder-summary.md`.
+- Inserting scored evidence files into the implementer task header. That belongs to `docs/specs/retired/04-task-header-names-the-evidence-file.md`.
 
 ## Owning context
 
