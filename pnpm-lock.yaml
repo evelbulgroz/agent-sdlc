@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@evelbulgroz/model-usage-govenor':
-        specifier: 1.2.0
-        version: 1.2.0
+        specifier: 1.2.1
+        version: 1.2.1
       '@langchain/langgraph':
         specifier: 1.4.13
         version: 1.4.13(@langchain/core@1.3.1)(zod@4.5.4)
@@ -36,8 +36,8 @@ packages:
   '@cfworker/json-schema@4.1.1':
     resolution: {integrity: sha512-gAmrUZSGtKc3AiBL71iNWxDsyUC5uMaKKGdvzYsBoTW/xi42JQHl7eKV2OYzCUqvc+D2RCcf7EXY2iCyFIk6og==}
 
-  '@evelbulgroz/model-usage-govenor@1.2.0':
-    resolution: {integrity: sha512-TEkj2JcqiKxgcGFi+JUHNDrnQgEfFl+PZbc1MedE3RVAdCBtEqA+fQzHNNb2DEGyC5svmdtry/34hSreO2RtBQ==, tarball: https://npm.pkg.github.com/download/@evelbulgroz/model-usage-govenor/1.2.0/fd3c6a77c987b93f0a273e331c8b56550b7c1abf}
+  '@evelbulgroz/model-usage-govenor@1.2.1':
+    resolution: {integrity: sha512-LdIys/P72WogcQX0fGEsNGdYC3mzOQacxeSzPmIfc8WAi6KMtayIUaXLcfM1zEgU4mHkyqcjEokSwt98jFX2gg==, tarball: https://npm.pkg.github.com/download/@evelbulgroz/model-usage-govenor/1.2.1/89fc2267017866d30c81cee0e65d5ec1379459e6}
 
   '@langchain/core@1.3.1':
     resolution: {integrity: sha512-jt0miXWxNi+rbZLeSeZkc7BBYKnWopksoJSpB+P3zaYgzMMNwkAPWqnd1zSClfYGwLZPXQbbTtaqv8ZFXmE3FA==}
@@ -255,7 +255,7 @@ snapshots:
 
   '@cfworker/json-schema@4.1.1': {}
 
-  '@evelbulgroz/model-usage-govenor@1.2.0': {}
+  '@evelbulgroz/model-usage-govenor@1.2.1': {}
 
   '@langchain/core@1.3.1':
     dependencies:
