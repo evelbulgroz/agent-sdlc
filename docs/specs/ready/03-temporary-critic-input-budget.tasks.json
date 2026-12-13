@@ -1,0 +1,390 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "prepare-cli",
+      "kind": "enabling",
+      "goal": "Retie CLI overflow fixtures to the exported prompt ceiling before the schema text changes.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "prepare-review",
+      "kind": "enabling",
+      "goal": "Retie review overflow fixtures to the exported ceilings before those ceilings move.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "prepare-workflow",
+      "kind": "enabling",
+      "goal": "Retie workflow overflow fixtures to the exported prompt ceiling before that ceiling moves.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "wire-policy",
+      "kind": "enabling",
+      "goal": "Publish the leaf budget at the previous numbers and point policy parses at it.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["prepare-cli", "prepare-review"]
+    },
+    {
+      "sliceId": "wire-review",
+      "kind": "enabling",
+      "goal": "Point prompt, plan, and critic-token clamps at the leaf budget while it still holds the previous numbers.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["prepare-review", "wire-policy"]
+    },
+    {
+      "sliceId": "wire-workflow",
+      "kind": "enabling",
+      "goal": "Point workflow quality-policy fixtures at the leaf retrieval constants.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["prepare-workflow", "wire-policy"]
+    },
+    {
+      "sliceId": "wire-testing",
+      "kind": "enabling",
+      "goal": "Point the shared quality fixture policy at the leaf retrieval constants.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["wire-policy"]
+    },
+    {
+      "sliceId": "wire-cli",
+      "kind": "enabling",
+      "goal": "Point the quality-status fixture policy at the leaf retrieval constants.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["wire-policy"]
+    },
+    {
+      "sliceId": "wire-acceptance",
+      "kind": "enabling",
+      "goal": "Point the canary quality-policy check and its success fixture at the leaf retrieval constants.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["wire-policy"]
+    },
+    {
+      "sliceId": "wire-host",
+      "kind": "enabling",
+      "goal": "Point the evidence-port fixture policy at the leaf retrieval constants.",
+      "acceptanceCriteria": [],
+      "dependsOn": ["wire-policy"]
+    },
+    {
+      "sliceId": "wire-roles",
+      "kind": "enabling",
+      "goal": "Write the temporary prompt token ceilings into the three role files.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "raise-budget",
+      "kind": "vertical",
+      "goal": "Set the temporary review-input budget and prove a navigability-max file fits.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+      "dependsOn": [
+        "prepare-cli",
+        "prepare-review",
+        "prepare-workflow",
+        "wire-policy",
+        "wire-review",
+        "wire-workflow",
+        "wire-testing",
+        "wire-cli",
+        "wire-acceptance",
+        "wire-host",
+        "wire-roles"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "prepare-cli",
+      "sliceId": "prepare-cli",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/commands/check-spec.spec.mjs",
+        "cli/spec-prompt-budget.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "cli/commands/check-spec.spec.mjs",
+        "cli/spec-prompt-budget.spec.mjs"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "The retrieval source match fails when the schema text is neither z.literal(24_576) nor z.literal(PACKET_MAX_BYTES).",
+        "timeout": "The live oversized spec goal is sized from SPEC_PROMPT_MAX_BYTES so it still overflows after the raise.",
+        "empty": "A short complete spec still reports fits true.",
+        "boundary": "The 24576-byte implementation-file cases in check-spec stay as they are."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "prepare-review",
+      "sliceId": "prepare-review",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/quality-evidence-packing.spec.mjs",
+        "review/critic-prompt.spec.mjs",
+        "review/critic-input-packing.spec.mjs",
+        "review/qa-prompt-budget.spec.mjs",
+        "review/spec-prompt-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A prompt, callback, or plan document sized from the exported ceiling still throws at one byte over that ceiling.",
+        "timeout": "The 1100-line fixture becomes one past SPEC_PROMPT_MAX_LINES and reads metadata.maxLines.",
+        "empty": "A caller-supplied maxPacketBytes of 24576 still drives the existing packer remainder tests.",
+        "boundary": "SPEC_PACKING_TARGET_BYTES and the excerpt-extractor byte cap are not asserted as the new ceilings."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "prepare-workflow",
+      "sliceId": "prepare-workflow",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/spec-prompt-patch.spec.mjs",
+        "workflow/nodes/planning.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow/spec-prompt-patch.spec.mjs",
+        "workflow/nodes/planning.spec.mjs"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A specifier patch and a plan freeze whose text is sized from SPEC_PROMPT_MAX_BYTES still reject overflow.",
+        "timeout": "The fitting specifier patch still returns the revised goal.",
+        "empty": "A fitting draft still freezes the plan.",
+        "boundary": "The overflow assertion accepts INPUT_OVERSIZED or INVALID_CONTRACT and does not freeze the task plan."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-policy",
+      "sliceId": "wire-policy",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/review-input-budget.ts",
+        "policy/contracts/quality-primitives.ts",
+        "policy/product-quality-plan.ts",
+        "policy/contracts/quality-schema.spec.mjs",
+        "policy/quality-planning.spec.mjs",
+        "policy/contracts/runtime-vocabulary.spec.mjs",
+        "policy/contracts/run-authorization-schema.spec.mjs"
+      ],
+      "pathPrefixes": ["policy"],
+      "generatedOutputs": [],
+      "dependsOn": ["prepare-cli", "prepare-review"],
+      "deliveryLayers": ["application", "contracts"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A policy fixture that still inlines 24576 fails schema parse, so each listed policy spec imports the leaf constants.",
+        "timeout": "The leaf module holds the previous numbers and does not yet hold the temporary numbers.",
+        "empty": "The leaf module exports all ten names and imports nothing from review.",
+        "boundary": "review.maxInputTokens, execution caps, followUpDispatches, and additionalCandidateReviews stay at their previous values."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-review",
+      "sliceId": "wire-review",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/critic-prompt.ts",
+        "review/critic-input-packing.ts",
+        "review/critic-review.ts"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": ["prepare-review", "wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "The assembled-prompt error names the exported ceilings and no longer hardcodes 24KB or 1,000 lines.",
+        "timeout": "The critic clamp uses CRITIC_MAX_PROMPT_TOKENS while that constant is still 32000.",
+        "empty": "SPEC_PROMPT_MAX_BYTES and PLAN_DOCUMENT_MAX_BYTES remain the export names callers already import.",
+        "boundary": "SPEC_PACKING_TARGET_BYTES stays 20480 in critic-input-packing.ts."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-workflow",
+      "sliceId": "wire-workflow",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/preflight-gate.spec.mjs",
+        "workflow/preflight-invalidated-final.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow/preflight-gate.spec.mjs",
+        "workflow/preflight-invalidated-final.spec.mjs"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": ["prepare-workflow", "wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "qualityPolicyHash throws when the inlined retrieval is still the numeric 24576 after the leaf value changes, so these fixtures import the constants first.",
+        "timeout": "The preflight scenarios keep their existing checkpoint identity and do not add a wait.",
+        "empty": "Both inlined retrieval objects are replaced by the leaf constants.",
+        "boundary": "workflow/preflight-gate.spec.mjs stays at or under 20480 bytes and 500 lines."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-testing",
+      "sliceId": "wire-testing",
+      "targetPackage": "testing",
+      "authoredPaths": ["testing/quality-test-support.ts"],
+      "pathPrefixes": ["testing/quality-test-support.ts"],
+      "generatedOutputs": [],
+      "dependsOn": ["wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "initializeBudget parses the frozen policy, so a numeric 24576 retrieval fails after the raise.",
+        "timeout": "The fixture clock and run id shape stay as they are.",
+        "empty": "The default policy retrieval comes from the leaf constants.",
+        "boundary": "Execution and review counters in the fixture stay at their previous fixture values."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-cli",
+      "sliceId": "wire-cli",
+      "targetPackage": "cli",
+      "authoredPaths": ["cli/quality-status.spec.mjs"],
+      "pathPrefixes": ["cli/quality-status.spec.mjs"],
+      "generatedOutputs": [],
+      "dependsOn": ["wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "qualityPolicyHash throws on a numeric 24576 retrieval after the raise, so this fixture imports the constants first.",
+        "timeout": "The status projection does not add a wait.",
+        "empty": "The fixture retrieval object uses the leaf constants.",
+        "boundary": "cli/quality-status.spec.mjs stays at or under 500 lines and 20480 bytes."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-acceptance",
+      "sliceId": "wire-acceptance",
+      "targetPackage": "acceptance",
+      "authoredPaths": [
+        "acceptance/experiment-budget.ts",
+        "acceptance/experiment-config.ts",
+        "acceptance/experiment-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["acceptance"],
+      "generatedOutputs": [],
+      "dependsOn": ["wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "validateCanaryQualityPolicy rejects a retrieval value that is not the leaf constant.",
+        "timeout": "The experiment elapsed cap and dispatch attempt caps stay as they are.",
+        "empty": "buildQualityPolicy and the success fixture read the leaf retrieval constants.",
+        "boundary": "The 120001 dispatch rejection stays, and review and execution ceilings in the canary check stay at their previous maxima."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-host",
+      "sliceId": "wire-host",
+      "targetPackage": "host",
+      "authoredPaths": ["host/evidence-port-fixture.ts"],
+      "pathPrefixes": ["host/evidence-port-fixture.ts"],
+      "generatedOutputs": [],
+      "dependsOn": ["wire-policy"],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A fixture policy that keeps the numeric retrieval diverges from the schema after the raise.",
+        "timeout": "The evidence command timeout in the fixture stays as it is.",
+        "empty": "The fixture retrieval object uses the leaf constants.",
+        "boundary": "The fixture still sets qualityPolicyHash from sha256 of the policy object."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "wire-roles",
+      "sliceId": "wire-roles",
+      "targetPackage": "roles",
+      "authoredPaths": [
+        "roles/defaults/roles/critic-reviewer.json",
+        "roles/defaults/roles/specifier.json",
+        "roles/defaults/roles/reviewer.json"
+      ],
+      "pathPrefixes": ["roles/defaults/roles"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A critic maxPromptTokens above 120000 would fail the dispatch ceiling, and 98304 stays under it.",
+        "timeout": "Role timeoutMs values stay as they are.",
+        "empty": "Each of the three files has a positive maxPromptTokens.",
+        "boundary": "Implementer maxPromptTokens stays 968000 because that file is not authored here."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "raise-budget",
+      "sliceId": "raise-budget",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/review-input-budget.ts",
+        "policy/review-input-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["policy"],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "prepare-cli",
+        "prepare-review",
+        "prepare-workflow",
+        "wire-policy",
+        "wire-review",
+        "wire-workflow",
+        "wire-testing",
+        "wire-cli",
+        "wire-acceptance",
+        "wire-host",
+        "wire-roles"
+      ],
+      "deliveryLayers": ["application"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "Packet bytes 24576 fail schema parse and canary validation.",
+        "timeout": "The QA regression calls estimateCriticPromptTokens and does not call a model.",
+        "empty": "A packet that is not complete does not satisfy AC-02.",
+        "boundary": "IMPLEMENTATION_FILE_CEILING, the navigability ceilings, SPEC_PACKING_TARGET_BYTES, DEFAULT_MAX_BYTES, and the implementer token cap stay unchanged."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
