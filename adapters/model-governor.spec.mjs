@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ModelUsageError } from '@evelbulgroz/model-usage-govenor/errors';
+import { effectiveProfile, loadPolicy } from '@evelbulgroz/model-usage-govenor/policy';
+import { CRITIC_MAX_PROMPT_TOKENS } from '../policy/review-input-budget.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { RepositoryModelGovernor } from './model-governor.ts';
 
@@ -16,6 +18,30 @@ const TEST_ONLY_MJS_FILES = new Set([
 	'ledger-child.mjs',
 	'ledger-success-child.mjs',
 ]);
+
+test('committed governor policy admits the critic budget without widening other limits', () => {
+	const policy = loadPolicy({ policyPath: path.join(REPOSITORY_ROOT, '.agents/model-usage-policy.json'), localPolicyPath: null });
+	const request = {
+		profile: 'critic-review',
+		consumer: 'agent-sdlc',
+		requestedLimits: { maxPromptTokens: CRITIC_MAX_PROMPT_TOKENS },
+	};
+	const profile = effectiveProfile(policy, request);
+	assert.equal(profile.limits.maxPromptTokens, 98304);
+	assert.equal(profile.limits.maxTotalTokens, 342912);
+	assert.throws(() => effectiveProfile(policy, {
+		...request, requestedLimits: { maxPromptTokens: 98305 },
+	}), /cannot raise its parent ceiling/);
+
+	const bundled = structuredClone(loadPolicy({ policyPath: loadPolicy.DEFAULT_BUNDLED_POLICY_PATH, localPolicyPath: null }));
+	bundled.profiles['critic-review'].limits.maxPromptTokens = 98304;
+	bundled.profiles['critic-review'].limits.maxTotalTokens = 342912;
+	bundled.providerBoundary.registeredConsumerRoots = [
+		'acceptance', 'adapters', 'cli', 'execution', 'host', 'ledger', 'persistence',
+		'policy', 'prompts', 'review', 'roles', 'scripts', 'workflow',
+	];
+	assert.deepEqual(policy, bundled);
+});
 
 test('QA accounting reads the validated governor ledger from the configured state root without execution', t => {
 	const root = path.resolve('tools/.agent-sdlc/test-fixtures', `qa-accounting-${crypto.randomUUID()}`);
