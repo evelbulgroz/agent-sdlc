@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-13 (implemented on `3c2e831`, with governor policy on `b5fd76b`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -100,7 +100,7 @@ A quality packet can carry one implementation file that already meets the 20480-
 - Prepare tasks keep `pnpm run test:unit` green while the leaf constants still hold the previous numbers. They do not add an `AC-NN` id.
 - Each task command is `pnpm run test:unit`.
 - Package done bar after implementation: `pnpm run build && pnpm run typecheck && pnpm run test:unit && node cli/cli.ts reliability replay`.
-- Check this spec with `pnpm run sdlc -- check-spec --goal-file docs/specs/ready/03-temporary-critic-input-budget.md --task-plan-file docs/specs/ready/03-temporary-critic-input-budget.tasks.json --json` before `shell start`.
+- Check this spec with `pnpm run sdlc -- check-spec --goal-file docs/specs/retired/03-temporary-critic-input-budget.md --task-plan-file docs/specs/retired/03-temporary-critic-input-budget.tasks.json --json` before `shell start`.
 
 ## Unresolved questions
 

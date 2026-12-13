@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-13 (implemented on `0b32c22`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -14,7 +14,7 @@ When the current attempt already ran a verification argv and that command exited
 - Do not resume later commands in `verificationArgv` after the failed argv, including a later acceptance evidence command.
 - Do not treat an exit 0 from an earlier attempt, or an exit 0 of a different argv, as authorization to rerun.
 - Do not change `repairFeedback`, evidence-summary precedence, or the authored-path write guard.
-- Do not add a verification-page formatter. Paging stays inside `runVerification`. The page formatter belongs to `docs/specs/ready/01-verification-log-keeps-its-tail.md`.
+- Do not add a verification-page formatter. Paging stays inside `runVerification`. The page formatter belongs to `docs/specs/retired/01-verification-log-keeps-its-tail.md`.
 - Do not edit the implementer role JSON or `promptBlocks` block 0.
 
 ## Owning context

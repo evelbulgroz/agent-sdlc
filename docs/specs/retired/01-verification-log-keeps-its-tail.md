@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-13 (implemented on `0b32c22`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
@@ -13,7 +13,7 @@ When a post-hoc verification command produces more than 32000 bytes, the next im
 - Do not raise `MINIMAL_MAX_ATTEMPTS` above 3, `MINIMAL_TOOL_CALL_CAP` above 150, or `MINIMAL_ATTEMPT_WALL_MS` above 60 minutes.
 - Do not reject `write_file`, `replace_in_file`, `replace_snapshot_range`, or `delete_file` because the page was not read.
 - Do not edit the implementer role JSON, `promptBlocks` block 0, or `execution/README.md`.
-- Do not add a second run of a verification argv. That behavior belongs to `docs/specs/ready/02-verification-rerun-confirms-a-flake.md`.
+- Do not add a second run of a verification argv. That behavior belongs to `docs/specs/retired/02-verification-rerun-confirms-a-flake.md`.
 - Do not change `repairFeedback` or the evidence-summary precedence in `execution/evidence-failure-message.ts`.
 
 ## Owning context
