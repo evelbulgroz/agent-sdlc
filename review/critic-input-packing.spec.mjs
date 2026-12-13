@@ -147,35 +147,34 @@ test('@ac AC-02 @case AC-02.1 projectTaskPlan keeps every obligation record', ()
 	}
 });
 
-test('@ac AC-02 @case AC-02.2 20481 compact bytes is INVALID_CONTRACT and 20480 is accepted', () => {
-	assert.equal(PLAN_DOCUMENT_MAX_BYTES, 20480);
-	const accepted = packPlanDocument(planWithDocumentBytes(20480));
-	assert.equal(Buffer.byteLength(accepted, 'utf8'), 20480);
+test('@ac AC-02 @case AC-02.2 plan bytes one over the exported ceiling are INVALID_CONTRACT', () => {
+	const accepted = packPlanDocument(planWithDocumentBytes(PLAN_DOCUMENT_MAX_BYTES));
+	assert.equal(Buffer.byteLength(accepted, 'utf8'), PLAN_DOCUMENT_MAX_BYTES);
 	assert.equal(JSON.parse(accepted).immutableTaskPlan.qualityPolicy.policyId, 'checkpoint-evidence-v1');
-	const rejected = planWithDocumentBytes(20481);
+	const rejected = planWithDocumentBytes(PLAN_DOCUMENT_MAX_BYTES + 1);
 	const goal = rejected.slices[0].goal;
 	assert.throws(
 		() => packPlanDocument(rejected),
-		(error) => error.code === 'INVALID_CONTRACT' && error.message.includes('20480'),
+		(error) => error.code === 'INVALID_CONTRACT' && error.message.includes(String(PLAN_DOCUMENT_MAX_BYTES)),
 	);
 	assert.equal(rejected.slices[0].goal, goal);
 	assert.equal(rejected.qualityPolicy.policyId, 'checkpoint-evidence-v1');
 	assert.equal(rejected.adapterBindings.length, 1);
 });
 
-test('@ac AC-02 @case AC-02.4 a 21000-character slice goal is rejected and retained fields stay', () => {
-	const plan = twentyObligationPlan({ goal: 'g'.repeat(21000) });
+test('@ac AC-02 @case AC-02.4 an oversized slice goal is rejected and retained fields stay', () => {
+	const plan = twentyObligationPlan({ goal: 'g'.repeat(PLAN_DOCUMENT_MAX_BYTES + 1) });
 	const before = hashTaskPlanProjection(plan);
 	assert.throws(
 		() => packPlanDocument(plan),
-		(error) => error.code === 'INVALID_CONTRACT' && error.message.includes('20480'),
+		(error) => error.code === 'INVALID_CONTRACT' && error.message.includes(String(PLAN_DOCUMENT_MAX_BYTES)),
 	);
-	assert.equal(plan.slices[0].goal.length, 21000);
+	assert.equal(plan.slices[0].goal.length, PLAN_DOCUMENT_MAX_BYTES + 1);
 	assert.equal(plan.evidenceObligations.length, 20);
 	assert.equal(plan.qualityPolicy.policyId, 'checkpoint-evidence-v1');
 	assert.equal(plan.adapterBindings.length, 1);
 	assert.equal(hashTaskPlanProjection(plan), before);
-	assert.equal(projectTaskPlan(plan).slices[0].goal.length, 21000);
+	assert.equal(projectTaskPlan(plan).slices[0].goal.length, PLAN_DOCUMENT_MAX_BYTES + 1);
 });
 
 test('@ac AC-03 @case AC-03.1 @case AC-03.2 a schema 1 plan keeps runtime fields and gains no index', () => {

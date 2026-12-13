@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
+import { PROMPT_MAX_BYTES, PROMPT_MAX_LINES } from '../policy/review-input-budget.ts';
 import {
 	PROMPT_TRUNCATION_SUFFIX,
 	buildPhasePrompt,
@@ -98,7 +99,7 @@ test('@ac AC-01 @case AC-01.1 buildPhasePrompt with rootDir generates rubrics fo
 });
 
 test('@ac AC-01 @case AC-01.1 buildPhasePrompt rejects oversized assembled prompts with INPUT_OVERSIZED', () => {
-	const hugeDoc = 'x'.repeat(25000);
+	const hugeDoc = 'x'.repeat(PROMPT_MAX_BYTES + 1);
 
 	assert.throws(
 		() =>
@@ -110,7 +111,7 @@ test('@ac AC-01 @case AC-01.1 buildPhasePrompt rejects oversized assembled promp
 		(err) => err.code === 'INPUT_OVERSIZED' && err.message.includes('exceeds packing ceiling'),
 	);
 
-	const manyLinesDoc = Array.from({ length: 1100 }, (_, i) => `Line ${i}`).join('\n');
+	const manyLinesDoc = Array.from({ length: PROMPT_MAX_LINES + 1 }, (_, i) => `Line ${i}`).join('\n');
 	assert.throws(
 		() =>
 			buildPhasePrompt({
@@ -118,7 +119,7 @@ test('@ac AC-01 @case AC-01.1 buildPhasePrompt rejects oversized assembled promp
 				phase: 'plan',
 				documentText: manyLinesDoc,
 			}),
-		(err) => err.code === 'INPUT_OVERSIZED' && err.message.includes('1,000 lines'),
+		(err) => err.code === 'INPUT_OVERSIZED' && err.message.includes(`${PROMPT_MAX_LINES} lines`),
 	);
 });
 
@@ -166,7 +167,7 @@ it('massive test', () => {
 			buildPhasePrompt({
 				rootDir: REPOSITORY_ROOT,
 				phase: 'qa',
-				promptPolicy: 'x'.repeat(25000), // Enormous rubric/policy > 24KB
+				promptPolicy: 'x'.repeat(PROMPT_MAX_BYTES + 1),
 				touchedFiles: [{ path: 'test/massive.spec.ts', content }],
 			}),
 		(err) => {
@@ -269,8 +270,8 @@ test('@ac AC-04 @case AC-04.2 @ac AC-03 loadRubric appends Layer 3 host rubric a
 	assert.ok(pwaCodePrompt.includes('Host Code & Architecture Invariants'));
 	assert.ok(pwaCodePrompt.includes('Path-Scoped Rules: Frontend PWA'));
 	assert.equal(pwaCodePrompt.includes('Path-Scoped Rules: Backend Services'), false);
-	assert.ok(Buffer.byteLength(pwaCodePrompt, 'utf8') <= 24576);
-	assert.ok(pwaCodePrompt.split('\n').length <= 1000);
+	assert.ok(Buffer.byteLength(pwaCodePrompt, 'utf8') <= PROMPT_MAX_BYTES);
+	assert.ok(pwaCodePrompt.split('\n').length <= PROMPT_MAX_LINES);
 });
 
 test('@ac AC-07 QA classifies from every packed assertion in the citing test', () => {
@@ -347,7 +348,7 @@ test('@ac AC-02 @case AC-02.1 @case AC-02.2 one byte over the packing ceiling re
 		documentText: seed,
 		ownedCriterionIds: ['AC-01'],
 	});
-	const extra = 24576 - Buffer.byteLength(seeded, 'utf8');
+	const extra = PROMPT_MAX_BYTES - Buffer.byteLength(seeded, 'utf8');
 	assert.ok(extra > 0);
 	const accepted = buildPhasePrompt({
 		rootDir: REPOSITORY_ROOT,
@@ -355,7 +356,7 @@ test('@ac AC-02 @case AC-02.1 @case AC-02.2 one byte over the packing ceiling re
 		documentText: `${seed}${'x'.repeat(extra)}`,
 		ownedCriterionIds: ['AC-01'],
 	});
-	assert.equal(Buffer.byteLength(accepted, 'utf8'), 24576);
+	assert.equal(Buffer.byteLength(accepted, 'utf8'), PROMPT_MAX_BYTES);
 	assert.throws(
 		() => buildPhasePrompt({
 			rootDir: REPOSITORY_ROOT,
@@ -363,7 +364,7 @@ test('@ac AC-02 @case AC-02.1 @case AC-02.2 one byte over the packing ceiling re
 			documentText: `${seed}${'x'.repeat(extra + 1)}`,
 			ownedCriterionIds: ['AC-01'],
 		}),
-		(err) => err.code === 'INPUT_OVERSIZED' && err.metadata.byteCount === 24577,
+		(err) => err.code === 'INPUT_OVERSIZED' && err.metadata.byteCount === PROMPT_MAX_BYTES + 1,
 	);
 });
 
@@ -388,7 +389,7 @@ test('a bound obligations document with a missing hash rejects assembly before t
 		() => buildPhasePrompt({
 			rootDir: REPOSITORY_ROOT,
 			phase: 'spec',
-			documentText: 'x'.repeat(30000),
+			documentText: 'x'.repeat(PROMPT_MAX_BYTES + 1),
 			ownedCriterionIds: ['AC-01'],
 			obligations: { criterionIds: ['AC-01'], documentText: OBLIGATIONS_JSON },
 		}),

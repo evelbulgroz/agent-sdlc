@@ -1,0 +1,10 @@
+export const PACKET_MAX_BYTES = 65_536;
+export const PACKET_MAX_LINES = 2_000;
+export const CANDIDATE_MAX_BYTES = 131_072;
+export const CANDIDATE_MAX_LINES = 4_000;
+export const PROMPT_MAX_BYTES = 81_920;
+export const PROMPT_MAX_LINES = 2_000;
+export const CRITIC_MAX_PROMPT_TOKENS = 98_304;
+export const PLAN_DOCUMENT_MAX_BYTES = 65_536;
+export const SPECIFIER_MAX_PROMPT_TOKENS = 32_768;
+export const REVIEWER_MAX_PROMPT_TOKENS = 32_768;

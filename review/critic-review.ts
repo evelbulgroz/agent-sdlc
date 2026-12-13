@@ -10,6 +10,7 @@ import {
 	CRITIC_FINDINGS_SCHEMA, buildPhasePrompt, estimateCriticPromptTokens, truncatePromptToTokenCeiling, type TouchedFileEntry,
 } from './critic-prompt.ts';
 import { persistCriticReview } from './critic-report-store.ts';
+import { CRITIC_MAX_PROMPT_TOKENS } from '../policy/review-input-budget.ts';
 
 export interface CriticFinding extends CitationFindingLike {
 	severity: string; category: string; file: string; lineRange?: string; evidence?: string; impact?: string; remediation?: string;
@@ -309,7 +310,7 @@ export class CriticReviewAdapter {
 
 		const strictInput = phase === 'plan' || requireUntruncatedInput;
 		const targetCeiling =
-			Math.min(requestedLimits?.maxPromptTokens ?? 32000, 32000) - (strictInput ? 0 : 200);
+			Math.min(requestedLimits?.maxPromptTokens ?? CRITIC_MAX_PROMPT_TOKENS, CRITIC_MAX_PROMPT_TOKENS) - (strictInput ? 0 : 200);
 		const activePrompt = truncatePromptToTokenCeiling(prompt, estimateCriticPromptTokens, targetCeiling);
 		if (strictInput && activePrompt !== prompt) {
 			const estimatedInputTokens = estimateCriticPromptTokens(prompt);

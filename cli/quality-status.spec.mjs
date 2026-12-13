@@ -9,6 +9,7 @@ import { sha256 } from '../policy/contracts.ts';
 import { resolveCheckpointQualityContext } from '../workflow/quality-context.ts';
 import { assertQualityDeliveryAllowed } from '../workflow/quality-delivery.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const hash = (letter = 'a') => letter.repeat(64);
 const tree = (letter = 'b') => letter.repeat(40);
@@ -21,10 +22,10 @@ function qualityFixture() {
 		followUpDispatches: 0,
 		testRetryPolicy: 'clean-success',
 		retrieval: {
-			maxPacketBytes: 24_576,
-			maxPacketLines: 1_000,
-			maxTotalBytesPerCandidate: 49_152,
-			maxTotalLinesPerCandidate: 2_000,
+			maxPacketBytes: PACKET_MAX_BYTES,
+			maxPacketLines: PACKET_MAX_LINES,
+			maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES,
+			maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 		},
 		execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 		review: { maxLogicalDispatches: 2, maxPhysicalCalls: 2, maxInputTokens: 1_000, maxOutputTokens: 1_000 },

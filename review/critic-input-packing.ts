@@ -5,6 +5,9 @@ import { canonicalJson } from '../policy/contracts.ts';
 import { hashTaskPlanProjection, projectTaskPlan } from '../policy/contracts/dag-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { truncateBody } from '@evelbulgroz/model-usage-govenor/sanitize-failure-text';
+import { PLAN_DOCUMENT_MAX_BYTES } from '../policy/review-input-budget.ts';
+
+export { PLAN_DOCUMENT_MAX_BYTES } from '../policy/review-input-budget.ts';
 
 export interface PlanTaskPackingInput {
 	taskId?: unknown;
@@ -46,7 +49,6 @@ export interface SpecDocumentPackingInput {
 	assumptions?: unknown;
 }
 
-export const PLAN_DOCUMENT_MAX_BYTES = 20480;
 
 export function packPlanDocument(plan: PlanDocumentPackingInput): string {
 	const projected = plan.schemaVersion === '2.0.0' ? projectTaskPlan(plan) : undefined;

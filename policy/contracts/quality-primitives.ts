@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+	CANDIDATE_MAX_BYTES,
+	CANDIDATE_MAX_LINES,
+	PACKET_MAX_BYTES,
+	PACKET_MAX_LINES,
+} from '../review-input-budget.ts';
 import { HASH_PATTERN, GIT_SHA, IDENTIFIER_PATTERN, RUN_ID_PATTERN } from './primitives.ts';
 
 export const QUALITY_POLICY_SCHEMA_VERSION = '1.0.0';
@@ -23,10 +29,10 @@ export const UniqueStrings = <T extends z.ZodType>(schema: T) => z.array(schema)
 });
 export const FileHash = z.strictObject({ path: RelPath, sha256: Hash });
 export const RetrievalPolicySchema = z.strictObject({
-	maxPacketBytes: z.literal(24_576),
-	maxPacketLines: z.literal(1_000),
-	maxTotalBytesPerCandidate: z.literal(49_152),
-	maxTotalLinesPerCandidate: z.literal(2_000),
+	maxPacketBytes: z.literal(PACKET_MAX_BYTES),
+	maxPacketLines: z.literal(PACKET_MAX_LINES),
+	maxTotalBytesPerCandidate: z.literal(CANDIDATE_MAX_BYTES),
+	maxTotalLinesPerCandidate: z.literal(CANDIDATE_MAX_LINES),
 });
 
 export const QualityPolicySchema = z.strictObject({

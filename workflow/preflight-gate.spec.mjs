@@ -11,6 +11,7 @@ import { collectQaBriefAndAdvisories } from './node-helpers.ts';
 import { applyAcCoverageGate, blockFinalCoverageFailure, executePreflightForSnapshot } from './preflight-gate.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
 import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
+import { CANDIDATE_MAX_BYTES as CB, CANDIDATE_MAX_LINES as CL, PACKET_MAX_BYTES as PB, PACKET_MAX_LINES as PL } from '../policy/review-input-budget.ts';
 
 function persistRuntimeSnapshot(fixture, snapshot) {
 	fixture.store.database
@@ -43,7 +44,7 @@ function prepareVerifierSnapshot(fixture, state) {
 	return { snapshot, baseCommitSha, targetTreeSha };
 }
 
-test('@ac AC-08 applyAcCoverageGate blocks a legacy run with AC_COVERAGE_FAILED, not QA, when criteria are uncovered', async () => {
+test('@ac AC-08 coverage blocks a legacy run on uncovered criteria', async () => {
 	const fixture = makeFixture('graph-ac-05-advisory', []);
 	try {
 		const worktreeDir = fixture.rootDir;
@@ -106,7 +107,7 @@ test('@ac AC-08 applyAcCoverageGate blocks a legacy run with AC_COVERAGE_FAILED,
 	}
 });
 
-test('coverage transition chains its input hash from the persisted state, not the in-memory candidate', () => {
+test('coverage chains input hash from persisted state', () => {
 	const fixture = makeFixture('graph-coverage-chain', []);
 	try {
 		const draftArtifact = fixture.artifacts.writeJson('draft', { goal: 'g', acceptanceCriteria: ['AC-01: One'] });
@@ -143,7 +144,7 @@ function prepareReviewingFinalCheckpoint(fixture, checkpointId) {
 			additionalCandidateReviews: 0,
 			followUpDispatches: 0,
 			testRetryPolicy: 'clean-success',
-			retrieval: { maxPacketBytes: 24_576, maxPacketLines: 1_000, maxTotalBytesPerCandidate: 49_152, maxTotalLinesPerCandidate: 2_000 },
+			retrieval: { maxPacketBytes: PB, maxPacketLines: PL, maxTotalBytesPerCandidate: CB, maxTotalLinesPerCandidate: CL },
 			execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 			review: { maxLogicalDispatches: 2, maxPhysicalCalls: 2, maxInputTokens: 1_000, maxOutputTokens: 1_000 },
 		};
@@ -272,7 +273,7 @@ function prepareReviewingFinalCheckpoint(fixture, checkpointId) {
 	return { snapshot, worktreeDir };
 }
 
-test('@ac AC-06 @case AC-06.1 new-policy uncovered coverage emits AC_COVERAGE_FAILED and requests correction without QA', async () => {
+test('@ac AC-06 @case AC-06.1 uncovered coverage emits AC_COVERAGE_FAILED', async () => {
 	const fixture = makeFixture('new-policy-coverage-fail', []);
 	try {
 		const { snapshot, worktreeDir } = prepareReviewingFinalCheckpoint(fixture, 'final-coverage-fail');
@@ -311,7 +312,7 @@ test('@ac AC-06 @case AC-06.1 new-policy uncovered coverage emits AC_COVERAGE_FA
 	}
 });
 
-test('@ac AC-03 @case AC-03.4 @ac AC-05 @case AC-05.1 a repairable preflight FAIL escalates with AUTONOMOUS_REPAIR_RETIRED', async () => {
+test('@ac AC-03 @case AC-03.4 @ac AC-05 @case AC-05.1 repairable FAIL escalates autonomously', async () => {
 	const fixture = makeFixture('graph-repair-retired-preflight', []);
 	try {
 		const { snapshot } = prepareVerifierSnapshot(fixture, 'VERIFYING_PREFLIGHT');
@@ -332,14 +333,14 @@ test('@ac AC-03 @case AC-03.4 @ac AC-05 @case AC-05.1 a repairable preflight FAI
 	}
 });
 
-test('@ac AC-03 @case AC-03.6 a preflight FAIL while bound to an accepted slice checkpoint surfaces the preflight failure', async () => {
+test('@ac AC-03 @case AC-03.6 accepted slice checkpoint surfaces preflight FAIL', async () => {
 	const fixture = makeFixture('preflight-fail-accepted-slice', []);
 	try {
 		const { snapshot, baseCommitSha } = prepareVerifierSnapshot(fixture, 'VERIFYING_PREFLIGHT');
 		const policy = {
 			schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1', additionalCandidateReviews: 0, followUpDispatches: 0,
 			testRetryPolicy: 'clean-success',
-			retrieval: { maxPacketBytes: 24_576, maxPacketLines: 1_000, maxTotalBytesPerCandidate: 49_152, maxTotalLinesPerCandidate: 2_000 },
+			retrieval: { maxPacketBytes: PB, maxPacketLines: PL, maxTotalBytesPerCandidate: CB, maxTotalLinesPerCandidate: CL },
 			execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 			review: { maxLogicalDispatches: 2, maxPhysicalCalls: 2, maxInputTokens: 1_000, maxOutputTokens: 1_000 },
 		};

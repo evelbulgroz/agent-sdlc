@@ -8,6 +8,7 @@ import { createMockExecCli, makeFixture } from '../testing/test-support.mjs';
 import { executePreflightForSnapshot } from './preflight-gate.ts';
 import { commandRegistrationFixture } from '../testing/command-registration-fixture.ts';
 import { initializeCandidateFixture } from '../testing/candidate-verification-fixture.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 function persistRuntimeSnapshot(fixture, snapshot) {
 	fixture.store.database
@@ -47,7 +48,7 @@ test('an invalidated final binding does not hide a preflight failure', async () 
 		const policy = {
 			schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1', additionalCandidateReviews: 0, followUpDispatches: 0,
 			testRetryPolicy: 'clean-success',
-			retrieval: { maxPacketBytes: 24_576, maxPacketLines: 1_000, maxTotalBytesPerCandidate: 49_152, maxTotalLinesPerCandidate: 2_000 },
+			retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES, maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
 			execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 			review: { maxLogicalDispatches: 2, maxPhysicalCalls: 2, maxInputTokens: 1_000, maxOutputTokens: 1_000 },
 		};

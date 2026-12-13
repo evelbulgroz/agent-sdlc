@@ -6,6 +6,12 @@ import {
   validateExperimentRoleLimits,
 } from './experiment-budget.ts';
 import type { CanaryQualityPolicy, DimensionAmounts, ExperimentConfiguration, RoleRecord } from './experiment-types.ts';
+import {
+  CANDIDATE_MAX_BYTES,
+  CANDIDATE_MAX_LINES,
+  PACKET_MAX_BYTES,
+  PACKET_MAX_LINES,
+} from '../policy/review-input-budget.ts';
 
 const MAX_ATTEMPT_COST_MICROUSD = 100_000;
 // Per-role worst case: logical calls (one per executor step for the implementer), attempts per call, optional completion cap.
@@ -42,8 +48,8 @@ export function buildQualityPolicy() {
   const policy: CanaryQualityPolicy = {
     schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1', additionalCandidateReviews: 1,
     followUpDispatches: 1, testRetryPolicy: 'clean-success',
-    retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000,
-      maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+    retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES,
+      maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
     execution: { maxInvocations: 48, maxTotalDurationMs: 1_800_000 },
     review: { maxLogicalDispatches: 20, maxPhysicalCalls: 40, maxInputTokens: 768_000, maxOutputTokens: 192_000 },
   };

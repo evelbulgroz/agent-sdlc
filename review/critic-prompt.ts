@@ -15,10 +15,11 @@ import { extractTestExcerpts, type TouchedTestFileObject } from './excerpt-extra
 import { estimatePromptTokens } from '@evelbulgroz/model-usage-govenor/tokenizer';
 import { reserveObligatedCallbacks } from './obligation-case-excerpt.ts';
 import { packSpecDocument, type SpecDocumentPackingInput } from './critic-input-packing.ts';
+import { PROMPT_MAX_BYTES, PROMPT_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const PACKAGE_REVIEW_DEFAULTS_ROOT = path.resolve(import.meta.dirname, 'defaults');
-export const SPEC_PROMPT_MAX_BYTES = 24576;
-export const SPEC_PROMPT_MAX_LINES = 1000;
+export const SPEC_PROMPT_MAX_BYTES = PROMPT_MAX_BYTES;
+export const SPEC_PROMPT_MAX_LINES = PROMPT_MAX_LINES;
 
 export interface SpecPromptPacking {
 	fits: boolean;
@@ -445,7 +446,7 @@ export function buildPhasePrompt({
 		const fileCount = Array.isArray(touchedFiles) ? touchedFiles.length : 0;
 		throw new SdlcError(
 			'INPUT_OVERSIZED',
-			`Assembled prompt exceeds packing ceiling (max 24KB / 1,000 lines; got ${byteCount} bytes, ${lineCount} lines across ${fileCount} files and 0 tests). Hint: split the run or reduce touched tests.`,
+			`Assembled prompt exceeds packing ceiling (max ${maxBytes} bytes / ${maxLines} lines; got ${byteCount} bytes, ${lineCount} lines across ${fileCount} files and 0 tests). Hint: split the run or reduce touched tests.`,
 			{ byteCount, lineCount, fileCount, testCount: 0, maxBytes, maxLines },
 		);
 	}

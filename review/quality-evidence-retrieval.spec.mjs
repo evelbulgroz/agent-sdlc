@@ -8,13 +8,14 @@ import { sha256 } from '../policy/contracts.ts';
 import { makeFixture } from '../testing/test-support.mjs';
 import { runCheckpointQaCritic } from './qa-checkpoint.ts';
 import { makeQualityRetrievalRequest, retrieveQualitySource } from './quality-evidence-retrieval.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const policy = {
 	retrieval: {
-		maxPacketBytes: 24_576,
+		maxPacketBytes: PACKET_MAX_BYTES,
 		maxPacketLines: 80,
-		maxTotalBytesPerCandidate: 49_152,
-		maxTotalLinesPerCandidate: 2_000,
+		maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES,
+		maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 	},
 };
 const obligations = [{
@@ -139,10 +140,10 @@ test('checkpoint QA persists one bounded production follow-up and lets it discha
 			followUpDispatches: 1,
 			testRetryPolicy: 'clean-success',
 			retrieval: {
-				maxPacketBytes: 24_576,
-				maxPacketLines: 1_000,
-				maxTotalBytesPerCandidate: 49_152,
-				maxTotalLinesPerCandidate: 2_000,
+				maxPacketBytes: PACKET_MAX_BYTES,
+				maxPacketLines: PACKET_MAX_LINES,
+				maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES,
+				maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 			},
 			execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 			review: { maxLogicalDispatches: 2, maxPhysicalCalls: 2, maxInputTokens: 16_000, maxOutputTokens: 2_000 },

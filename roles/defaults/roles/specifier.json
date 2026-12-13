@@ -15,7 +15,7 @@
 		"synthesis": 3
 	},
 	"requestedLimits": {
-		"maxPromptTokens": 12000,
+		"maxPromptTokens": 32768,
 		"maxCompletionTokens": 4000,
 		"timeoutMs": 60000,
 		"maxPhysicalAttempts": 1,

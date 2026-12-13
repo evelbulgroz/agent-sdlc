@@ -7,6 +7,7 @@ import test from 'node:test';
 import { runReviewCli } from './agent-review.ts';
 import { RepositoryModelGovernor } from '../adapters/model-governor.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
+import { PROMPT_MAX_BYTES } from '../policy/review-input-budget.ts';
 
 function makeFixtureDir(prefix) {
 	const dir = path.join(REPOSITORY_ROOT, 'tools/.review', `${prefix}-${crypto.randomUUID().slice(0, 8)}`);
@@ -43,8 +44,7 @@ function createFakeGovernor({
 test('runReviewCli rejects oversized target with INPUT_OVERSIZED', async () => {
 	const fixtureDir = makeFixtureDir('review-oversized');
 	const oversizedSpec = path.join(fixtureDir, 'huge-spec.md');
-	// Write 30KB of content
-	fs.writeFileSync(oversizedSpec, '# Huge Spec\n' + 'A'.repeat(30_000) + '\n');
+	fs.writeFileSync(oversizedSpec, '# Huge Spec\n' + 'A'.repeat(PROMPT_MAX_BYTES + 1) + '\n');
 
 	const governor = createFakeGovernor();
 

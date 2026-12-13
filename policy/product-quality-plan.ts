@@ -3,6 +3,12 @@ import { commandBindingHash, commandScope, recordPins, resolveExecutable, type P
 import type { ProductCommandConfig, ProductEvidenceConfig } from '../host/product-evidence-schema.ts';
 import { isTestFilePath, sha256 } from './contracts/primitives.ts';
 import {
+	CANDIDATE_MAX_BYTES,
+	CANDIDATE_MAX_LINES,
+	PACKET_MAX_BYTES,
+	PACKET_MAX_LINES,
+} from './review-input-budget.ts';
+import {
 	AuthorizedQualityPlanSchema,
 	Capability,
 	CommandRegistrationSchema,
@@ -24,17 +30,17 @@ export type ProductQualityCode = Extract<SdlcErrorCode, 'INVALID_INPUT' | 'AUTHO
 const MAX_REPORT_BYTES = 1_048_576;
 const MAX_ARTIFACT_BYTES = 16_777_216;
 
-const PRODUCT_QUALITY_POLICY = QualityPolicySchema.parse({
+export const PRODUCT_QUALITY_POLICY = QualityPolicySchema.parse({
 	schemaVersion: '1.0.0',
 	policyId: 'checkpoint-evidence-v1',
 	additionalCandidateReviews: 1,
 	followUpDispatches: 1,
 	testRetryPolicy: 'clean-success',
 	retrieval: {
-		maxPacketBytes: 24_576,
-		maxPacketLines: 1_000,
-		maxTotalBytesPerCandidate: 49_152,
-		maxTotalLinesPerCandidate: 2_000,
+		maxPacketBytes: PACKET_MAX_BYTES,
+		maxPacketLines: PACKET_MAX_LINES,
+		maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES,
+		maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 	},
 	execution: { maxInvocations: 48, maxTotalDurationMs: 1_800_000 },
 	review: { maxLogicalDispatches: 20, maxPhysicalCalls: 40, maxInputTokens: 768_000, maxOutputTokens: 192_000 },

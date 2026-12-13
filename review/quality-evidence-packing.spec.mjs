@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { excerptObligatedCases } from './obligation-case-excerpt.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
+import { PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const obligation = {
 	obligationId: 'obligation-1',
@@ -45,6 +46,9 @@ function completion(outcome = 'passed') {
 
 const policy = {
 	retrieval: { maxPacketBytes: 24_576, maxPacketLines: 1_000 },
+};
+const productionPolicy = {
+	retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES },
 };
 
 function writeCitedTree(root, spec) {
@@ -125,7 +129,7 @@ test('checkpoint packet excerpts a cited test from a file larger than the packet
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-packet-large-'));
 	try {
 		fs.mkdirSync(path.join(root, 'review'));
-		const spec = `${'// pad the mature suite\n'.repeat(2000)}${citedSpec}`;
+		const spec = `${'// pad the mature suite\n'.repeat(4000)}${citedSpec}`;
 		assert.ok(Buffer.byteLength(spec, 'utf8') > policy.retrieval.maxPacketBytes);
 		fs.writeFileSync(path.join(root, 'review/critic-budget.spec.mjs'), spec);
 		const sameFile = {
@@ -226,14 +230,14 @@ function writePacketTree(root, files) {
 	}
 }
 
-function packTree(files, caseIds, implPath, casePath) {
+function packTree(files, caseIds, implPath, casePath, packetPolicy = policy) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-packet-reserve-'));
 	writePacketTree(root, files);
 	const packet = packQualityEvidencePacket({
 		worktreeDir: root,
 		obligations: packetObligations(caseIds, implPath, casePath),
 		receipts: [packetReceipt(caseIds, casePath)],
-		policy,
+		policy: packetPolicy,
 	});
 	fs.rmSync(root, { recursive: true, force: true });
 	return packet;
@@ -365,7 +369,7 @@ test('an oversized file behind a symlinked parent stays unavailable', () => {
 });
 
 test('@ac AC-04 @case AC-04.1 title and assertion lines longer than the source remainder fail closed', () => {
-	const source = `test('long @case AC-01.1', () => {\nexpect(1).toBe('${'a'.repeat(80)}');\n});\n`;
+	const source = `test('long @case AC-01.1', () => {\nexpect(1).toBe('${'a'.repeat(PACKET_MAX_BYTES)}');\n});\n`;
 	const packet = packTree({
 		'review/page.tsx': 'a'.repeat(24500),
 		'review/page.spec.mjs': source,
@@ -386,17 +390,18 @@ test('@ac AC-04 @case AC-04.2 assertions that fit the source remainder still fai
 	for (const key of Object.keys(parsed.sources)) parsed.sources[key] = '';
 	const envelope = Buffer.byteLength(JSON.stringify(parsed), 'utf8');
 	assert.ok(envelope < 2311);
-	const room = 24576 - envelope - 22265;
+	const implSize = 22265;
+	const room = 24576 - envelope - implSize;
 	const assertion = `expect(1).toBe(1);${'a'.repeat(room)}`;
 	assert.ok(Buffer.byteLength(assertion, 'utf8') <= 2311);
-	assert.ok(envelope + 22265 + Buffer.byteLength(assertion, 'utf8') > 24576);
+	assert.ok(envelope + implSize + Buffer.byteLength(assertion, 'utf8') > 24576);
 	const source = `test('wide @case AC-01.1', () => {\n${assertion}\n});\n`;
 	const excerpt = excerptObligatedCases({
 		filePath: 'review/page.spec.mjs', source, caseIds: ['AC-01.1'], maxBytes: 1_000_000,
 	}).text;
 	assert.ok(Buffer.byteLength(excerpt, 'utf8') <= 2311);
 	const packet = packTree({
-		'review/page.tsx': 'a'.repeat(22265),
+		'review/page.tsx': 'a'.repeat(implSize),
 		'review/page.spec.mjs': source,
 	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
 	assert.equal(packet.status, 'insufficient_evidence');
@@ -421,7 +426,7 @@ test('@ac AC-05 the packer and the excerpt helper stay inside the navigability b
 		assert.ok(measured.lines <= 500 && measured.bytes <= 20480, `${name} ${measured.lines} lines ${measured.bytes} bytes`);
 	}
 	const primitives = fs.readFileSync('policy/contracts/quality-primitives.ts', 'utf8');
-	assert.match(primitives, /maxPacketBytes:\s*z\.literal\(24_576\)/);
+	assert.match(primitives, /maxPacketBytes:\s*z\.literal\((24_576|PACKET_MAX_BYTES)\)/);
 });
 
 test('checkpoint packet rejects missing, failed, or non-discharging receipt evidence', () => {

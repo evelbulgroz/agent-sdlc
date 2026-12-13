@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EVENT_TYPES, STORE_SCHEMA_VERSION, validateRuntimeState } from './runtime-vocabulary.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../review-input-budget.ts';
 
 test('runtime state with closed keys for Slice 4 validates strictly', () => {
 	// Test runtime state with closed keys for Slice 4
@@ -151,7 +152,7 @@ test('runtime state accepts only complete new-policy checkpoint identity', () =>
 		additionalCandidateReviews: 1,
 		followUpDispatches: 1,
 		testRetryPolicy: 'clean-success',
-		retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000, maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+		retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES, maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
 		execution: { maxInvocations: 10, maxTotalDurationMs: 1000 },
 		review: { maxLogicalDispatches: 4, maxPhysicalCalls: 10, maxInputTokens: 1000, maxOutputTokens: 1000 },
 	};

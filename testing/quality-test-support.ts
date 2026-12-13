@@ -5,12 +5,13 @@ import type { QualityPolicy } from '../policy/contracts/quality-schema.ts';
 import { createEvent, sha256 } from '../policy/contracts.ts';
 import { ArtifactStore } from '../persistence/artifacts.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 export const H = 'a'.repeat(64), T = 'b'.repeat(40), TIME = '2026-11-01T12:00:00.000Z';
 export const policy: QualityPolicy = {
 	schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1', additionalCandidateReviews: 1,
 	followUpDispatches: 1, testRetryPolicy: 'clean-success',
-	retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000, maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+	retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES, maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
 	execution: { maxInvocations: 10, maxTotalDurationMs: 100 },
 	review: { maxLogicalDispatches: 8, maxPhysicalCalls: 10, maxInputTokens: 1000, maxOutputTokens: 1000 },
 };

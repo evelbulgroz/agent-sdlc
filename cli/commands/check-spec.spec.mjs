@@ -352,5 +352,5 @@ test('@ac AC-04 check-spec files stay inside the navigability budget', () => {
 		assert.ok(measured.lines <= 500 && measured.bytes <= 20480, `${name} ${measured.lines} lines ${measured.bytes} bytes`);
 	}
 	const primitives = fs.readFileSync(path.join(REPOSITORY_ROOT, 'policy/contracts/quality-primitives.ts'), 'utf8');
-	assert.match(primitives, /maxPacketBytes:\s*z\.literal\(24_576\)/);
+	assert.match(primitives, /maxPacketBytes:\s*z\.literal\((24_576|PACKET_MAX_BYTES)\)/);
 });

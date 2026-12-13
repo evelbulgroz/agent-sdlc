@@ -8,6 +8,7 @@ import { CommandRegistrationSchema } from '../policy/contracts/quality-evidence-
 import { commandBindingHash, recordPins } from './command-evidence.ts';
 import { hashEvidenceBytes } from './evidence-files.ts';
 import { executeEvidence } from './evidence-port.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const H = 'a'.repeat(64), TREE = 'b'.repeat(40);
 
@@ -29,7 +30,7 @@ function fixture(t) {
 		limits: { timeoutMs: 2000, maxReportBytes: 4096, maxArtifactBytes: 1024, maxArtifacts: 1 } });
 	const policy = { schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1',
 		additionalCandidateReviews: 1, followUpDispatches: 1, testRetryPolicy: 'clean-success',
-		retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000, maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+		retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES, maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
 		execution: { maxInvocations: 48, maxTotalDurationMs: 1800000 },
 		review: { maxLogicalDispatches: 12, maxPhysicalCalls: 24, maxInputTokens: 480000, maxOutputTokens: 144000 } };
 	const request = { schemaVersion: '1.0.0', operationId: 'manifest-op',

@@ -5,6 +5,7 @@ import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
 import { getCapability } from '../capability-registry.ts';
 import { RoleRegistry } from '../role-registry.ts';
 import { semanticReviewCapability } from './semantic-review.ts';
+import { REVIEWER_MAX_PROMPT_TOKENS } from '../../policy/review-input-budget.ts';
 
 test('packed reviewer criteria keep literal on-screen text outcomes', () => {
 	const reviewer = new RoleRegistry({ rootDir: REPOSITORY_ROOT }).loadRole('reviewer');
@@ -63,7 +64,7 @@ test('semantic reviewer packs approved context below the governed prompt limit',
 	assert.throws(
 		() =>
 			capability.buildPrompt({
-				promptPolicy: 'x'.repeat(13_000),
+				promptPolicy: 'x'.repeat(REVIEWER_MAX_PROMPT_TOKENS * 2),
 				maxPromptTokens: reviewer.role.requestedLimits.maxPromptTokens,
 				diff: 'irreducible',
 			}),

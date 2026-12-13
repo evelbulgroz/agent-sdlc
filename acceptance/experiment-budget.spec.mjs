@@ -5,6 +5,7 @@ import {
   validateExperimentRoleLimits,
 } from './experiment-budget.ts';
 import { buildExperiment, buildQualityPolicy } from './experiment-config.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 function configuration() {
   const scenarioCaps = { logicalCalls: 2, physicalCalls: 3, inputTokens: 60000,
@@ -51,15 +52,15 @@ test('quality policy cannot raise retries, retrieval, execution or review ceilin
   const policy = {
     schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1', additionalCandidateReviews: 1,
     followUpDispatches: 1, testRetryPolicy: 'clean-success',
-    retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000,
-      maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+    retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES,
+      maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
     execution: { maxInvocations: 48, maxTotalDurationMs: 1800000 },
     review: { maxLogicalDispatches: 12, maxPhysicalCalls: 24, maxInputTokens: 768000, maxOutputTokens: 192000 },
   };
   assert.equal(validateCanaryQualityPolicy(policy), true);
   for (const candidate of [
     { ...policy, followUpDispatches: 2 },
-    { ...policy, retrieval: { ...policy.retrieval, maxPacketBytes: 24577 } },
+    { ...policy, retrieval: { ...policy.retrieval, maxPacketBytes: PACKET_MAX_BYTES + 1 } },
     { ...policy, execution: { ...policy.execution, maxTotalDurationMs: 1800001 } },
     { ...policy, review: { ...policy.review, maxPhysicalCalls: 41 } },
     { ...policy, review: { ...policy.review, maxLogicalDispatches: 21 } },

@@ -6,7 +6,7 @@
 	"promptFile": "reviewer.md",
 	"modelProfile": "agent-sdlc-default",
 	"requestedLimits": {
-		"maxPromptTokens": 12000,
+		"maxPromptTokens": 32768,
 		"maxCompletionTokens": 16000,
 		"timeoutMs": 180000,
 		"maxPhysicalAttempts": 3,

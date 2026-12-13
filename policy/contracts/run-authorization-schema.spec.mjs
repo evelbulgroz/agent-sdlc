@@ -3,6 +3,7 @@ import test from 'node:test';
 import { validateRunAuthorization } from './run-authorization-schema.ts';
 import { adapterBindingHash } from './quality-schema.ts';
 import { commandRegistrationFixture } from '../../testing/command-registration-fixture.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../review-input-budget.ts';
 
 test('run authorization contracts validate permissions, path boundaries, and immutability', () => {
 	const validAuth = {
@@ -42,10 +43,10 @@ test('run authorization contracts validate permissions, path boundaries, and imm
 		followUpDispatches: 0,
 		testRetryPolicy: 'clean-success',
 		retrieval: {
-			maxPacketBytes: 24_576,
-			maxPacketLines: 1_000,
-			maxTotalBytesPerCandidate: 49_152,
-			maxTotalLinesPerCandidate: 2_000,
+			maxPacketBytes: PACKET_MAX_BYTES,
+			maxPacketLines: PACKET_MAX_LINES,
+			maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES,
+			maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 		},
 		execution: { maxInvocations: 2, maxTotalDurationMs: 10_000 },
 		review: { maxLogicalDispatches: 1, maxPhysicalCalls: 1, maxInputTokens: 100, maxOutputTokens: 100 },

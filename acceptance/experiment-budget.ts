@@ -2,6 +2,12 @@ import { bytesHash, fail } from './primitives.ts';
 import type {
   CanaryQualityPolicy, Dimension, DimensionAmounts, DispatchInventoryEntry, ExperimentConfiguration, RoleRecord,
 } from './experiment-types.ts';
+import {
+  CANDIDATE_MAX_BYTES,
+  CANDIDATE_MAX_LINES,
+  PACKET_MAX_BYTES,
+  PACKET_MAX_LINES,
+} from '../policy/review-input-budget.ts';
 
 export type { ExperimentConfiguration } from './experiment-types.ts';
 
@@ -144,9 +150,9 @@ export function validateCanaryQualityPolicy(policy: CanaryQualityPolicy | null |
   if (!policy || policy.schemaVersion !== '1.0.0' || policy.policyId !== 'checkpoint-evidence-v1'
     || policy.testRetryPolicy !== 'clean-success'
     || policy.additionalCandidateReviews !== 1 || policy.followUpDispatches !== 1
-    || policy.retrieval?.maxPacketBytes !== 24576 || policy.retrieval?.maxPacketLines !== 1000
-    || policy.retrieval?.maxTotalBytesPerCandidate !== 49152
-    || policy.retrieval?.maxTotalLinesPerCandidate !== 2000
+    || policy.retrieval?.maxPacketBytes !== PACKET_MAX_BYTES || policy.retrieval?.maxPacketLines !== PACKET_MAX_LINES
+    || policy.retrieval?.maxTotalBytesPerCandidate !== CANDIDATE_MAX_BYTES
+    || policy.retrieval?.maxTotalLinesPerCandidate !== CANDIDATE_MAX_LINES
     || !Number.isSafeInteger(policy.execution?.maxInvocations) || (policy.execution?.maxInvocations ?? Infinity) > 48
     || !Number.isSafeInteger(policy.execution?.maxTotalDurationMs) || (policy.execution?.maxTotalDurationMs ?? Infinity) > 1800000
     || !Number.isSafeInteger(policy.review?.maxLogicalDispatches) || (policy.review?.maxLogicalDispatches ?? Infinity) > 20

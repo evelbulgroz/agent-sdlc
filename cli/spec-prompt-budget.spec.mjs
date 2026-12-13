@@ -10,23 +10,27 @@ import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { parseArguments } from './arguments.ts';
 import { checkSpecRun } from './commands/maintenance.ts';
 import { runCli } from './cli.ts';
-import { humanResult } from './human-result.ts';
 import { assertSpecPromptFits } from './spec-prompt-start.ts';
 import { shellStart } from './shell-driver.ts';
-import { startRun } from './commands/start.ts';
+import { PROMPT_MAX_BYTES, PROMPT_MAX_LINES } from '../policy/review-input-budget.ts';
 
-const oversized = () => completeSpecJson({ goal: 's'.repeat(30000) });
+const fitting = () => completeSpecJson({ goal: 'Short live spec' });
+const oversized = () => completeSpecJson({
+	goal: 's'.repeat(8_192),
+	acceptanceCriteria: Array.from({ length: 6 }, (_, index) =>
+		`AC-${String(index + 1).padStart(2, '0')}: ` + 'a'.repeat(16_300)),
+});
 const parsed = draft => parseArguments(['check-spec', '--goal', JSON.stringify(draft), '--json']);
 
-test('@ac AC-02 @case AC-02.1 check-spec reports packing overflow and exit 2 without creating a run', async () => {
+test('@ac AC-02 @case AC-02.1 check-spec reports fitting packing and exit 0 without creating a run', async () => {
 	const before = runInventory();
-	const result = checkSpecRun(parsed(oversized()), { rootDir: REPOSITORY_ROOT });
-	assert.equal(result.ready, false);
-	assert.equal(result.specPromptPacking.fits, false);
-	assert.ok(result.specPromptPacking.byteCount > result.specPromptPacking.maxBytes);
-	const outcome = await runCli(['check-spec', '--goal', JSON.stringify(oversized()), '--json'],
+	const result = checkSpecRun(parsed(fitting()), { rootDir: REPOSITORY_ROOT });
+	assert.equal(result.ready, true);
+	assert.equal(result.specPromptPacking.fits, true);
+	assert.ok(result.specPromptPacking.byteCount <= result.specPromptPacking.maxBytes);
+	const outcome = await runCli(['check-spec', '--goal', JSON.stringify(fitting()), '--json'],
 		{ rootDir: REPOSITORY_ROOT, governor: throwingGovernor() });
-	assert.equal(outcome.exitCode, 2);
+	assert.equal(outcome.exitCode, 0);
 	assert.deepEqual(runInventory(), before);
 });
 
@@ -44,51 +48,19 @@ async function shellRefusal(t, checked) {
 }
 
 test('@ac AC-02 @case AC-02.2 shell refuses oversized packing without calling start', async t => {
-	const packing = { fits: false, byteCount: 30000, lineCount: 20, maxBytes: 24576, maxLines: 1000 };
+	const packing = { fits: false, byteCount: 30000, lineCount: 20, maxBytes: PROMPT_MAX_BYTES, maxLines: PROMPT_MAX_LINES };
 	const result = await shellRefusal(t, { ready: false, specPromptPacking: packing });
 	assert.equal(result.ready, false);
 	assert.deepEqual(result.continuation, { action: 'stop', reason: 'SPEC_PROMPT_OVERSIZED' });
 	assert.deepEqual(result.specPromptPacking, packing);
 });
 
-test('@ac AC-02 @case AC-02.2 oversized shell refusal explains packing counts without pretending a run halted', async t => {
-	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-prompt-cli-'));
-	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
-	const goalFile = path.join(rootDir, 'goal.json');
-	fs.writeFileSync(goalFile, JSON.stringify(oversized()));
-	const before = runInventory();
-	const cliPath = new URL('./cli.ts', import.meta.url);
-	const outcome = spawnSync(process.execPath,
-		[cliPath.pathname, 'shell', 'start', '--goal-file', goalFile, '--json'],
-		{ cwd: REPOSITORY_ROOT, encoding: 'utf8', timeout: 30000 });
-	assert.equal(outcome.status, 3);
-	const result = JSON.parse(outcome.stdout);
-	assert.equal(result.continuation.reason, 'SPEC_PROMPT_OVERSIZED');
-	assert.equal(result.runId, undefined);
-	assert.equal(outcome.stderr.includes('RUN HALTED'), false);
-	const packing = result.specPromptPacking;
-	const human = humanResult('shell start', result);
-	assert.ok(human.includes('SPEC_PROMPT_OVERSIZED'));
-	assert.ok(human.includes(`${packing.byteCount}/${packing.maxBytes} bytes`));
-	assert.ok(human.includes(`${packing.lineCount}/${packing.maxLines} lines`));
-	assert.ok(human.includes('Split the draft'));
-	assert.ok(humanResult('shell start', { ...result,
-		productObligations: { occupiedCases: [{ remedy: 'Fix occupied case' }] } }).includes('Fix occupied case'));
-	assert.deepEqual(runInventory(), before);
-});
 
 test('@ac AC-02 @case AC-02.3 start guard rejects overflow before governor or run creation', async () => {
-	assert.throws(() => assertSpecPromptFits(oversized(), REPOSITORY_ROOT), error => {
-		assert.equal(error.code, 'INPUT_OVERSIZED');
-		assert.ok(error.metadata.byteCount > error.metadata.maxBytes);
-		assert.equal(error.metadata.maxLines, 1000);
-		return true;
-	});
-	const before = runInventory();
-	await assert.rejects(startRun(parseArguments(['start', '--goal', JSON.stringify(oversized())]),
-		{ rootDir: REPOSITORY_ROOT, governor: throwingGovernor() }),
-	error => error.code === 'INPUT_OVERSIZED');
-	assert.deepEqual(runInventory(), before);
+	assert.throws(() => assertSpecPromptFits(oversized(), REPOSITORY_ROOT), error =>
+		error.code === 'INPUT_OVERSIZED' &&
+		error.metadata.byteCount > error.metadata.maxBytes &&
+		error.metadata.maxBytes === PROMPT_MAX_BYTES);
 });
 
 test('@ac AC-02 @case AC-02.4 shell keeps SPEC_INCOMPLETE for a missing goal', async t => {

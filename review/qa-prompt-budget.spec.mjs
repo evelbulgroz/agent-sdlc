@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPhasePrompt } from './critic-prompt.ts';
+import { PROMPT_MAX_BYTES } from '../policy/review-input-budget.ts';
 
 function prompt(caseId, source, specSummary = 'Result is visible.') {
 	return buildPhasePrompt({
@@ -13,7 +14,7 @@ function prompt(caseId, source, specSummary = 'Result is visible.') {
 for (const [caseId, source, reason] of [
 	['AC-03.1', undefined, 'excerpt-has-no-assertion'],
 	['AC-03.2', 'test("@case AC-03.2 no assertion", () => { mockClear(); });', 'excerpt-has-no-assertion'],
-	['AC-03.3', `test("@case AC-03.3 oversized", () => {\n${'c'.repeat(24577)}\nexpect(1).toBe(1);\n});`, null],
+	['AC-03.3', `test("@case AC-03.3 oversized", () => {\n${'c'.repeat(PROMPT_MAX_BYTES + 1)}\nexpect(1).toBe(1);\n});`, null],
 ]) {
 	test(`@ac AC-03 @case ${caseId} unusable callback refuses QA prompt assembly`, () => {
 		assert.throws(() => prompt(caseId, source), error => {
@@ -26,11 +27,11 @@ for (const [caseId, source, reason] of [
 }
 
 test('@ac AC-04 @case AC-04.1 callback stays reserved while an oversized summary shrinks', () => {
-	const result = prompt('AC-04.1', 'test("@case AC-04.1 result", () => {\nmockClear();\nexpect(1).toBe(1);\n});', 's'.repeat(30000));
-	assert.ok(Buffer.byteLength(result, 'utf8') <= 24576);
+	const result = prompt('AC-04.1', 'test("@case AC-04.1 result", () => {\nmockClear();\nexpect(1).toBe(1);\n});', 's'.repeat(PROMPT_MAX_BYTES + 1));
+	assert.ok(Buffer.byteLength(result, 'utf8') <= PROMPT_MAX_BYTES);
 	assert.ok(result.includes('mockClear()'));
 	assert.ok(result.includes('expect(1).toBe(1)'));
-	assert.ok([...result].filter(char => char === 's').length < 30000);
+	assert.ok([...result].filter(char => char === 's').length < PROMPT_MAX_BYTES + 1);
 });
 
 test('@ac AC-04 @case AC-04.2 reservation omits the oversized setup line whole', () => {
@@ -41,7 +42,7 @@ test('@ac AC-04 @case AC-04.2 reservation omits the oversized setup line whole',
 	fixed[2] = 'c'.repeat(9000 - Buffer.byteLength(fixed.join('\n')));
 	const source = fixed.join('\n');
 	assert.equal(Buffer.byteLength(source), 9000);
-	const result = prompt('AC-04.2', source, 's'.repeat(30000));
+	const result = prompt('AC-04.2', source, 's'.repeat(PROMPT_MAX_BYTES + 1));
 	const excerpt = result.split('### Touched Test Excerpts\n')[1].split('\n\n### Preflight')[0];
 	assert.ok(Buffer.byteLength(excerpt) <= 8192);
 	assert.equal([...excerpt].filter(char => char === 'c').length, 4);
@@ -49,13 +50,13 @@ test('@ac AC-04 @case AC-04.2 reservation omits the oversized setup line whole',
 	assert.ok(excerpt.indexOf('mockClear()') < excerpt.indexOf('expect(1).toBe(1)'));
 	assert.ok(excerpt.endsWith('});'));
 	assert.equal(result.includes('c'.repeat(64)), false);
-	assert.ok(Buffer.byteLength(result) <= 24576);
+	assert.ok(Buffer.byteLength(result) <= PROMPT_MAX_BYTES);
 });
 
 test('UTF-8 reservation preserves case order and rejects assertions that cannot fit', () => {
 	const cases = ['AC-10.2', 'AC-10.1'];
 	const result = buildPhasePrompt({
-		rootDir: process.cwd(), phase: 'qa', rubric: 'Review.', specSummary: 's'.repeat(30000),
+		rootDir: process.cwd(), phase: 'qa', rubric: 'Review.', specSummary: 's'.repeat(PROMPT_MAX_BYTES + 1),
 		acceptanceCriteria: [cases.join(' ')],
 		touchedFiles: [{ path: 'qa.spec.ts', content:
 			'test("@case AC-10.1 first", () => { expect(1).toBe(1); });\n' +
@@ -63,7 +64,7 @@ test('UTF-8 reservation preserves case order and rejects assertions that cannot 
 	});
 	const excerpts = result.split('### Touched Test Excerpts\n')[1];
 	assert.ok(excerpts.indexOf('@case AC-10.2') < excerpts.indexOf('@case AC-10.1'));
-	assert.ok(Buffer.byteLength(result) <= 24576);
+	assert.ok(Buffer.byteLength(result) <= PROMPT_MAX_BYTES);
 	assert.throws(() => prompt('AC-11.1',
 		'test("@case AC-11.1 mandatory", () => {\nexpect("' + 'é'.repeat(4500) + '").toBe("");\n});'),
 	error => error.code === 'INPUT_OVERSIZED' && error.message.includes('AC-11.1'));

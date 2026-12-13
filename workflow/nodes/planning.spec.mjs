@@ -5,6 +5,7 @@ import { assertTaskPlanHash, hashTaskPlanProjection, sha256 } from '../../policy
 import { planTaskDag } from '../../policy/task-planner.ts';
 import { policy } from '../../testing/quality-test-support.ts';
 import { readinessDraft, BASE_COMMIT_SHA } from '../../testing/task-planner-fixtures.ts';
+import { PROMPT_MAX_BYTES } from '../../policy/review-input-budget.ts';
 import { makeFixture } from '../../testing/test-support.mjs';
 import { runPlanCritic } from '../../review/critic-gate.ts';
 import {
@@ -257,7 +258,7 @@ async function freezeFixture(t, oversized, acceptResidual = false) {
 			const plan = planTaskDag({ draft, authorization });
 			fixture.store.saveTaskPlan(plan);
 			fixture.store.saveAuthorization(authorization);
-			if (oversized) draft.acceptanceCriteria = ['AC-01: ' + 's'.repeat(30000)];
+			if (oversized) draft.acceptanceCriteria = ['AC-01: ' + 's'.repeat(PROMPT_MAX_BYTES * 2)];
 			const snapshot = {
 				...initial, state: 'REVIEWING_PLAN', approvedSpecHash: 'a'.repeat(64),
 				approvedPlanPolicyHash: authorization.approvedPlanPolicyHash,

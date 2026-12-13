@@ -7,6 +7,7 @@ import { hashEvidenceBytes } from './evidence-files.ts';
 import type { CommandRegistration, EvidenceRequest } from '../policy/contracts/quality-evidence-schema.ts';
 import { CommandRegistrationSchema } from '../policy/contracts/quality-evidence-schema.ts';
 import { commandBindingHash, recordPins } from './command-evidence.ts';
+import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 export const H = 'a'.repeat(64);
 export const TREE = 'b'.repeat(40);
@@ -76,7 +77,7 @@ export async function fixture(fn: (c: EvidenceFixtureCase) => unknown, layer: Ev
 	const qualityPolicy = {
 		schemaVersion: '1.0.0', policyId: 'checkpoint-evidence-v1',
 		additionalCandidateReviews: 1, followUpDispatches: 1, testRetryPolicy: 'clean-success',
-		retrieval: { maxPacketBytes: 24576, maxPacketLines: 1000, maxTotalBytesPerCandidate: 49152, maxTotalLinesPerCandidate: 2000 },
+		retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES, maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
 		execution: { maxInvocations: 20, maxTotalDurationMs: 20000 },
 		review: { maxLogicalDispatches: 20, maxPhysicalCalls: 20, maxInputTokens: 20000, maxOutputTokens: 20000 },
 	};
