@@ -337,13 +337,9 @@ test('@ac AC-05 @case AC-05.2 unchanged implementer and excerpt defaults', () =>
 	const skill = fs.readFileSync('host/skill-templates/specification-workflow/SKILL.md', 'utf8');
 	const sizeSection = skill.slice(skill.indexOf('## Implementation file size'), skill.indexOf('## Check and hand off'));
 	assert.match(sizeSection, /24576/);
-	const taskPlans = [
-		...fs.readdirSync('docs/specs/ready').filter((name) => name.endsWith('.tasks.json')),
-	];
-	for (const name of taskPlans) {
-		const plan = JSON.parse(fs.readFileSync(`docs/specs/ready/${name}`, 'utf8'));
-		for (const task of plan.tasks ?? []) {
-			assert.equal((task.authoredPaths ?? []).includes('review/excerpt-extractor.ts'), false);
-		}
+	const plan = JSON.parse(fs.readFileSync('docs/specs/retired/03-temporary-critic-input-budget.tasks.json', 'utf8'));
+	assert.ok(plan.tasks.length > 0);
+	for (const task of plan.tasks) {
+		assert.equal(task.authoredPaths.includes('review/excerpt-extractor.ts'), false);
 	}
 });
