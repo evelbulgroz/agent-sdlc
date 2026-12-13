@@ -1,8 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { archiveCompletedLedgerRuns } from '../../persistence/ledger-archive.ts';
 import { sweepRuns } from '../../persistence/run-archive.ts';
 import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
 import { SdlcError } from '../../policy/errors.ts';
-import { sha256 } from '../../policy/contracts/primitives.ts';
+import { isTestFilePath, sha256 } from '../../policy/contracts/primitives.ts';
 import { measureSpecPrompt } from '../../review/critic-prompt.ts';
 import {
 	buildReliabilityReport,
@@ -103,18 +105,21 @@ export function checkSpecRun(
 	const specPromptPacking = completeness.complete === true && acceptanceCriteriaQuality.complete === true
 		? measureSpecPrompt(draft, rootDir, admitted?.document ? sha256(admitted.document) : undefined)
 		: undefined;
+	const oversizedImplementationFiles = scanOversizedImplementationFiles(rootDir, draft);
 	return {
 		ready:
 			completeness.complete === true &&
 			acceptanceCriteriaQuality.complete === true &&
 			taskReadiness !== null &&
 			specPromptPacking?.fits !== false &&
-			occupiedCases.length === 0,
+			occupiedCases.length === 0 &&
+			oversizedImplementationFiles.every((entry) => entry.excused),
 		completeness,
 		acceptanceCriteriaQuality,
 		taskReadiness,
 		...(specPromptPacking ? { specPromptPacking } : {}),
 		...(occupiedCases.length > 0 ? { productObligations: { occupiedCases } } : {}),
+		oversizedImplementationFiles,
 	};
 }
 
@@ -172,4 +177,73 @@ export function compareReliabilityCommand(
 	options: { rootDir: string },
 ): Record<string, unknown> {
 	return compareReliabilityRoutes(reliabilityReport(parsed, options));
+}
+
+const IMPLEMENTATION_FILE_CEILING = 24_576;
+const PATH_TOKEN = /[A-Za-z0-9._/-]/;
+
+function safeRelativePath(candidate: string): boolean {
+	if (candidate.startsWith('/') || candidate.includes('\\') || candidate.includes('\0')) return false;
+	return candidate.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+function lineExcusesPath(line: string, filePath: string): boolean {
+	if (!line.includes('at most 24576 bytes')) return false;
+	let from = 0;
+	while (from < line.length) {
+		const index = line.indexOf(filePath, from);
+		if (index < 0) return false;
+		const before = index === 0 ? '' : line.charAt(index - 1);
+		const after = line.charAt(index + filePath.length);
+		const leftOpen = before.length === 0 || !PATH_TOKEN.test(before);
+		const rightOpen = after.length === 0 || !PATH_TOKEN.test(after);
+		if (leftOpen && rightOpen) return true;
+		from = index + 1;
+	}
+	return false;
+}
+
+function readSurfaceStat(rootDir: string, surface: string): fs.Stats | null {
+	let current = path.resolve(rootDir);
+	const segments = surface.split('/');
+	for (const [index, segment] of segments.entries()) {
+		current = path.join(current, segment);
+		const relative = path.relative(path.resolve(rootDir), current);
+		if (relative.length === 0 || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(current);
+		} catch {
+			return null;
+		}
+		if (stat.isSymbolicLink()) return null;
+		if (index < segments.length - 1) {
+			if (!stat.isDirectory()) return null;
+			continue;
+		}
+		return stat;
+	}
+	return null;
+}
+
+function scanOversizedImplementationFiles(
+	rootDir: string,
+	draft: { touchedSurfaces: readonly string[]; acceptanceCriteria: readonly string[] },
+): Array<{ path: string; bytes: number; excused: boolean }> {
+	const entries: Array<{ path: string; bytes: number; excused: boolean }> = [];
+	for (const surface of draft.touchedSurfaces) {
+		if (!safeRelativePath(surface) || isTestFilePath(surface)) continue;
+		const absolute = path.resolve(rootDir, surface);
+		const relative = path.relative(rootDir, absolute);
+		if (relative.length === 0 || relative.startsWith('..') || path.isAbsolute(relative)) continue;
+		const stat = readSurfaceStat(rootDir, surface);
+		if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.size <= IMPLEMENTATION_FILE_CEILING) continue;
+		entries.push({
+			path: surface,
+			bytes: stat.size,
+			excused: draft.acceptanceCriteria.some((line) => lineExcusesPath(line, surface)),
+		});
+	}
+	entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+	return entries;
 }

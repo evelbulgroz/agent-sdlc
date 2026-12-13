@@ -63,7 +63,7 @@ export function excerptObligatedCases({
 	return { text, missingCaseIds: [] };
 }
 
-function fitCallback(text: string, caseId: string, budget: number): string {
+export function fitCallback(text: string, caseId: string, budget: number): string {
 	if (Buffer.byteLength(text, 'utf8') <= budget) return text;
 	const lines = text.split('\n');
 	const kept = new Set<number>();

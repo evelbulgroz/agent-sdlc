@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "reserve-implementation-file",
+      "kind": "vertical",
+      "goal": "Reserve a fitting implementation file in the quality packet before trimming case excerpts to the leftover bytes.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "reserve-implementation-file",
+      "sliceId": "reserve-implementation-file",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/quality-evidence-packing.ts",
+        "review/quality-evidence-packing.spec.mjs",
+        "review/obligation-case-excerpt.ts"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "An implementation file that does not fit yields insufficient_evidence, an empty file list, and a reason that names the path, its byte length, and the bytes still unused.",
+        "timeout": "Building the initial packet does not call retrieveQualitySource or a model.",
+        "empty": "A checkpoint with no obligations or no passing receipt stays insufficient_evidence with empty files.",
+        "boundary": "A missing or symlinked implementation path stays Case source is unavailable. A case file used as its own implementation path stays excerpted. A two-case excerpt keeps the second case title and assertion before the first case receives a setup line. byteCount of a complete packet stays at most 24576."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

@@ -1,8 +1,9 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { readEvidenceFile } from '../host/evidence-files.ts';
 import type { EvidenceCompletion } from '../host/evidence-types.ts';
 import type { EvidenceObligation, QualityPolicy } from '../policy/contracts/quality-schema.ts';
-import { excerptObligatedCases } from './obligation-case-excerpt.ts';
+import { excerptObligatedCases, fitCallback } from './obligation-case-excerpt.ts';
 
 const CASE_SOURCE_READ_BYTES = 1_048_576;
 
@@ -113,60 +114,43 @@ export function packQualityEvidencePacket({
 	const implementationPaths = [...new Set(obligations.flatMap((obligation) =>
 		obligation.implementationPaths,
 	))].sort();
-	const sourcePaths = [
-		...casePaths,
-		...implementationPaths.filter((file) => !caseIdsByPath.has(file)),
-	];
-	const files: Array<{ path: string; content: string }> = [];
+	const reserved: Array<{ path: string; content: string }> = [];
 	let sourceBytes = 0;
 	let sourceLines = 0;
-	for (const sourcePath of sourcePaths) {
-		const absolutePath = path.resolve(worktreeDir, sourcePath);
-		const relative = path.relative(worktreeDir, absolutePath);
-		if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-			return insufficient('A declared case path escaped the candidate worktree');
-		}
-		const caseIds = caseIdsByPath.get(sourcePath);
-		const excerptIds = caseIds && caseIds.length > 0 ? caseIds : null;
-		let content: string;
-		try {
-			content = excerptIds
-				? excerptCaseSource(worktreeDir, sourcePath, excerptIds, policy.retrieval.maxPacketBytes - sourceBytes)
-				: readEvidenceFile(path.resolve(worktreeDir), sourcePath,
-					policy.retrieval.maxPacketBytes - sourceBytes).toString('utf8');
-		} catch (error: unknown) {
-			return insufficient(sourceFailure(error, sourcePath));
-		}
-		sourceBytes += Buffer.byteLength(content, 'utf8');
-		sourceLines += content.split('\n').length;
-		if (
-			sourceBytes > policy.retrieval.maxPacketBytes ||
-			sourceLines > policy.retrieval.maxPacketLines
-		) {
-			return insufficient(excerptIds
-				? `Obligated cases in ${sourcePath} exceed the bounded initial evidence packet`
-				: 'Case sources exceed the bounded initial evidence packet');
-		}
-		files.push({ path: sourcePath, content });
+	for (const sourcePath of implementationPaths) {
+		if (caseIdsByPath.has(sourcePath)) continue;
+		const loaded = readReservedImplementation(
+			worktreeDir, sourcePath, policy.retrieval.maxPacketBytes - sourceBytes,
+		);
+		if (!loaded.ok) return insufficient(loaded.reason);
+		reserved.push({ path: sourcePath, content: loaded.content });
+		sourceBytes += Buffer.byteLength(loaded.content, 'utf8');
+		sourceLines += loaded.content.split('\n').length;
 	}
-	// Each source file appears once; cases and implementation paths reference it by path.
-	const packet = {
-		sources: Object.fromEntries(files.map((file) => [file.path, file.content])),
-		checkpointEvidence: obligations.map((obligation) => ({
-			obligationId: obligation.obligationId,
-			criterionId: obligation.criterionId,
-			caseId: obligation.caseId,
-			owner: obligation.owner,
-			observableOutcome: obligation.observableOutcome,
-			setupAction: obligation.setupAction,
-			expectedResult: obligation.expectedResult,
-			layer: obligation.layer,
-			requiredCapabilities: obligation.requiredCapabilities,
-			executedCases: obligation.testCases.map((testCase) => ({ ...testCase })),
-		})),
-		implementationPaths,
-		receipts: normalizedReceipts,
-	};
+	const caseContents: string[] = [];
+	for (const sourcePath of casePaths) {
+		const caseIds = caseIdsByPath.get(sourcePath) ?? [];
+		const loaded = caseIds.length > 0
+			? packCaseExcerpt({
+				worktreeDir, sourcePath, caseIds, obligations, implementationPaths,
+				receipts: normalizedReceipts, reserved,
+				priorPaths: casePaths.slice(0, caseContents.length),
+				priorContents: caseContents,
+				maxBytes: policy.retrieval.maxPacketBytes,
+				maxLines: policy.retrieval.maxPacketLines,
+			})
+			: readContainedSource(worktreeDir, sourcePath, policy.retrieval.maxPacketBytes - sourceBytes);
+		if (!loaded.ok) return insufficient(loaded.reason);
+		caseContents.push(loaded.content);
+		sourceBytes += Buffer.byteLength(loaded.content, 'utf8');
+		sourceLines += loaded.content.split('\n').length;
+	}
+	// Case excerpts stay ahead of reserved implementation files. sources keeps that order.
+	const files = [
+		...casePaths.map((sourcePath, index) => ({ path: sourcePath, content: caseContents[index] ?? '' })),
+		...reserved,
+	];
+	const packet = buildEvidencePacket(files, obligations, implementationPaths, normalizedReceipts);
 	const text = JSON.stringify(packet);
 	const byteCount = Buffer.byteLength(text, 'utf8');
 	const lineCount = sourceLines + text.split('\n').length;
@@ -192,6 +176,185 @@ export function packQualityEvidencePacket({
 			lineCount: sourceLines,
 		});
 	}
+}
+
+type LoadedSource = { ok: true; content: string } | { ok: false; reason: string };
+
+function implementationByteLength(worktreeDir: string, sourcePath: string): number | null {
+	if (!sourcePath || sourcePath.includes('\\') || sourcePath.includes('\0') || path.isAbsolute(sourcePath)) return null;
+	const segments = sourcePath.split('/');
+	if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) return null;
+	let current = path.resolve(worktreeDir);
+	for (const [index, segment] of segments.entries()) {
+		current = path.join(current, segment);
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(current);
+		} catch {
+			return null;
+		}
+		if (stat.isSymbolicLink()) return null;
+		if (index === segments.length - 1) return stat.isFile() ? stat.size : null;
+		if (!stat.isDirectory()) return null;
+	}
+	return null;
+}
+
+function readReservedImplementation(worktreeDir: string, sourcePath: string, maxBytes: number): LoadedSource {
+	const size = implementationByteLength(worktreeDir, sourcePath);
+	if (size !== null && size > maxBytes) {
+		return { ok: false, reason: `Implementation source exceeds the packet: ${sourcePath} is ${size} bytes and ${maxBytes} bytes remain` };
+	}
+	try {
+		const content = readEvidenceFile(path.resolve(worktreeDir), sourcePath, Math.max(size ?? maxBytes, 1)).toString('utf8');
+		const raw = Buffer.byteLength(content, 'utf8');
+		if (raw > maxBytes) {
+			return { ok: false, reason: `Implementation source exceeds the packet: ${sourcePath} is ${raw} bytes and ${maxBytes} bytes remain` };
+		}
+		return { ok: true, content };
+	} catch (error: unknown) {
+		return { ok: false, reason: sourceFailure(error, sourcePath) };
+	}
+}
+
+function readContainedSource(worktreeDir: string, sourcePath: string, maxBytes: number): LoadedSource {
+	try {
+		return { ok: true, content: readEvidenceFile(path.resolve(worktreeDir), sourcePath, maxBytes).toString('utf8') };
+	} catch (error: unknown) {
+		return { ok: false, reason: sourceFailure(error, sourcePath) };
+	}
+}
+
+function buildEvidencePacket<TReceipt>(
+	files: readonly { path: string; content: string }[],
+	obligations: readonly EvidenceObligation[],
+	implementationPaths: readonly string[],
+	receipts: readonly TReceipt[],
+) {
+	return {
+		sources: Object.fromEntries(files.map((file) => [file.path, file.content])),
+		checkpointEvidence: obligations.map((obligation) => ({
+			obligationId: obligation.obligationId,
+			criterionId: obligation.criterionId,
+			caseId: obligation.caseId,
+			owner: obligation.owner,
+			observableOutcome: obligation.observableOutcome,
+			setupAction: obligation.setupAction,
+			expectedResult: obligation.expectedResult,
+			layer: obligation.layer,
+			requiredCapabilities: obligation.requiredCapabilities,
+			executedCases: obligation.testCases.map((testCase) => ({ ...testCase })),
+		})),
+		implementationPaths,
+		receipts,
+	};
+}
+
+function packetWithinCeiling<TReceipt>(
+	contents: readonly string[],
+	paths: readonly string[],
+	obligations: readonly EvidenceObligation[],
+	implementationPaths: readonly string[],
+	receipts: readonly TReceipt[],
+	maxBytes: number,
+	maxLines: number,
+): boolean {
+	const sourceBytes = contents.reduce((sum, content) => sum + Buffer.byteLength(content, 'utf8'), 0);
+	if (sourceBytes > maxBytes) return false;
+	const files = paths.map((filePath, index) => ({ path: filePath, content: contents[index] ?? '' }));
+	const text = JSON.stringify(buildEvidencePacket(files, obligations, implementationPaths, receipts));
+	const lineCount = contents.reduce((sum, content) => sum + content.split('\n').length, 0) + text.split('\n').length;
+	return Buffer.byteLength(text, 'utf8') <= maxBytes && lineCount <= maxLines;
+}
+
+function packCaseExcerpt<TReceipt>({
+	worktreeDir, sourcePath, caseIds, obligations, implementationPaths, receipts, reserved,
+	priorPaths, priorContents, maxBytes, maxLines,
+}: {
+	worktreeDir: string;
+	sourcePath: string;
+	caseIds: readonly string[];
+	obligations: readonly EvidenceObligation[];
+	implementationPaths: readonly string[];
+	receipts: readonly TReceipt[];
+	reserved: readonly { path: string; content: string }[];
+	priorPaths: readonly string[];
+	priorContents: readonly string[];
+	maxBytes: number;
+	maxLines: number;
+}): LoadedSource {
+	let full: string;
+	try {
+		full = excerptCaseSource(worktreeDir, sourcePath, caseIds, CASE_SOURCE_READ_BYTES);
+	} catch (error: unknown) {
+		return { ok: false, reason: sourceFailure(error, sourcePath) };
+	}
+	const implContents = reserved.map((file) => file.content);
+	const fits = (caseContent: string): boolean => packetWithinCeiling(
+		[...priorContents, caseContent, ...implContents],
+		[...priorPaths, sourcePath, ...reserved.map((file) => file.path)],
+		obligations, implementationPaths, receipts, maxBytes, maxLines,
+	);
+	if (fits(full)) return { ok: true, content: full };
+	const pieces: Array<{ caseId: string; text: string; minimum: string }> = [];
+	for (const caseId of caseIds) {
+		let text: string;
+		try {
+			text = excerptCaseSource(worktreeDir, sourcePath, [caseId], CASE_SOURCE_READ_BYTES);
+		} catch (error: unknown) {
+			return { ok: false, reason: sourceFailure(error, sourcePath) };
+		}
+		let minimum: string;
+		try {
+			minimum = fitCallback(text, caseId, Buffer.byteLength(requiredLines(text, caseId), 'utf8'));
+		} catch (error: unknown) {
+			return { ok: false, reason: sourceFailure(error, sourcePath) };
+		}
+		pieces.push({ caseId, text, minimum });
+	}
+	const rendered = pieces.map((piece) => piece.minimum);
+	if (!fits(rendered.join('\n'))) {
+		const accepted: string[] = [];
+		for (const piece of pieces) {
+			accepted.push(piece.minimum);
+			if (!fits(accepted.join('\n'))) {
+				return { ok: false, reason: `Obligated assertions exceed the packet remainder: ${piece.caseId} in ${sourcePath}` };
+			}
+		}
+		const caseId = pieces[0]?.caseId ?? caseIds[0] ?? sourcePath;
+		return { ok: false, reason: `Obligated assertions exceed the packet remainder: ${caseId} in ${sourcePath}` };
+	}
+	for (const [index, piece] of pieces.entries()) {
+		let best = piece.minimum;
+		let low = Buffer.byteLength(piece.minimum, 'utf8');
+		let high = Buffer.byteLength(piece.text, 'utf8');
+		while (low <= high) {
+			const mid = Math.floor((low + high) / 2);
+			let candidate: string;
+			try {
+				candidate = fitCallback(piece.text, piece.caseId, mid);
+			} catch {
+				low = mid + 1;
+				continue;
+			}
+			rendered[index] = candidate;
+			if (fits(rendered.join('\n'))) {
+				best = candidate;
+				low = mid + 1;
+			} else {
+				high = mid - 1;
+			}
+		}
+		rendered[index] = best;
+	}
+	return { ok: true, content: rendered.join('\n') };
+}
+
+function requiredLines(text: string, caseId: string): string {
+	const lines = text.split('\n').filter((line) => {
+		return (line.includes('@case') && line.includes(caseId)) || line.includes('expect(') || line.includes('assert');
+	});
+	return lines.join('\n');
 }
 
 function sourceFailure(error: unknown, sourcePath: string): string {

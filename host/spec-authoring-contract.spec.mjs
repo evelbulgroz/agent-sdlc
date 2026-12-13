@@ -8,5 +8,10 @@ test('@ac AC-04 @case AC-04.1 host authoring contract points at engine packing a
 	assert.ok(text.includes('check-spec'));
 	assert.match(text, /split.*before `shell start`/);
 	assert.match(text, /does not restate the byte count/);
-	assert.equal(text.includes('24576'), false);
+	const packingAt = text.indexOf('does not restate the byte count');
+	const packingStart = text.lastIndexOf('\n\n', packingAt);
+	assert.equal(text.slice(packingStart + 2, packingAt).includes('24576'), false);
+	const sizeSection = text.slice(text.indexOf('## Implementation file size'), text.indexOf('## Check and hand off'));
+	assert.equal(sizeSection.includes('24576'), true);
+	assert.equal(text.replace(sizeSection, '').includes('24576'), false);
 });

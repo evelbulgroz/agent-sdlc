@@ -162,6 +162,10 @@ closed to the keys above, plus optional `capabilities`.
 - `obligationId`, `ownerTaskId`, `profileId`, and `caseKey` match
   `^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$`.
 
+## Implementation file size
+
+a non-test implementation path longer than 24576 bytes cannot be reserved whole, and the first slice splits it until that path is at most 24576 bytes before the behavior change. a non-test implementation path longer than 20480 bytes and at most 24576 bytes is recorded with its byte length in Assumptions, and that spec does not split the file. `check-spec` does not measure a test file, and a test file is a path `isTestFilePath` accepts.
+
 ## Check and hand off
 
 Check ingest without creating a run. Pass a sibling flag when

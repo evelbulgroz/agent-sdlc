@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { excerptObligatedCases } from './obligation-case-excerpt.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
 
 const obligation = {
@@ -183,6 +184,244 @@ test('checkpoint packet rejects source paths traversing a symlinked parent direc
 	assert.equal(packet.status, 'insufficient_evidence');
 	assert.equal(packet.text, '');
 	assert.deepEqual(packet.files, []);
+});
+
+function packetObligations(caseIds, implPath, casePath) {
+	return caseIds.map((caseId, index) => ({
+		...obligation,
+		obligationId: `obligation-${index + 1}`,
+		caseId,
+		implementationPaths: Array.isArray(implPath) ? implPath : [implPath],
+		testCases: [{ file: casePath, caseKey: `case-${index + 1}` }],
+	}));
+}
+
+function packetReceipt(caseIds, casePath) {
+	const base = completion();
+	return {
+		receiptHash: 'b'.repeat(64),
+		completion: {
+			...base,
+			receipt: {
+				...base.receipt,
+				dischargedObligationIds: caseIds.map((_caseId, index) => `obligation-${index + 1}`),
+			},
+			report: {
+				cases: caseIds.map((_caseId, index) => ({
+					...base.report.cases[0],
+					file: casePath,
+					caseKey: `case-${index + 1}`,
+					obligationIds: [`obligation-${index + 1}`],
+				})),
+			},
+		},
+	};
+}
+
+function writePacketTree(root, files) {
+	for (const [filePath, content] of Object.entries(files)) {
+		const absolute = path.join(root, filePath);
+		fs.mkdirSync(path.dirname(absolute), { recursive: true });
+		fs.writeFileSync(absolute, content);
+	}
+}
+
+function packTree(files, caseIds, implPath, casePath) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-packet-reserve-'));
+	writePacketTree(root, files);
+	const packet = packQualityEvidencePacket({
+		worktreeDir: root,
+		obligations: packetObligations(caseIds, implPath, casePath),
+		receipts: [packetReceipt(caseIds, casePath)],
+		policy,
+	});
+	fs.rmSync(root, { recursive: true, force: true });
+	return packet;
+}
+
+function twoCaseSource(pad) {
+	return [
+		"test('first @case AC-07.1', () => {",
+		`const setup = 'setup-padding${'a'.repeat(pad)}';`,
+		'expect(1).toBe(1);',
+		'});',
+		"test('second @case AC-07.2', () => {",
+		'expect(2).toBe(2);',
+		'});',
+		'',
+	].join('\n');
+}
+
+function untrimmedBytes(source) {
+	return Buffer.byteLength(excerptObligatedCases({
+		filePath: 'review/page.spec.mjs', source, caseIds: ['AC-07.1', 'AC-07.2'], maxBytes: 1_000_000,
+	}).text, 'utf8');
+}
+
+test('@ac AC-01 @case AC-01.1 a reserved implementation file leaves both case assertions ahead of setup lines', () => {
+	const emptyPad = untrimmedBytes(twoCaseSource(0));
+	const source = twoCaseSource(4388 - emptyPad);
+	assert.equal(untrimmedBytes(source), 4388);
+	const impl = 'a'.repeat(22265);
+	const packet = packTree({
+		'review/page.tsx': impl,
+		'review/page.spec.mjs': source,
+	}, ['AC-07.1', 'AC-07.2'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'complete', packet.reason ?? '');
+	assert.ok(packet.byteCount <= 24576);
+	assert.equal(packet.files.find((file) => file.path === 'review/page.tsx').content, impl);
+	const excerpt = packet.files.find((file) => file.path === 'review/page.spec.mjs').content;
+	assert.ok(Buffer.byteLength(excerpt, 'utf8') < 2311);
+	assert.match(excerpt, /@case AC-07\.1/);
+	assert.match(excerpt, /@case AC-07\.2/);
+	assert.match(excerpt, /expect\(1\)\.toBe\(1\)/);
+	assert.match(excerpt, /expect\(2\)\.toBe\(2\)/);
+	assert.equal(excerpt.includes('setup-padding'), false);
+});
+
+test('@ac AC-01 @case AC-01.2 a case excerpt keeps its setup line when both counters have room', () => {
+	const source = "test('keeps @case AC-01.2', () => {\nconst setup = 'keep-setup';\nexpect(1).toBe(1);\n});\n";
+	const packet = packTree({
+		'review/page.tsx': 'export const n = 1;\n',
+		'review/page.spec.mjs': source,
+	}, ['AC-01.2'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'complete', packet.reason ?? '');
+	assert.match(packet.files.find((file) => file.path.endsWith('.spec.mjs')).content, /const setup = 'keep-setup';/);
+});
+
+test('@ac AC-02 @case AC-02.1 an implementation file larger than the packet names the full ceiling', () => {
+	const packet = packTree({
+		'review/page.tsx': 'a'.repeat(24577),
+		'review/page.spec.mjs': citedSpec,
+	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'insufficient_evidence');
+	assert.equal(packet.text, '');
+	assert.deepEqual(packet.files, []);
+	assert.equal(packet.reason, 'Implementation source exceeds the packet: review/page.tsx is 24577 bytes and 24576 bytes remain');
+	assert.equal(packet.reason.includes('unavailable'), false);
+});
+
+test('@ac AC-02 @case AC-02.2 the first implementation file that does not fit stops the reservation', () => {
+	const packet = packTree({
+		'review/a.ts': 'a'.repeat(20000),
+		'review/b.ts': 'b'.repeat(10000),
+		'review/z.ts': 'z'.repeat(1000),
+		'review/page.spec.mjs': citedSpec,
+	}, ['AC-01.1'], ['review/a.ts', 'review/b.ts', 'review/z.ts'], 'review/page.spec.mjs');
+	assert.equal(packet.reason, 'Implementation source exceeds the packet: review/b.ts is 10000 bytes and 4576 bytes remain');
+	assert.equal(packet.text, '');
+	assert.deepEqual(packet.files, []);
+});
+
+test('@ac AC-03 a missing implementation file stays unavailable', () => {
+	const packet = packTree({
+		'review/page.spec.mjs': citedSpec,
+	}, ['AC-01.1'], 'review/missing.ts', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'insufficient_evidence');
+	assert.equal(packet.reason, 'Case source is unavailable: review/missing.ts');
+});
+
+test('an escaped implementation path stays unavailable', () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-packet-escape-'));
+	try {
+		writePacketTree(root, { 'review/page.spec.mjs': citedSpec });
+		const packet = packQualityEvidencePacket({
+			worktreeDir: root,
+			obligations: packetObligations(['AC-01.1'], '../outside.ts', 'review/page.spec.mjs'),
+			receipts: [packetReceipt(['AC-01.1'], 'review/page.spec.mjs')],
+			policy,
+		});
+		assert.equal(packet.status, 'insufficient_evidence');
+		assert.equal(packet.reason, 'Case source is unavailable: ../outside.ts');
+		assert.equal(packet.text, '');
+		assert.deepEqual(packet.files, []);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('an oversized file behind a symlinked parent stays unavailable', () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-packet-link-'));
+	try {
+		const outside = path.join(root, 'outside');
+		const candidate = path.join(root, 'candidate');
+		fs.mkdirSync(outside);
+		fs.mkdirSync(candidate);
+		fs.writeFileSync(path.join(outside, 'page.tsx'), 'a'.repeat(24577));
+		fs.symlinkSync(outside, path.join(candidate, 'review'));
+		const packet = packQualityEvidencePacket({
+			worktreeDir: candidate,
+			obligations: packetObligations(['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs'),
+			receipts: [packetReceipt(['AC-01.1'], 'review/page.spec.mjs')],
+			policy,
+		});
+		assert.equal(packet.status, 'insufficient_evidence');
+		assert.equal(packet.reason, 'Case source is unavailable: review/page.tsx');
+		assert.equal(packet.text, '');
+		assert.deepEqual(packet.files, []);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('@ac AC-04 @case AC-04.1 title and assertion lines longer than the source remainder fail closed', () => {
+	const source = `test('long @case AC-01.1', () => {\nexpect(1).toBe('${'a'.repeat(80)}');\n});\n`;
+	const packet = packTree({
+		'review/page.tsx': 'a'.repeat(24500),
+		'review/page.spec.mjs': source,
+	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'insufficient_evidence');
+	assert.deepEqual(packet.files, []);
+	assert.equal(packet.reason, 'Obligated assertions exceed the packet remainder: AC-01.1 in review/page.spec.mjs');
+	assert.equal(packet.reason.includes('unavailable'), false);
+});
+
+test('@ac AC-04 @case AC-04.2 assertions that fit the source remainder still fail when the serialized packet does not', () => {
+	const probe = packTree({
+		'review/page.tsx': 'a',
+		'review/page.spec.mjs': "test('probe @case AC-01.1', () => {\nexpect(1).toBe(1);\n});\n",
+	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(probe.status, 'complete', probe.reason ?? '');
+	const parsed = JSON.parse(probe.text);
+	for (const key of Object.keys(parsed.sources)) parsed.sources[key] = '';
+	const envelope = Buffer.byteLength(JSON.stringify(parsed), 'utf8');
+	assert.ok(envelope < 2311);
+	const room = 24576 - envelope - 22265;
+	const assertion = `expect(1).toBe(1);${'a'.repeat(room)}`;
+	assert.ok(Buffer.byteLength(assertion, 'utf8') <= 2311);
+	assert.ok(envelope + 22265 + Buffer.byteLength(assertion, 'utf8') > 24576);
+	const source = `test('wide @case AC-01.1', () => {\n${assertion}\n});\n`;
+	const excerpt = excerptObligatedCases({
+		filePath: 'review/page.spec.mjs', source, caseIds: ['AC-01.1'], maxBytes: 1_000_000,
+	}).text;
+	assert.ok(Buffer.byteLength(excerpt, 'utf8') <= 2311);
+	const packet = packTree({
+		'review/page.tsx': 'a'.repeat(22265),
+		'review/page.spec.mjs': source,
+	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	assert.equal(packet.status, 'insufficient_evidence');
+	assert.deepEqual(packet.files, []);
+	assert.equal(packet.reason, 'Obligated assertions exceed the packet remainder: AC-01.1 in review/page.spec.mjs');
+});
+
+function newlineCount(filePath) {
+	const data = fs.readFileSync(filePath);
+	let lines = 0;
+	for (const byte of data) if (byte === 10) lines += 1;
+	return { lines, bytes: data.length };
+}
+
+test('@ac AC-05 the packer and the excerpt helper stay inside the navigability budget', () => {
+	for (const name of [
+		'review/quality-evidence-packing.ts',
+		'review/quality-evidence-packing.spec.mjs',
+		'review/obligation-case-excerpt.ts',
+	]) {
+		const measured = newlineCount(name);
+		assert.ok(measured.lines <= 500 && measured.bytes <= 20480, `${name} ${measured.lines} lines ${measured.bytes} bytes`);
+	}
+	const primitives = fs.readFileSync('policy/contracts/quality-primitives.ts', 'utf8');
+	assert.match(primitives, /maxPacketBytes:\s*z\.literal\(24_576\)/);
 });
 
 test('checkpoint packet rejects missing, failed, or non-discharging receipt evidence', () => {

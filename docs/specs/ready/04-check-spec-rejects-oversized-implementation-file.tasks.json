@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "oversized-implementation-file",
+      "kind": "vertical",
+      "goal": "Teach the specifier skill and check-spec the 24576-byte implementation-file rule.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "check-spec-file-size",
+      "sliceId": "oversized-implementation-file",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/commands/maintenance.ts",
+        "cli/commands/check-spec.spec.mjs"
+      ],
+      "pathPrefixes": ["cli"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A touched non-test file of 24577 bytes leaves ready false, exit 2, and excused false.",
+        "timeout": "The size scan reads the local file and does not call a model or the network.",
+        "empty": "A directory bullet and a missing path produce an empty oversizedImplementationFiles array.",
+        "boundary": "A test file, a file of 24576 bytes, and a file of 20481 bytes are not oversized. The phrase excuses a file only on the same criterion line as the whole path token. pkg/page.tsx.backup does not excuse pkg/page.tsx."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "specifier-skill-file-size",
+      "sliceId": "oversized-implementation-file",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/skill-templates/specification-workflow/SKILL.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": ["check-spec-file-size"],
+      "deliveryLayers": ["documentation"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "The skill does not tell the author to split a file of 20481 through 24576 bytes inside the behavior spec.",
+        "timeout": "The skill spec reads the local markdown file and does not call a model.",
+        "empty": "A skill file that lacks any of the three sentences fails the AC-03 assertion.",
+        "boundary": "The skill names isTestFilePath and does not tell check-spec to measure test files."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
