@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation. This host profile declares no productEvidence, so this goal has no obligations file.
+Status: retired 2026-12-13 (implemented on `df1efb5`). This file is no longer a `check-spec` goal. This host profile declares no productEvidence, so this goal has no obligations file.
 
 ## Goal
 
@@ -8,7 +8,7 @@ The default specifier skill tells an author what to do with a large implementati
 
 ## Non-goals
 
-- Do not change `packQualityEvidencePacket`. That behavior is `docs/specs/ready/03-quality-packet-reserves-implementation-file.md`.
+- Do not change `packQualityEvidencePacket`. That behavior is `docs/specs/retired/03-quality-packet-reserves-implementation-file.md`.
 - Do not make `check-spec` fail a file for the 20480-byte navigability ceiling.
 - Do not walk a touched directory, follow a symlink, or measure a missing path.
 - Do not edit the fitness-app copy of the specifier skill.
