@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "final-citation",
+      "kind": "vertical",
+      "goal": "Cite each accepted slice packet by checkpoint id and packet hash in the final critic testOutput, and do not append the stored compacted text.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "cite-slice-packets",
+      "sliceId": "final-citation",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/final-packet-sources.ts",
+        "review/final-packet-sources.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "Appending the stored compacted text after a fitting citation makes buildPhasePrompt throw INPUT_OVERSIZED.",
+        "timeout": "qaCriticTestOutput and the citation prompt test do not call a model.",
+        "empty": "A final checkpoint with no covered records returns the compacted final packet and has no Accepted slice evidence line.",
+        "boundary": "Change only the final-checkpoint branch of qaCriticTestOutput. Each covered block is one line of checkpoint id and packet hash. Do not write compactedText into that string. Do not edit review/qa-checkpoint.ts, review/critic-prompt.ts, review/quality-evidence-packing.ts, review/qa-slice-scope.ts, persistence/quality-records.ts, or policy/review-input-budget.ts. Keep the existing AC-01.2 through AC-01.6 titles and their inline-source assertions. Title the new slice-checkpoint test @case AC-01.7 and the new follow-up test @case AC-01.8. The AC-01.1 fixture accepts one closure for slice-one and one closure for slice-two, and each closure's binding checkpoint id equals that record."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
