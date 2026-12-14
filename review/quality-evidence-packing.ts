@@ -4,6 +4,7 @@ import { readEvidenceFile } from '../host/evidence-files.ts';
 import type { EvidenceCompletion } from '../host/evidence-types.ts';
 import type { EvidenceObligation, QualityPolicy } from '../policy/contracts/quality-schema.ts';
 import { excerptObligatedCases, fitCallback } from './obligation-case-excerpt.ts';
+import { promptPacketText } from './qa-slice-scope.ts';
 
 const CASE_SOURCE_READ_BYTES = 1_048_576;
 
@@ -12,6 +13,8 @@ export interface QualityEvidencePacketInput {
 	obligations: readonly EvidenceObligation[];
 	receipts: readonly { receiptHash: string; completion: EvidenceCompletion | null }[];
 	policy: QualityPolicy;
+	checkpointKind?: string;
+	omitSourcePaths?: readonly string[];
 }
 
 export interface QualityEvidencePacket {
@@ -23,22 +26,7 @@ export interface QualityEvidencePacket {
 	lineCount: number;
 }
 
-export function packQualityEvidencePacket({
-	worktreeDir,
-	obligations,
-	receipts,
-	policy,
-}: QualityEvidencePacketInput): QualityEvidencePacket {
-	if (obligations.length === 0 || receipts.length === 0) {
-		return Object.freeze({
-			status: 'insufficient_evidence',
-			reason: 'The checkpoint has no scoped obligations or execution receipts',
-			text: '',
-			files: Object.freeze([]),
-			byteCount: 0,
-			lineCount: 0,
-		});
-	}
+export function checkpointReceiptRecords(receipts: QualityEvidencePacketInput['receipts']) {
 	const receiptEvidence = receipts.map(({ receiptHash, completion }) => {
 		if (
 			!completion ||
@@ -65,7 +53,30 @@ export function packQualityEvidencePacket({
 			})),
 		};
 	});
-	if (receiptEvidence.some((evidence) => evidence === null)) {
+	if (receiptEvidence.some((evidence) => evidence === null)) return null;
+	return receiptEvidence.filter((item) => item !== null);
+}
+
+export function packQualityEvidencePacket({
+	worktreeDir,
+	obligations,
+	receipts,
+	policy,
+	checkpointKind = 'slice',
+	omitSourcePaths = [],
+}: QualityEvidencePacketInput): QualityEvidencePacket {
+	if (obligations.length === 0 || receipts.length === 0) {
+		return Object.freeze({
+			status: 'insufficient_evidence',
+			reason: 'The checkpoint has no scoped obligations or execution receipts',
+			text: '',
+			files: Object.freeze([]),
+			byteCount: 0,
+			lineCount: 0,
+		});
+	}
+	const normalizedReceipts = checkpointReceiptRecords(receipts);
+	if (!normalizedReceipts) {
 		return Object.freeze({
 			status: 'insufficient_evidence',
 			reason: 'A checkpoint receipt is missing, invalidated, or incomplete',
@@ -75,7 +86,7 @@ export function packQualityEvidencePacket({
 			lineCount: 0,
 		});
 	}
-	const normalizedReceipts = receiptEvidence.filter((item) => item !== null);
+	const omit = new Set(omitSourcePaths);
 	for (const obligation of obligations) {
 		const discharged = normalizedReceipts.some((receipt) =>
 			receipt.dischargedObligationIds.includes(obligation.obligationId) &&
@@ -118,7 +129,7 @@ export function packQualityEvidencePacket({
 	let sourceBytes = 0;
 	let sourceLines = 0;
 	for (const sourcePath of implementationPaths) {
-		if (caseIdsByPath.has(sourcePath)) continue;
+		if (caseIdsByPath.has(sourcePath) || omit.has(sourcePath)) continue;
 		const loaded = readReservedImplementation(
 			worktreeDir, sourcePath, policy.retrieval.maxPacketBytes - sourceBytes,
 		);
@@ -127,32 +138,30 @@ export function packQualityEvidencePacket({
 		sourceBytes += Buffer.byteLength(loaded.content, 'utf8');
 		sourceLines += loaded.content.split('\n').length;
 	}
-	const caseContents: string[] = [];
+	const packedCases: Array<{ path: string; content: string }> = [];
 	for (const sourcePath of casePaths) {
+		if (omit.has(sourcePath)) continue;
 		const caseIds = caseIdsByPath.get(sourcePath) ?? [];
 		const loaded = caseIds.length > 0
 			? packCaseExcerpt({
 				worktreeDir, sourcePath, caseIds, obligations, implementationPaths,
-				receipts: normalizedReceipts, reserved,
-				priorPaths: casePaths.slice(0, caseContents.length),
-				priorContents: caseContents,
+				receipts: normalizedReceipts, reserved, checkpointKind,
+				priorPaths: packedCases.map((file) => file.path),
+				priorContents: packedCases.map((file) => file.content),
 				maxBytes: policy.retrieval.maxPacketBytes,
 				maxLines: policy.retrieval.maxPacketLines,
 			})
 			: readContainedSource(worktreeDir, sourcePath, policy.retrieval.maxPacketBytes - sourceBytes);
 		if (!loaded.ok) return insufficient(loaded.reason);
-		caseContents.push(loaded.content);
+		packedCases.push({ path: sourcePath, content: loaded.content });
 		sourceBytes += Buffer.byteLength(loaded.content, 'utf8');
 		sourceLines += loaded.content.split('\n').length;
 	}
 	// Case excerpts stay ahead of reserved implementation files. sources keeps that order.
-	const files = [
-		...casePaths.map((sourcePath, index) => ({ path: sourcePath, content: caseContents[index] ?? '' })),
-		...reserved,
-	];
+	const files = [...packedCases, ...reserved];
 	const packet = buildEvidencePacket(files, obligations, implementationPaths, normalizedReceipts);
 	const text = JSON.stringify(packet);
-	const byteCount = Buffer.byteLength(text, 'utf8');
+	const byteCount = Buffer.byteLength(promptPacketText(text, checkpointKind), 'utf8');
 	const lineCount = sourceLines + text.split('\n').length;
 	if (byteCount > policy.retrieval.maxPacketBytes || lineCount > policy.retrieval.maxPacketLines) {
 		return insufficient('Case obligations and sources exceed the bounded initial evidence packet');
@@ -250,6 +259,17 @@ function buildEvidencePacket<TReceipt>(
 	};
 }
 
+export function compactedEvidenceBytes<TReceipt>(
+	files: readonly { path: string; content: string }[],
+	obligations: readonly EvidenceObligation[],
+	implementationPaths: readonly string[],
+	receipts: readonly TReceipt[],
+	checkpointKind = 'slice',
+): number {
+	const text = JSON.stringify(buildEvidencePacket(files, obligations, implementationPaths, receipts));
+	return Buffer.byteLength(promptPacketText(text, checkpointKind), 'utf8');
+}
+
 function packetWithinCeiling<TReceipt>(
 	contents: readonly string[],
 	paths: readonly string[],
@@ -258,18 +278,48 @@ function packetWithinCeiling<TReceipt>(
 	receipts: readonly TReceipt[],
 	maxBytes: number,
 	maxLines: number,
+	checkpointKind: string,
 ): boolean {
 	const sourceBytes = contents.reduce((sum, content) => sum + Buffer.byteLength(content, 'utf8'), 0);
 	if (sourceBytes > maxBytes) return false;
 	const files = paths.map((filePath, index) => ({ path: filePath, content: contents[index] ?? '' }));
 	const text = JSON.stringify(buildEvidencePacket(files, obligations, implementationPaths, receipts));
 	const lineCount = contents.reduce((sum, content) => sum + content.split('\n').length, 0) + text.split('\n').length;
-	return Buffer.byteLength(text, 'utf8') <= maxBytes && lineCount <= maxLines;
+	return Buffer.byteLength(promptPacketText(text, checkpointKind), 'utf8') <= maxBytes && lineCount <= maxLines;
+}
+
+function remainderMiss<TReceipt>({
+	reserved, caseId, sourcePath, priorPaths, priorContents, obligations, implementationPaths,
+	receipts, maxBytes, checkpointKind,
+}: {
+	reserved: readonly { path: string; content: string }[];
+	caseId: string;
+	sourcePath: string;
+	priorPaths: readonly string[];
+	priorContents: readonly string[];
+	obligations: readonly EvidenceObligation[];
+	implementationPaths: readonly string[];
+	receipts: readonly TReceipt[];
+	maxBytes: number;
+	checkpointKind: string;
+}): string {
+	if (reserved.length === 0) {
+		return `Obligated assertions exceed the packet remainder: ${caseId} in ${sourcePath}`;
+	}
+	const files = [
+		...priorPaths.map((filePath, index) => ({ path: filePath, content: priorContents[index] ?? '' })),
+		...reserved,
+	];
+	const unused = maxBytes - compactedEvidenceBytes(
+		files, obligations, implementationPaths, receipts, checkpointKind,
+	);
+	const listed = reserved.map((file) => `${file.path} ${Buffer.byteLength(file.content, 'utf8')} bytes`).join(', ');
+	return `Reserved files leave ${unused} serialized bytes, short of the obligated assertions for ${caseId} in ${sourcePath}. Reserved files: ${listed}.`;
 }
 
 function packCaseExcerpt<TReceipt>({
 	worktreeDir, sourcePath, caseIds, obligations, implementationPaths, receipts, reserved,
-	priorPaths, priorContents, maxBytes, maxLines,
+	priorPaths, priorContents, maxBytes, maxLines, checkpointKind,
 }: {
 	worktreeDir: string;
 	sourcePath: string;
@@ -282,6 +332,7 @@ function packCaseExcerpt<TReceipt>({
 	priorContents: readonly string[];
 	maxBytes: number;
 	maxLines: number;
+	checkpointKind: string;
 }): LoadedSource {
 	let full: string;
 	try {
@@ -293,8 +344,12 @@ function packCaseExcerpt<TReceipt>({
 	const fits = (caseContent: string): boolean => packetWithinCeiling(
 		[...priorContents, caseContent, ...implContents],
 		[...priorPaths, sourcePath, ...reserved.map((file) => file.path)],
-		obligations, implementationPaths, receipts, maxBytes, maxLines,
+		obligations, implementationPaths, receipts, maxBytes, maxLines, checkpointKind,
 	);
+	const miss = (caseId: string) => remainderMiss({
+		reserved, caseId, sourcePath, priorPaths, priorContents, obligations, implementationPaths,
+		receipts, maxBytes, checkpointKind,
+	});
 	if (fits(full)) return { ok: true, content: full };
 	const pieces: Array<{ caseId: string; text: string; minimum: string }> = [];
 	for (const caseId of caseIds) {
@@ -317,12 +372,10 @@ function packCaseExcerpt<TReceipt>({
 		const accepted: string[] = [];
 		for (const piece of pieces) {
 			accepted.push(piece.minimum);
-			if (!fits(accepted.join('\n'))) {
-				return { ok: false, reason: `Obligated assertions exceed the packet remainder: ${piece.caseId} in ${sourcePath}` };
-			}
+			if (!fits(accepted.join('\n'))) return { ok: false, reason: miss(piece.caseId) };
 		}
 		const caseId = pieces[0]?.caseId ?? caseIds[0] ?? sourcePath;
-		return { ok: false, reason: `Obligated assertions exceed the packet remainder: ${caseId} in ${sourcePath}` };
+		return { ok: false, reason: miss(caseId) };
 	}
 	for (const [index, piece] of pieces.entries()) {
 		let best = piece.minimum;

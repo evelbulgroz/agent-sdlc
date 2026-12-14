@@ -13,6 +13,7 @@ export const HOST_QUALITY_ACTIONS = Object.freeze([
 	'refute',
 	'confirm',
 	'approve-correction',
+	'stop',
 ] as const);
 
 export const CONTINUATION_ACTIONS = Object.freeze([

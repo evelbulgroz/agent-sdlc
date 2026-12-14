@@ -307,3 +307,21 @@ test('answer and retrieval contracts reject null, empty and malformed boundaries
 		selector: { kind: 'lines', start: 5, end: 4 },
 	}).success, false);
 });
+
+test('@ac AC-05 @case AC-05.1 stop accepts a null correction and rejects a correction object', () => {
+	const stop = {
+		schemaVersion: '1.0.0', answerId: 'answer-stop', interruptId: 'interrupt-stop',
+		bindingHash: hash(), findingIds: [`failure-${'ab'.repeat(16)}`], action: 'stop',
+		rationale: 'Reserved files leave no room for the obligated assertions.',
+		evidenceHashes: [], correction: null,
+	};
+	assert.equal(QualityAnswerSchema.safeParse(stop).success, true);
+	assert.equal(QualityAnswerSchema.safeParse({
+		...stop,
+		correction: {
+			owners: [{ taskId: 'task-one', expectedRevision: 0, editPaths: ['src/main.ts'] }],
+			rerunObligationIds: ['obligation-one'], maxSourceEditIterations: 1,
+			expectedBudgetLedgerHash: hash('c'),
+		},
+	}).success, false);
+});

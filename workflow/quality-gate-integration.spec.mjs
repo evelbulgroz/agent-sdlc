@@ -44,7 +44,7 @@ function fixture(t, finalReview) {
 		...defaultPolicy,
 		followUpDispatches: 0,
 		execution: { maxInvocations: 10, maxTotalDurationMs: 10_000 },
-		review: { maxLogicalDispatches: 6, maxPhysicalCalls: 6, maxInputTokens: 24_000, maxOutputTokens: 2_000 },
+		review: { maxLogicalDispatches: 6, maxPhysicalCalls: 6, maxInputTokens: 30_000, maxOutputTokens: 2_000 },
 	};
 	const executable = { path: fs.realpathSync(process.execPath),
 		sha256: crypto.createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex') };

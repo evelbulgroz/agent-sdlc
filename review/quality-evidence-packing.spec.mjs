@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { excerptObligatedCases } from './obligation-case-excerpt.ts';
-import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
+import { compactedEvidenceBytes, checkpointReceiptRecords, packQualityEvidencePacket } from './quality-evidence-packing.ts';
 import { PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
 
 const obligation = {
@@ -376,37 +376,54 @@ test('@ac AC-04 @case AC-04.1 title and assertion lines longer than the source r
 	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
 	assert.equal(packet.status, 'insufficient_evidence');
 	assert.deepEqual(packet.files, []);
-	assert.equal(packet.reason, 'Obligated assertions exceed the packet remainder: AC-01.1 in review/page.spec.mjs');
+	assert.equal(packet.reason, reservedRemainder('a'.repeat(24500), 24576));
+	assert.equal(packet.reason.includes('Obligated assertions exceed the packet remainder'), false);
 	assert.equal(packet.reason.includes('unavailable'), false);
 });
 
+function reservedRemainder(implContent, maxBytes) {
+	const obligations = packetObligations(['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	const normalized = checkpointReceiptRecords([packetReceipt(['AC-01.1'], 'review/page.spec.mjs')]);
+	const used = compactedEvidenceBytes(
+		[{ path: 'review/page.tsx', content: implContent }],
+		obligations,
+		['review/page.tsx'],
+		normalized,
+	);
+	const unused = maxBytes - used;
+	return `Reserved files leave ${unused} serialized bytes, short of the obligated assertions for AC-01.1 in review/page.spec.mjs. Reserved files: review/page.tsx ${Buffer.byteLength(implContent)} bytes.`;
+}
+
 test('@ac AC-04 @case AC-04.2 assertions that fit the source remainder still fail when the serialized packet does not', () => {
-	const probe = packTree({
-		'review/page.tsx': 'a',
-		'review/page.spec.mjs': "test('probe @case AC-01.1', () => {\nexpect(1).toBe(1);\n});\n",
-	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
-	assert.equal(probe.status, 'complete', probe.reason ?? '');
-	const parsed = JSON.parse(probe.text);
-	for (const key of Object.keys(parsed.sources)) parsed.sources[key] = '';
-	const envelope = Buffer.byteLength(JSON.stringify(parsed), 'utf8');
-	assert.ok(envelope < 2311);
 	const implSize = 22265;
-	const room = 24576 - envelope - implSize;
-	const assertion = `expect(1).toBe(1);${'a'.repeat(room)}`;
-	assert.ok(Buffer.byteLength(assertion, 'utf8') <= 2311);
-	assert.ok(envelope + implSize + Buffer.byteLength(assertion, 'utf8') > 24576);
-	const source = `test('wide @case AC-01.1', () => {\n${assertion}\n});\n`;
+	const impl = 'a'.repeat(implSize);
+	const obligations = packetObligations(['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
+	const normalized = checkpointReceiptRecords([packetReceipt(['AC-01.1'], 'review/page.spec.mjs')]);
+	const unused = 24576 - compactedEvidenceBytes(
+		[{ path: 'review/page.tsx', content: impl }], obligations, ['review/page.tsx'], normalized,
+	);
+	const prefix = "test('wide @case AC-01.1', () => {\n";
+	const marker = 'expect(1).toBe(1);';
+	const bare = excerptObligatedCases({
+		filePath: 'review/page.spec.mjs', source: `${prefix}${marker}\n});\n`,
+		caseIds: ['AC-01.1'], maxBytes: 1_000_000,
+	}).text;
+	const pad = 2311 - Buffer.byteLength(bare, 'utf8');
+	assert.ok(pad > 0);
+	const source = `${prefix}${marker}${'a'.repeat(pad)}\n});\n`;
 	const excerpt = excerptObligatedCases({
 		filePath: 'review/page.spec.mjs', source, caseIds: ['AC-01.1'], maxBytes: 1_000_000,
 	}).text;
 	assert.ok(Buffer.byteLength(excerpt, 'utf8') <= 2311);
+	assert.ok(Buffer.byteLength(excerpt, 'utf8') > unused);
 	const packet = packTree({
-		'review/page.tsx': 'a'.repeat(implSize),
+		'review/page.tsx': impl,
 		'review/page.spec.mjs': source,
 	}, ['AC-01.1'], 'review/page.tsx', 'review/page.spec.mjs');
 	assert.equal(packet.status, 'insufficient_evidence');
 	assert.deepEqual(packet.files, []);
-	assert.equal(packet.reason, 'Obligated assertions exceed the packet remainder: AC-01.1 in review/page.spec.mjs');
+	assert.equal(packet.reason, reservedRemainder(impl, 24576));
+	assert.equal(packet.reason.includes('Obligated assertions exceed the packet remainder'), false);
 });
 
 function newlineCount(filePath) {

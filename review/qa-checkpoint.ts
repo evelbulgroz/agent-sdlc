@@ -12,6 +12,13 @@ import {
 	type CriticReviewLike,
 } from './critic-budget.ts';
 import { CriticReviewAdapter } from './critic-review.ts';
+import {
+	attachFinalFields,
+	evidenceSourcePaths,
+	matchingSlicePackets,
+	qaCriticTestOutput,
+	slicePacketRecord,
+} from './final-packet-sources.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
 import { makeQualityRetrievalRequest, retrieveQualitySource } from './quality-evidence-retrieval.ts';
 import { governedQaDispatch, qaDispatchIntent, qaDispatchLimits, qaReplayAccounted,
@@ -144,7 +151,16 @@ export async function runCheckpointQaCritic({
 		});
 	}
 	const obligations = scopedObligations(plan, closure);
-	const packet = packQualityEvidencePacket({
+	const checkpointKind = closure.binding.checkpointKind;
+	const reused = checkpointKind === 'final'
+		? matchingSlicePackets(
+			quality.listSlicePackets(snapshot.runId),
+			quality.listClosures(snapshot.runId),
+			closure.selectedRevisions,
+			evidenceSourcePaths(obligations),
+		)
+		: [];
+	let packet = packQualityEvidencePacket({
 		worktreeDir,
 		obligations,
 		receipts: closure.receiptHashes.map((receiptHash) => ({
@@ -152,7 +168,18 @@ export async function runCheckpointQaCritic({
 			completion: quality.getEvidenceCompletionByReceiptHash(snapshot.runId, receiptHash),
 		})),
 		policy,
+		checkpointKind,
+		omitSourcePaths: reused.flatMap((record) => record.sourcePaths),
 	});
+	if (packet.status === 'complete' && checkpointKind !== 'final') {
+		quality.saveSlicePacket(snapshot.runId, slicePacketRecord(checkpointId, packet.text));
+	}
+	if (packet.status === 'complete' && checkpointKind === 'final') {
+		packet = attachFinalFields(
+			packet, reused, binding.treeSha, closure.selectedRevisions,
+			policy.retrieval.maxPacketBytes, policy.retrieval.maxPacketLines,
+		);
+	}
 	if (packet.status !== 'complete') {
 		return Object.freeze({
 			status: 'INSUFFICIENT_EVIDENCE',
@@ -203,6 +230,7 @@ export async function runCheckpointQaCritic({
 	});
 	const scope = qaReviewScope(typeof draft.goal === 'string' ? draft.goal : '',
 		closure.binding.checkpointKind, obligations);
+	const compactedText = promptPacketText(packet.text, checkpointKind);
 	let result;
 	try {
 		result = await adapter.executeReview({
@@ -217,7 +245,7 @@ export async function runCheckpointQaCritic({
 			specSummary: scope.specSummary,
 			acceptanceCriteria: scope.acceptanceCriteria,
 			touchedFiles: [],
-			testOutput: promptPacketText(packet.text, closure.binding.checkpointKind),
+			testOutput: qaCriticTestOutput({ compactedText, checkpointKind, reused }),
 			requireUntruncatedInput: true,
 			artifactHash,
 			attemptKey: dispatchAttemptKey,
@@ -311,7 +339,7 @@ export async function runCheckpointQaCritic({
 					specSummary: scope.specSummary,
 					acceptanceCriteria: scope.acceptanceCriteria,
 					touchedFiles: [],
-					testOutput: `${promptPacketText(packet.text, closure.binding.checkpointKind)}\nFollow-up retrieval: ${JSON.stringify(retrieval.response)}`,
+					testOutput: qaCriticTestOutput({ compactedText, checkpointKind, reused, followUpResponseJson: JSON.stringify(retrieval.response) }),
 					requireUntruncatedInput: true,
 					artifactHash: followUpArtifactHash,
 					attemptKey: followUpAttemptKey,

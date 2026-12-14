@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
 	ClosureRecordSchema, type ClosureRecord, type TaskRevision,
 } from '../policy/contracts/quality-schema.ts';
-import { HASH_PATTERN, IDENTIFIER_PATTERN, sha256 } from '../policy/contracts/primitives.ts';
+import { HASH_PATTERN, IDENTIFIER_PATTERN, sha256, validateRunId } from '../policy/contracts/primitives.ts';
 import type { StoreContext } from './run-ledger.ts';
 import { createQualityBudget } from './quality-budget.ts';
 import { createQualityCorrections } from './quality-corrections.ts';
@@ -23,6 +23,36 @@ export interface QualityWorktree {
 	relativePath: string;
 	bindingHash: string;
 	sourceHash: string;
+}
+
+export interface SlicePacketRecord {
+	checkpointId: string;
+	packetHash: string;
+	sourcePaths: string[];
+	compactedText: string;
+}
+
+const SlicePacketSchema = z.strictObject({
+	checkpointId: z.string().regex(IDENTIFIER_PATTERN),
+	packetHash: z.string().regex(HASH_PATTERN),
+	sourcePaths: z.array(z.string()).max(1024),
+	compactedText: z.string(),
+});
+
+function parseSlicePacket(input: unknown): SlicePacketRecord {
+	const raw = input && typeof input === 'object' && !Array.isArray(input)
+		? input as Record<string, unknown> : null;
+	if (!raw) qualityFailure('Invalid slice packet');
+	const sourcePaths = Array.isArray(raw.sourcePaths) ? [...new Set(raw.sourcePaths)].sort() : raw.sourcePaths;
+	const parsed = SlicePacketSchema.safeParse({ ...raw, sourcePaths });
+	if (!parsed.success) qualityFailure('Invalid slice packet');
+	for (const sourcePath of parsed.data.sourcePaths) {
+		if (sourcePath.includes('\\') || sourcePath.includes('\0') || path.isAbsolute(sourcePath) ||
+			sourcePath.split('/').some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
+			qualityFailure('Invalid slice packet source path');
+		}
+	}
+	return parsed.data;
 }
 
 export function createQualityRecords(ctx: StoreContext, databasePath: string, context: {
@@ -227,6 +257,23 @@ export function createQualityRecords(ctx: StoreContext, databasePath: string, co
 	function listWorktrees(runId: string): QualityWorktree[] {
 		return storage.list(runId, 'worktree');
 	}
+	function saveSlicePacket(runId: string, input: unknown): SlicePacketRecord {
+		const record = parseSlicePacket(input);
+		validateRunId(runId);
+		return ctx.transaction(() => {
+			const existing = storage.get<SlicePacketRecord>(runId, 'slice-packet', record.checkpointId);
+			if (existing && sha256(existing) === sha256(record)) return existing;
+			if (!existing) return storage.put(runId, 'slice-packet', record.checkpointId, record);
+			const result = ctx.database.prepare(
+				`UPDATE quality_records SET content_hash=?, record_json=? WHERE run_id=? AND kind=? AND record_id=?`,
+			).run(sha256(record), JSON.stringify(record), runId, 'slice-packet', record.checkpointId);
+			if (result.changes !== 1) qualityFailure('Slice packet record was not replaced');
+			return record;
+		});
+	}
+	function listSlicePackets(runId: string): SlicePacketRecord[] {
+		return storage.list<SlicePacketRecord>(runId, 'slice-packet');
+	}
 	const revisions = { saveTaskRevision, listRevisionSelections, getTaskRevision, listTaskRevisions, selectTaskRevision,
 		getCurrentTaskRevision, listCurrentTaskRevisions, getClosure, listClosures, saveClosure,
 		setClosureStatus, saveStagedClosure, getStagedClosure, registerWorktree, getWorktree, listWorktrees, hasIncompleteCorrection };
@@ -237,7 +284,8 @@ export function createQualityRecords(ctx: StoreContext, databasePath: string, co
 		...context, getTaskRevision, assertCompletedRevision, revisionId, closureId,
 	});
 	return { ...revisions, ...budget, ...invocations, ...verification, ...corrections,
-		beginPreflightQualityCorrection, ...createQualityMaterializations(storage) };
+		beginPreflightQualityCorrection, ...createQualityMaterializations(storage),
+		saveSlicePacket, listSlicePackets };
 }
 
 export type QualityRecords = ReturnType<typeof createQualityRecords>;

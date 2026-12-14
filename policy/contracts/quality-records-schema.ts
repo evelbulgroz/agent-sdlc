@@ -82,7 +82,7 @@ export const QualityAnswerSchema = z.strictObject({
 	interruptId: Id,
 	bindingHash: Hash,
 	findingIds: UniqueStrings(Id),
-	action: z.enum(['refute', 'confirm', 'approve-correction']),
+	action: z.enum(['refute', 'confirm', 'approve-correction', 'stop']),
 	rationale: z.string().trim().min(1),
 	evidenceHashes: UniqueStrings(Hash),
 	correction: QualityCorrectionSchema.nullable(),

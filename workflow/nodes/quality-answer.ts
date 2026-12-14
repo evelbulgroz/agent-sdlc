@@ -115,6 +115,21 @@ function applyQualityAnswer(runtime: WorkflowRuntimeLike) {
 		await runtime.onBoundary('quality-answer-consumed', {
 			runId: snapshot.runId, interruptId: answer.interruptId, answerHash: sha256(answer),
 		});
+		if (answer.action === 'stop') {
+			return { snapshot: runtime.transition(snapshot, {
+				to: 'BLOCKED', eventType: 'RUN_BLOCKED', causalId: answer.answerId,
+				updates: {
+					pendingInterruptId: null,
+					blockedReason: 'QUALITY_PACKET_STOPPED',
+					lastError: {
+						code: 'QUALITY_PACKET_STOPPED',
+						message: 'Reserved files leave too few bytes for the obligated assertions',
+						metadata: { qualityRecoveryAllowed: false },
+					},
+				},
+				payload: { answerHash: sha256(answer), action: 'stop', correctionId: null },
+			}) };
+		}
 		if (answer.action === 'approve-correction') {
 			return { snapshot: await runApprovedQualityCorrection({ runtime, snapshot, answer, correctionId }) };
 		}

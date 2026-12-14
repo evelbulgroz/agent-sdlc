@@ -76,9 +76,11 @@ export async function blockQualityCheckpoint({
 	}));
 	const failureId = findingRecords.length ? null : `failure-${sha256({ bindingHash, status, reason }).slice(0, 32)}`;
 	const findingIds = failureId ? [failureId] : findingRecords.map((record) => record.findingId);
-	const allowedActions = status === 'FAIL' && !failureId
-		? ['refute', 'confirm', 'approve-correction']
-		: ['approve-correction'];
+	const allowedActions = reason.startsWith('Reserved files leave ')
+		? ['stop']
+		: status === 'FAIL' && !failureId
+			? ['refute', 'confirm', 'approve-correction']
+			: ['approve-correction'];
 	const quality = runtime.runtimeStore.quality;
 	const ownerTaskIds = correctionOwners(context, findings);
 	const rematerializationCandidates = affectedCorrectionTasks(
