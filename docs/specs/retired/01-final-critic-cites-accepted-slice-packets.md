@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation. This host profile declares no productEvidence, so this goal has no obligations file.
+Status: retired 2026-12-14 (implemented on `5e2230b`). This file is no longer a `check-spec` goal. This host profile declares no productEvidence, so this goal has no obligations file.
 
 ## Goal
 
