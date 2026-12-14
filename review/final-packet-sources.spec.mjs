@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { sha256 } from '../policy/contracts/primitives.ts';
-import { PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../policy/review-input-budget.ts';
+import { PACKET_MAX_BYTES, PACKET_MAX_LINES, PROMPT_MAX_BYTES } from '../policy/review-input-budget.ts';
 import { initialize, makeFixture } from '../testing/quality-test-support.ts';
 import {
 	attachFinalFields,
@@ -12,6 +12,7 @@ import {
 	qaCriticTestOutput,
 	slicePacketRecord,
 } from './final-packet-sources.ts';
+import { buildPhasePrompt } from './critic-prompt.ts';
 import { promptPacketText } from './qa-slice-scope.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
 
@@ -69,12 +70,12 @@ function prepare(t, recordPatch = {}) {
 	return { fixture, root, slice, record };
 }
 
-function finish(prepared, status, closureRevisions, currentRevisions) {
+function finish(prepared, status, closureRevisions, currentRevisions, checkpointIds = ['slice-one']) {
 	const listed = prepared.fixture.store.quality.listSlicePackets(prepared.fixture.runId);
-	const closures = [{
-		status, binding: { checkpointId: 'slice-one', checkpointKind: 'slice' },
+	const closures = checkpointIds.map((checkpointId) => ({
+		status, binding: { checkpointId, checkpointKind: 'slice' },
 		selectedRevisions: closureRevisions,
-	}];
+	}));
 	const reused = matchingSlicePackets(listed, closures, currentRevisions, PATHS);
 	const packed = packQualityEvidencePacket({
 		worktreeDir: prepared.root, obligations: [obligation()],
@@ -103,46 +104,112 @@ function assertInlined(attached, reused) {
 
 const matched = [revision('slice-task', 1, PATCH)];
 
-test('@ac AC-01 @case AC-01.1 an accepted current slice packet is quoted in the final critic input', (t) => {
+function acceptBoth(t) {
 	const prepared = prepare(t);
 	const saved = prepared.fixture.store.quality.listSlicePackets(prepared.fixture.runId);
 	assert.equal(saved.length, 1);
 	assert.equal(saved[0].compactedText.includes('export const page = 1'), true);
 	assert.equal(saved[0].packetHash, sha256(saved[0].compactedText));
-	prepared.fixture.store.quality.saveSlicePacket(prepared.fixture.runId, saved[0]);
-	assert.equal(prepared.fixture.store.quality.listSlicePackets(prepared.fixture.runId).length, 1);
 	const second = { ...saved[0], checkpointId: 'slice-two' };
 	prepared.fixture.store.quality.saveSlicePacket(prepared.fixture.runId, second);
 	assert.deepEqual(
 		prepared.fixture.store.quality.listSlicePackets(prepared.fixture.runId).map((item) => item.checkpointId),
 		['slice-one', 'slice-two'],
 	);
-	const { reused, attached } = finish(prepared, 'accepted', matched, matched);
+	const { reused, attached } = finish(prepared, 'accepted', matched, matched, ['slice-one', 'slice-two']);
+	const compacted = promptPacketText(attached.text, 'final');
+	const records = [saved[0], second].sort((left, right) =>
+		left.checkpointId < right.checkpointId ? -1 : left.checkpointId > right.checkpointId ? 1 : 0);
+	const critic = `${compacted}\nAccepted slice evidence:\n${records.map((item) => `${item.checkpointId} ${item.packetHash}`).join('\n')}`;
+	return { prepared, first: saved[0], second, reused, attached, compacted, critic };
+}
+
+test('@ac AC-01 @case AC-01.1 an accepted slice is cited by checkpoint id and packet hash', (t) => {
+	const { prepared, first, second, reused, attached, compacted, critic } = acceptBoth(t);
 	const parsed = JSON.parse(attached.text);
 	assert.equal(Object.hasOwn(parsed.sources, 'review/page.tsx'), false);
 	assert.equal(parsed.implementationPaths.includes('review/page.tsx'), true);
-	assert.equal(parsed.slicePackets.some((item) => item.checkpointId === 'slice-one' && item.packetHash === saved[0].packetHash), true);
+	assert.equal(parsed.slicePackets.some((item) => item.checkpointId === 'slice-one' && item.packetHash === first.packetHash), true);
+	assert.equal(parsed.slicePackets.some((item) => item.checkpointId === 'slice-two' && item.packetHash === second.packetHash), true);
 	assert.equal(parsed.integrationTreeSha, TREE);
 	assert.deepEqual(parsed.selectedRevisions, matched);
-	const compacted = promptPacketText(attached.text, 'final');
 	assert.equal(attached.byteCount, Buffer.byteLength(compacted));
-	const quoted = reused.find((item) => item.checkpointId === 'slice-one');
-	const critic = qaCriticTestOutput({ compactedText: compacted, checkpointKind: 'final', reused });
-	const blocks = [...reused].sort((left, right) => left.checkpointId < right.checkpointId ? -1 : 1)
-		.map((item) => `${item.checkpointId} ${item.packetHash}\n${item.compactedText}`);
-	assert.equal(critic, `${compacted}\nAccepted slice evidence:\n${blocks.join('\n')}`);
+	assert.equal(qaCriticTestOutput({ compactedText: compacted, checkpointKind: 'final', reused }), critic);
 	assert.ok(attached.byteCount < Buffer.byteLength(critic));
-	assert.equal(critic.includes(quoted.checkpointId), true);
-	assert.equal(critic.includes(quoted.packetHash), true);
-	assert.equal(critic.includes('export const page = 1'), true);
-	assert.equal(qaCriticTestOutput({
-		compactedText: quoted.compactedText, checkpointKind: 'slice', reused,
-	}), quoted.compactedText);
+	assert.equal(critic.includes('export const page = 1'), false);
+	assert.equal(critic.includes(first.compactedText), false);
+	assert.equal(critic.includes(second.compactedText), false);
+	assert.equal(Object.hasOwn(JSON.parse(prepared.slice.text), 'slicePackets'), false);
+});
+
+test('@ac AC-01 @case AC-01.7 a slice checkpoint does not cite accepted records', (t) => {
+	const { first, reused } = acceptBoth(t);
+	const result = qaCriticTestOutput({
+		compactedText: first.compactedText, checkpointKind: 'slice', reused,
+	});
+	assert.equal(result, first.compactedText);
+	assert.equal(result.includes('Accepted slice evidence:'), false);
+});
+
+test('@ac AC-01 @case AC-01.8 a follow-up retrieval stays after the citation', (t) => {
+	const { reused, compacted, critic } = acceptBoth(t);
 	assert.equal(qaCriticTestOutput({
 		compactedText: compacted, checkpointKind: 'final', reused,
 		followUpResponseJson: '{"outcome":"complete"}',
 	}), `${critic}\nFollow-up retrieval: {"outcome":"complete"}`);
-	assert.equal(Object.hasOwn(JSON.parse(prepared.slice.text), 'slicePackets'), false);
+});
+
+function letterXCitation() {
+	const compactedText = 'x'.repeat(PROMPT_MAX_BYTES);
+	const packetHash = sha256(compactedText);
+	const citation = qaCriticTestOutput({
+		compactedText: '{"sources":{}}',
+		checkpointKind: 'final',
+		reused: [{ checkpointId: 'slice-one', packetHash, compactedText }],
+	});
+	return { compactedText, packetHash, citation };
+}
+
+function qaPrompt(testOutput) {
+	return buildPhasePrompt({
+		rootDir: process.cwd(),
+		phase: 'qa',
+		rubric: 'Review.',
+		specSummary: 'Result is visible.',
+		acceptanceCriteria: [],
+		touchedFiles: [],
+		testOutput,
+	});
+}
+
+test('@ac AC-02 @case AC-02.1 a citation prompt fits the packing ceiling', () => {
+	const { compactedText, packetHash, citation } = letterXCitation();
+	const prompt = qaPrompt(citation);
+	assert.ok(Buffer.byteLength(prompt, 'utf8') <= PROMPT_MAX_BYTES);
+	assert.equal(prompt.includes('Accepted slice evidence:'), true);
+	assert.equal(prompt.includes(packetHash), true);
+	assert.equal(prompt.includes(compactedText), false);
+});
+
+test('@ac AC-02 @case AC-02.2 a pasted slice body still exceeds the packing ceiling', () => {
+	const { compactedText, citation } = letterXCitation();
+	assert.throws(
+		() => qaPrompt(`${citation}\n${compactedText}`),
+		(error) => {
+			assert.equal(error.code, 'INPUT_OVERSIZED');
+			assert.equal(error.message.includes('max 81920 bytes'), true);
+			assert.equal(error.message.includes('0 files and 0 tests'), true);
+			return true;
+		},
+	);
+});
+
+test('@ac AC-03 @case AC-03.1 the citation change keeps the file and the ceilings', () => {
+	const text = fs.readFileSync('review/final-packet-sources.ts', 'utf8');
+	const lines = text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length;
+	assert.ok(lines <= 500 && Buffer.byteLength(text) <= 20480, `${lines} lines ${Buffer.byteLength(text)} bytes`);
+	assert.equal(PACKET_MAX_BYTES, 65536);
+	assert.equal(PROMPT_MAX_BYTES, 81920);
 });
 
 test('@ac AC-01 @case AC-01.2 a stored packet with an unaccepted closure stays inlined', (t) => {

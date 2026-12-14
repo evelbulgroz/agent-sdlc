@@ -80,10 +80,10 @@ export function qaCriticTestOutput({
 }): string {
 	let body = compactedText;
 	if (checkpointKind === 'final' && reused.length > 0) {
-		const blocks = [...reused]
+		const lines = [...reused]
 			.sort((left, right) => left.checkpointId < right.checkpointId ? -1 : left.checkpointId > right.checkpointId ? 1 : 0)
-			.map((record) => `${record.checkpointId} ${record.packetHash}\n${record.compactedText}`);
-		body = `${compactedText}\nAccepted slice evidence:\n${blocks.join('\n')}`;
+			.map((record) => `${record.checkpointId} ${record.packetHash}`);
+		body = `${compactedText}\nAccepted slice evidence:\n${lines.join('\n')}`;
 	}
 	if (followUpResponseJson !== undefined) return `${body}\nFollow-up retrieval: ${followUpResponseJson}`;
 	return body;
