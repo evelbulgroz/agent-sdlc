@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "slice-store",
+      "kind": "enabling",
+      "goal": "Save and list one compacted slice packet record per checkpoint id.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "packet",
+      "kind": "vertical",
+      "goal": "Measure the compacted quality packet, omit sources covered by an accepted current slice packet, quote that stored compacted text in the final critic input, and name reserved files when obligated assertions do not fit.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04"],
+      "dependsOn": ["slice-store"]
+    },
+    {
+      "sliceId": "stop-card",
+      "kind": "vertical",
+      "goal": "Offer stop, and not approve-correction, when reserved files leave too few bytes for obligated assertions.",
+      "acceptanceCriteria": ["AC-05"],
+      "dependsOn": ["packet"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "save-slice-packet",
+      "sliceId": "slice-store",
+      "targetPackage": "persistence",
+      "authoredPaths": [
+        "persistence/quality-records.ts"
+      ],
+      "pathPrefixes": ["persistence"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["persistence"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "Saving the same checkpoint id again replaces that record and leaves a different checkpoint id in place.",
+        "timeout": "saveSlicePacket and listSlicePackets do not call a model.",
+        "empty": "listSlicePackets returns an empty list when no slice packet has been saved.",
+        "boundary": "This task only adds saveSlicePacket and listSlicePackets on the quality records object. Do not edit persistence/runtime-store.ts, review files, or ClosureRecordSchema."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "compact-packet-measure",
+      "sliceId": "packet",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/quality-evidence-packing.ts",
+        "review/quality-evidence-packing.spec.mjs",
+        "review/qa-slice-scope.ts",
+        "review/quality-packet-compaction.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": ["save-slice-packet"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A reserved implementation file whose shortest obligated lines do not fit yields insufficient_evidence, empty files, and the Reserved files leave reason with the raw size and the serialized bytes remaining.",
+        "timeout": "Building and compacting the packet does not call a model or retrieveQualitySource.",
+        "empty": "A checkpoint with no obligations or no passing receipt stays insufficient_evidence with empty files.",
+        "boundary": "This task proves AC-02 and AC-03 only. Do not implement final slicePackets, the stop answer, or AC-01. Do not call saveSlicePacket. A missing path stays Case source is unavailable. No reserved implementation file keeps the old remainder sentence. promptPacketText stays idempotent. qa-slice-scope.ts does not import the packer."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "final-covered-sources",
+      "sliceId": "packet",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/final-packet-sources.ts",
+        "review/final-packet-sources.spec.mjs",
+        "review/qa-checkpoint.ts"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": ["compact-packet-measure", "save-slice-packet"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A stored slice packet whose closure is not accepted, whose task id, execution revision, or patch hash is not current, or whose compacted text does not hash to packetHash, does not omit review/page.tsx and does not quote that text in the final critic input.",
+        "timeout": "Selecting covered paths and packing the final packet does not call a model.",
+        "empty": "A final packet with no stored slice packets inlines every source, sets slicePackets to an empty array, and returns the compacted final packet as the critic input.",
+        "boundary": "This task proves AC-01 and AC-04 only. Do not change the remainder reason and do not implement the stop answer. A covered path stays listed in implementationPaths and is omitted from sources. The final critic testOutput quotes the stored compacted text. A slice checkpoint testOutput has no Accepted slice evidence line. Slice packets do not gain slicePackets, integrationTreeSha, or selectedRevisions. Do not edit persistence/runtime-store.ts or add a ClosureRecordSchema field."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "stop-answer-schema",
+      "sliceId": "stop-card",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/contracts/quality-records-schema.ts",
+        "policy/contracts/quality-schema.spec.mjs"
+      ],
+      "pathPrefixes": ["policy"],
+      "generatedOutputs": [],
+      "dependsOn": ["final-covered-sources"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A stop answer with a correction object fails schema validation.",
+        "timeout": "Schema parsing does not call a model or start a correction.",
+        "empty": "A stop answer with an empty evidence list and a null correction is accepted when it echoes the failure id.",
+        "boundary": "This task proves AC-05.1 only. Do not edit review or workflow files. refute, confirm, and approve-correction keep their current correction and evidence rules."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "stop-answer-card",
+      "sliceId": "stop-card",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/quality-interrupt.ts",
+        "workflow/nodes/quality-answer.ts",
+        "workflow/quality-answer-recovery.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["stop-answer-schema"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "approve-correction on a Reserved files leave interrupt is POLICY_VIOLATION and creates no correction.",
+        "timeout": "Consuming stop does not call the correction runner or a model.",
+        "empty": "Stop with the failure id and a null correction clears the pending interrupt.",
+        "boundary": "This task proves AC-05.2 and AC-05.3 only. An Implementation source exceeds the packet interrupt keeps allowedActions exactly approve-correction. Stop does not change any task targetTreeSha or patch hash."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
