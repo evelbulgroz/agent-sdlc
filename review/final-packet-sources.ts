@@ -42,6 +42,27 @@ export function evidenceSourcePaths(obligations: readonly EvidenceObligation[]):
 	return paths;
 }
 
+const CRITERION_ID = /^AC-\d{2,}$/;
+
+function citedCriterionIds(compactedText: string): string[] {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(compactedText);
+	} catch {
+		return [];
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+	const evidence = (parsed as { checkpointEvidence?: unknown }).checkpointEvidence;
+	if (!Array.isArray(evidence)) return [];
+	const ids = new Set<string>();
+	for (const entry of evidence) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+		const criterionId = (entry as { criterionId?: unknown }).criterionId;
+		if (typeof criterionId === 'string' && CRITERION_ID.test(criterionId)) ids.add(criterionId);
+	}
+	return [...ids].sort();
+}
+
 function revisionMatches(selected: RevisionRef, currentRevisions: readonly RevisionRef[]): boolean {
 	return currentRevisions.some((current) =>
 		current.taskId === selected.taskId &&
@@ -57,6 +78,7 @@ export function matchingSlicePackets(
 ): SlicePacketView[] {
 	const covered = records.filter((record) => {
 		if (record.compactedText.length === 0 || sha256(record.compactedText) !== record.packetHash) return false;
+		if (citedCriterionIds(record.compactedText).length === 0) return false;
 		if (!record.sourcePaths.some((file) => relevantPaths.has(file))) return false;
 		return closures.some((closure) =>
 			closure.status === 'accepted' &&
@@ -79,11 +101,14 @@ export function qaCriticTestOutput({
 	followUpResponseJson?: string;
 }): string {
 	let body = compactedText;
-	if (checkpointKind === 'final' && reused.length > 0) {
+	if (checkpointKind === 'final') {
 		const lines = [...reused]
 			.sort((left, right) => left.checkpointId < right.checkpointId ? -1 : left.checkpointId > right.checkpointId ? 1 : 0)
-			.map((record) => `${record.checkpointId} ${record.packetHash}`);
-		body = `${compactedText}\nAccepted slice evidence:\n${lines.join('\n')}`;
+			.flatMap((record) => {
+				const ids = citedCriterionIds(record.compactedText);
+				return ids.length === 0 ? [] : [`${record.checkpointId} ${record.packetHash} ${ids.join(' ')}`];
+			});
+		if (lines.length > 0) body = `${compactedText}\nAccepted slice evidence:\n${lines.join('\n')}`;
 	}
 	if (followUpResponseJson !== undefined) return `${body}\nFollow-up retrieval: ${followUpResponseJson}`;
 	return body;

@@ -5,7 +5,7 @@ Audit the packed test excerpts against the acceptance criteria and non-goals.
 ### Classification Rules (Evaluate Each AC Once)
 Evaluate each approved acceptance criterion exactly once against the packed test assertions:
 - **COVERED:** A citing test is `COVERED` when any packed assertion in that test addresses the Then. A later packed assertion can satisfy the Then when the first assertion does not. A first assertion that only checks a result wrapper is not a GAP when a later packed assertion in that test addresses the Then.
-- **GAP:** GAP requires that no packed assertion in the citing tests addresses the Then. An assigned AC with zero citing assertions in the touched test suite is also a GAP. Emit at most one row per such AC (Severity P1).
+- **GAP:** GAP requires that no packed assertion in the citing tests addresses the Then. Zero citing assertions are a GAP unless the criterion id is on an Accepted slice evidence line. A listed id was reviewed, so absence is not a GAP. An id on no such line still takes that GAP. A packed assertion missing the Then is still a GAP, and a contradiction is still DIVERGENT. Emit at most one row per such AC (Severity P1).
 - **DIVERGENT:** A citing test's assertion contradicts the stated `Given/Then` example. Emit at most one row per such AC (Severity P1).
 
 ### Overspecification (OVERSPEC)

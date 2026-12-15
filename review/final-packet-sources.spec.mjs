@@ -12,7 +12,7 @@ import {
 	qaCriticTestOutput,
 	slicePacketRecord,
 } from './final-packet-sources.ts';
-import { buildPhasePrompt } from './critic-prompt.ts';
+import { buildPhasePrompt, loadRubric } from './critic-prompt.ts';
 import { promptPacketText } from './qa-slice-scope.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
 
@@ -120,7 +120,7 @@ function acceptBoth(t) {
 	const compacted = promptPacketText(attached.text, 'final');
 	const records = [saved[0], second].sort((left, right) =>
 		left.checkpointId < right.checkpointId ? -1 : left.checkpointId > right.checkpointId ? 1 : 0);
-	const critic = `${compacted}\nAccepted slice evidence:\n${records.map((item) => `${item.checkpointId} ${item.packetHash}`).join('\n')}`;
+	const critic = `${compacted}\nAccepted slice evidence:\n${records.map((item) => `${item.checkpointId} ${item.packetHash} AC-01`).join('\n')}`;
 	return { prepared, first: saved[0], second, reused, attached, compacted, critic };
 }
 
@@ -160,14 +160,15 @@ test('@ac AC-01 @case AC-01.8 a follow-up retrieval stays after the citation', (
 });
 
 function letterXCitation() {
-	const compactedText = 'x'.repeat(PROMPT_MAX_BYTES);
+	const pad = 'x'.repeat(PROMPT_MAX_BYTES);
+	const compactedText = JSON.stringify({ checkpointEvidence: [{ criterionId: 'AC-01' }], pad });
 	const packetHash = sha256(compactedText);
 	const citation = qaCriticTestOutput({
 		compactedText: '{"sources":{}}',
 		checkpointKind: 'final',
 		reused: [{ checkpointId: 'slice-one', packetHash, compactedText }],
 	});
-	return { compactedText, packetHash, citation };
+	return { compactedText, packetHash, citation, pad };
 }
 
 function qaPrompt(testOutput) {
@@ -183,11 +184,13 @@ function qaPrompt(testOutput) {
 }
 
 test('@ac AC-02 @case AC-02.1 a citation prompt fits the packing ceiling', () => {
-	const { compactedText, packetHash, citation } = letterXCitation();
+	const { compactedText, packetHash, citation, pad } = letterXCitation();
 	const prompt = qaPrompt(citation);
 	assert.ok(Buffer.byteLength(prompt, 'utf8') <= PROMPT_MAX_BYTES);
 	assert.equal(prompt.includes('Accepted slice evidence:'), true);
 	assert.equal(prompt.includes(packetHash), true);
+	assert.equal(prompt.includes('AC-01'), true);
+	assert.equal(prompt.includes(pad), false);
 	assert.equal(prompt.includes(compactedText), false);
 });
 
@@ -204,12 +207,97 @@ test('@ac AC-02 @case AC-02.2 a pasted slice body still exceeds the packing ceil
 	);
 });
 
+const FINAL_TEXT = '{"sources":{}}';
+const GAP_BULLET = '- **GAP:** GAP requires that no packed assertion in the citing tests addresses the Then. Zero citing assertions are a GAP unless the criterion id is on an Accepted slice evidence line. A listed id was reviewed, so absence is not a GAP. An id on no such line still takes that GAP. A packed assertion missing the Then is still a GAP, and a contradiction is still DIVERGENT. Emit at most one row per such AC (Severity P1).';
+const EVIDENCE_VALUES = ['not-json', '{}', '{"checkpointEvidence":null}', '{"checkpointEvidence":"page"}', '{"checkpointEvidence":1}', '{"checkpointEvidence":true}'];
+const INVALID_ENTRIES = ['{"checkpointEvidence":[null]}', '{"checkpointEvidence":["page"]}', '{"checkpointEvidence":[[]]}', '{"checkpointEvidence":[{"criterionId":1}]}', '{"checkpointEvidence":[{"criterionId":"done"}]}'];
+
+function directOutput(reused) {
+	return qaCriticTestOutput({ compactedText: FINAL_TEXT, checkpointKind: 'final', reused });
+}
+
+function oneReuse(compactedText, checkpointId = 'slice-one') {
+	return [{ checkpointId, packetHash: sha256(compactedText), compactedText }];
+}
+
+function assertDirectSilence(texts) {
+	for (const compactedText of texts) {
+		const result = directOutput(oneReuse(compactedText));
+		assert.equal(result, FINAL_TEXT);
+		assert.equal(result.includes('Accepted slice evidence:'), false);
+	}
+}
+
+function assertMatchSilence(t, texts) {
+	const prepared = prepare(t);
+	for (const compactedText of texts) {
+		prepared.fixture.store.quality.saveSlicePacket(prepared.fixture.runId, {
+			...prepared.record, compactedText, packetHash: sha256(compactedText),
+		});
+		const { reused, attached } = finish(prepared, 'accepted', matched, matched);
+		assertInlined(attached, reused);
+	}
+}
+
+test('@ac AC-01 @case AC-01.9 a citation sorts unique criterion ids', () => {
+	const compactedText = JSON.stringify({ checkpointEvidence: [
+		{ criterionId: 'AC-08' }, { criterionId: 'AC-02' }, { criterionId: 'AC-02' },
+	] });
+	const packetHash = sha256(compactedText);
+	assert.equal(
+		directOutput(oneReuse(compactedText)),
+		`${FINAL_TEXT}\nAccepted slice evidence:\nslice-one ${packetHash} AC-02 AC-08`,
+	);
+});
+
+test('@ac AC-01 @case AC-01.10 an accepted packet whose criterion id is done stays inlined', (t) => {
+	assertMatchSilence(t, ['{"checkpointEvidence":[{"criterionId":"done"}]}']);
+});
+
+test('@ac AC-01 @case AC-01.11 a direct citation drops malformed evidence values', () => {
+	assertDirectSilence(EVIDENCE_VALUES);
+});
+
+test('@ac AC-01 @case AC-01.12 a direct citation drops invalid evidence entries', () => {
+	assertDirectSilence(INVALID_ENTRIES);
+});
+
+test('@ac AC-01 @case AC-01.13 a direct citation keeps only the record that has a criterion id', () => {
+	const good = JSON.stringify({ checkpointEvidence: [{ criterionId: 'AC-01' }] });
+	const result = directOutput([
+		...oneReuse('not-json', 'slice-two'),
+		...oneReuse(good, 'slice-one'),
+	]);
+	assert.equal(result, `${FINAL_TEXT}\nAccepted slice evidence:\nslice-one ${sha256(good)} AC-01`);
+	assert.equal(result.includes('slice-two'), false);
+});
+
+test('@ac AC-01 @case AC-01.14 matching drops malformed evidence values', (t) => {
+	assertMatchSilence(t, EVIDENCE_VALUES);
+});
+
+test('@ac AC-01 @case AC-01.15 matching drops invalid evidence entries', (t) => {
+	assertMatchSilence(t, INVALID_ENTRIES);
+});
+
 test('@ac AC-03 @case AC-03.1 the citation change keeps the file and the ceilings', () => {
 	const text = fs.readFileSync('review/final-packet-sources.ts', 'utf8');
 	const lines = text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length;
 	assert.ok(lines <= 500 && Buffer.byteLength(text) <= 20480, `${lines} lines ${Buffer.byteLength(text)} bytes`);
 	assert.equal(PACKET_MAX_BYTES, 65536);
 	assert.equal(PROMPT_MAX_BYTES, 81920);
+});
+
+test('@ac AC-03 @case AC-03.2 the gap bullet exempts only a listed criterion id', () => {
+	const text = fs.readFileSync('review/defaults/protocol/qa.md', 'utf8');
+	const gapLine = text.split('\n').find((line) => line.startsWith('- **GAP:**'));
+	assert.equal(gapLine, GAP_BULLET);
+	assert.equal(/AC-\d{2,}/.test(gapLine), false);
+	const rubric = loadRubric(process.cwd(), 'qa');
+	assert.equal(rubric.includes(GAP_BULLET), true);
+	assert.equal(rubric.includes('later packed assertion can satisfy the Then when the first assertion does not'), true);
+	assert.equal(rubric.includes('GAP requires that no packed assertion in the citing tests addresses the Then'), true);
+	assert.equal(rubric.includes('representative quote is the packed assertion that addresses the Then rather than the first packed assertion'), true);
 });
 
 test('@ac AC-01 @case AC-01.2 a stored packet with an unaccepted closure stays inlined', (t) => {
