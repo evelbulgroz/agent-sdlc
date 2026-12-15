@@ -1,4 +1,4 @@
-# Architecture & Design Principles (``)
+# Architecture & Design Principles
 
 Conceptual architecture, design principles, and outer/inner loop orchestration for the local-first LangGraph SDLC Workflow Orchestrator and Dynamic Critic Review specialist (`@evelbulgroz/agent-sdlc`, consuming `@evelbulgroz/model-usage-govenor`).
 
