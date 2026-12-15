@@ -155,8 +155,8 @@ export function validateCanaryQualityPolicy(policy: CanaryQualityPolicy | null |
     || policy.retrieval?.maxTotalLinesPerCandidate !== CANDIDATE_MAX_LINES
     || !Number.isSafeInteger(policy.execution?.maxInvocations) || (policy.execution?.maxInvocations ?? Infinity) > 48
     || !Number.isSafeInteger(policy.execution?.maxTotalDurationMs) || (policy.execution?.maxTotalDurationMs ?? Infinity) > 1800000
-    || !Number.isSafeInteger(policy.review?.maxLogicalDispatches) || (policy.review?.maxLogicalDispatches ?? Infinity) > 20
-    || !Number.isSafeInteger(policy.review?.maxPhysicalCalls) || (policy.review?.maxPhysicalCalls ?? Infinity) > 40
+    || !Number.isSafeInteger(policy.review?.maxLogicalDispatches) || (policy.review?.maxLogicalDispatches ?? Infinity) > 24
+    || !Number.isSafeInteger(policy.review?.maxPhysicalCalls) || (policy.review?.maxPhysicalCalls ?? Infinity) > 48
     || !Number.isSafeInteger(policy.review?.maxInputTokens) || (policy.review?.maxInputTokens ?? Infinity) > 768000
     || !Number.isSafeInteger(policy.review?.maxOutputTokens) || (policy.review?.maxOutputTokens ?? Infinity) > 192000) {
     fail('canary quality policy exceeds the reviewed ceilings');

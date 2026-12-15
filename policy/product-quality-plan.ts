@@ -43,7 +43,8 @@ export const PRODUCT_QUALITY_POLICY = QualityPolicySchema.parse({
 		maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES,
 	},
 	execution: { maxInvocations: 48, maxTotalDurationMs: 1_800_000 },
-	review: { maxLogicalDispatches: 20, maxPhysicalCalls: 40, maxInputTokens: 768_000, maxOutputTokens: 192_000 },
+	// Five vertical slices need (5 + 1) * (1 + 1) * (1 + 1) logical dispatches. Physical calls stay at twice that.
+	review: { maxLogicalDispatches: 24, maxPhysicalCalls: 48, maxInputTokens: 768_000, maxOutputTokens: 192_000 },
 });
 
 const ProductObligationSchema = z.strictObject({

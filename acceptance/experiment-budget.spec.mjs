@@ -62,8 +62,8 @@ test('quality policy cannot raise retries, retrieval, execution or review ceilin
     { ...policy, followUpDispatches: 2 },
     { ...policy, retrieval: { ...policy.retrieval, maxPacketBytes: PACKET_MAX_BYTES + 1 } },
     { ...policy, execution: { ...policy.execution, maxTotalDurationMs: 1800001 } },
-    { ...policy, review: { ...policy.review, maxPhysicalCalls: 41 } },
-    { ...policy, review: { ...policy.review, maxLogicalDispatches: 21 } },
+    { ...policy, review: { ...policy.review, maxPhysicalCalls: 49 } },
+    { ...policy, review: { ...policy.review, maxLogicalDispatches: 25 } },
     { ...policy, review: { ...policy.review, maxInputTokens: 768001 } },
     { ...policy, review: undefined },
   ]) assert.throws(() => validateCanaryQualityPolicy(candidate), /reviewed ceilings/);

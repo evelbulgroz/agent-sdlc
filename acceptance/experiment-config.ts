@@ -51,7 +51,7 @@ export function buildQualityPolicy() {
     retrieval: { maxPacketBytes: PACKET_MAX_BYTES, maxPacketLines: PACKET_MAX_LINES,
       maxTotalBytesPerCandidate: CANDIDATE_MAX_BYTES, maxTotalLinesPerCandidate: CANDIDATE_MAX_LINES },
     execution: { maxInvocations: 48, maxTotalDurationMs: 1_800_000 },
-    review: { maxLogicalDispatches: 20, maxPhysicalCalls: 40, maxInputTokens: 768_000, maxOutputTokens: 192_000 },
+    review: { maxLogicalDispatches: 24, maxPhysicalCalls: 48, maxInputTokens: 768_000, maxOutputTokens: 192_000 },
   };
   validateCanaryQualityPolicy(policy);
   return policy;
