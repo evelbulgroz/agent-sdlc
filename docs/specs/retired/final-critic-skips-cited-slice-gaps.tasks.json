@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "cited-criterion-ids",
+      "kind": "vertical",
+      "goal": "Cite each accepted slice by its criterion ids and exempt only those ids from the zero-citing GAP.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "cited-criterion-ids",
+      "sliceId": "cited-criterion-ids",
+      "targetPackage": "review",
+      "authoredPaths": [
+        "review/defaults/protocol/qa.md",
+        "review/final-packet-sources.ts",
+        "review/final-packet-sources.spec.mjs"
+      ],
+      "pathPrefixes": ["review"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "A direct qaCriticTestOutput call with null checkpointEvidence, a primitive checkpointEvidence, a non-object entry, or a non-string criterionId emits no citation. matchingSlicePackets also drops those same compacted texts, so review/page.tsx stays in sources and no citation is emitted.",
+        "timeout": "The new tests call matchingSlicePackets, qaCriticTestOutput, buildPhasePrompt, and loadRubric and do not call a model.",
+        "empty": "A final checkpoint with no remaining covered records emits no Accepted slice evidence line.",
+        "boundary": "Edit only review/defaults/protocol/qa.md, review/final-packet-sources.ts, and review/final-packet-sources.spec.mjs. Do not paste compactedText. Do not add criterionIds to slicePackets. Do not edit review/qa-slice-scope.ts, review/qa-checkpoint.ts, review/critic-prompt.ts, policy/review-input-budget.ts, or review/qa-resources.spec.mjs. Do not change the ceilings or the hard-crash fixture numbers. The GAP bullet matches no AC-digit id. Keep the existing AC-01.2 through AC-01.7 titles and assertions."
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
