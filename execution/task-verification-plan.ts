@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isTestFilePath } from '../policy/contracts.ts';
-import { approvedAcIds, parseTestCitations } from './ac-citations.ts';
 import type { GitShowFn } from './ac-worktree-coverage.ts';
 import type { CompletionValidatorFn } from './minimal-verification.ts';
 import { appendPnpmScriptArgs } from './pnpm-script-args.ts';
 import { acceptRegisteredUnitArgv, createAcceptanceEvidenceValidator } from './task-acceptance-evidence.ts';
+import { requiredAcceptanceCriteria } from './unit-evidence-criteria.ts';
 import {
 	type TaskScopePlanLike,
 	type TaskScopeTaskLike,
@@ -266,54 +266,6 @@ function packageRelativePath(targetPackage: string, filePath: string): string {
 function commandListsRelativePath(command: readonly string[], relativePath: string): boolean {
 	const token = relativePath.split('\\').join('/');
 	return command.some((arg) => arg.split('\\').join('/') === token);
-}
-
-function citedCriterionIds(source: string): readonly string[] {
-	const ids = new Set<string>();
-	for (const row of parseTestCitations(source)) {
-		for (const id of row.acIds) ids.add(id);
-		for (const caseId of row.caseIds) {
-			const parent = caseId.slice(0, caseId.lastIndexOf('.'));
-			if (parent.length > 0) ids.add(parent);
-		}
-	}
-	return [...ids];
-}
-
-function requiredAcceptanceCriteria(
-	criteria: readonly string[],
-	testPaths: readonly string[],
-	command: readonly string[],
-	worktreeDir: string,
-	targetPackage: string,
-): readonly string[] {
-	const rows = testPaths.map((filePath) => ({
-		filePath,
-		relativePath: packageRelativePath(targetPackage, filePath),
-	}));
-	if (!rows.some((row) => commandListsRelativePath(command, row.relativePath))) return criteria;
-	const omitted = new Set(
-		rows
-			.filter(
-				(row) =>
-					isPackageE2ePath(row.relativePath) &&
-					!commandListsRelativePath(command, row.relativePath),
-			)
-			.map((row) => row.filePath),
-	);
-	if (omitted.size === 0) return criteria;
-	const inOmitted = new Set<string>();
-	const elsewhere = new Set<string>();
-	for (const row of rows) {
-		const absolute = path.join(worktreeDir, row.filePath);
-		if (!fs.existsSync(absolute)) continue;
-		const dest = omitted.has(row.filePath) ? inOmitted : elsewhere;
-		for (const id of citedCriterionIds(fs.readFileSync(absolute, 'utf8'))) dest.add(id);
-	}
-	return criteria.filter((entry) => {
-		const id = approvedAcIds([entry])[0];
-		return !id || !inOmitted.has(id) || elsewhere.has(id);
-	});
 }
 
 function pathsListedOnCommand(
