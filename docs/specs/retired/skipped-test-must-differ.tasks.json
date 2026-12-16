@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "skipped-test",
+      "kind": "vertical",
+      "goal": "Refuse complete while a skipped pre-existing authored test still matches the task parent.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "skipped-test-task",
+      "sliceId": "skipped-test",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/task-verification-plan.ts",
+        "execution/minimal-verification.ts",
+        "execution/minimal-executor.ts",
+        "execution/minimal-executor-types.ts",
+        "execution/task-executor.ts",
+        "execution/omitted-runnable-tests.spec.mjs",
+        "execution/unchanged-parent-test.spec.mjs"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a second complete with the same unchanged sentence ends the attempt as evidence-failed and does not run verification, and a parent read that is not a confirmed missing path or blob fails the task before verification",
+        "timeout": "the attempt wall and the tool-call cap stay as they are, and the new tests do not call a provider",
+        "empty": "an empty skippedTestPaths list and a null parent blob produce no unchanged sentence",
+        "boundary": "minimal-executor.ts gains only the presenceSentence call, selectRunnableTests stays as it is, and every edited execution file stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
