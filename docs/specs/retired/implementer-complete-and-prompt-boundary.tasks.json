@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "presence-continue",
+      "kind": "vertical",
+      "goal": "Keep one complete inside the attempt while a required path is missing or a removed path remains.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "prompt-boundary",
+      "kind": "vertical",
+      "goal": "Lead the implementer prompt with the task boundary and stop inlining file bodies and the feature narrative.",
+      "acceptanceCriteria": ["AC-02"],
+      "dependsOn": ["presence-continue"]
+    },
+    {
+      "sliceId": "slice-boundary",
+      "kind": "vertical",
+      "goal": "Tell authors to give each behavior its own slice, including a case the verification command does not run.",
+      "acceptanceCriteria": ["AC-03"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "presence-continue-task",
+      "sliceId": "presence-continue",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/minimal-executor.ts",
+        "execution/minimal-executor-helpers.ts",
+        "execution/complete-while-missing.spec.mjs",
+        "execution/minimal-checkpoint-evidence.spec.mjs",
+        "execution/removed-paths.spec.mjs",
+        "execution/evidence-failure-summary.spec.mjs"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a second complete with the same missing sentence ends the attempt as evidence-failed and does not run verification",
+        "timeout": "the attempt wall and the 150 tool-call cap still end the attempt, and a continued complete does not increment the tool-call count",
+        "empty": "eight completes with both required files still absent fail at attempts 3 with six model calls and three transcripts",
+        "boundary": "an unrelated write keeps the missing sentence, creating the file lets verification run, and feedbackAfterWrite and capResidue stay as they are"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "prompt-boundary-task",
+      "sliceId": "prompt-boundary",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/minimal-prompt.ts",
+        "execution/task-scope.ts",
+        "execution/prompt-task-boundary.spec.mjs",
+        "execution/minimal-prompt.spec.mjs",
+        "execution/task-scope.spec.mjs"
+      ],
+      "pathPrefixes": ["execution"],
+      "generatedOutputs": [],
+      "dependsOn": ["presence-continue-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a surface that only matches pathPrefixes is absent from the scoped summary",
+        "timeout": "the tests call the prompt helpers directly and do not call the governor",
+        "empty": "an empty authored-path list renders Files that must exist: (none). and omits the absent section",
+        "boundary": "the working set contains no file body, the boundary is repeated before feedback, and each edited file stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "slice-boundary-task",
+      "sliceId": "slice-boundary",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/task-slice-boundary.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["documentation"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a second behavior inside the same slice is not how the new paragraph tells an author to split the work",
+        "timeout": "the test reads the template and does not call the governor",
+        "empty": "a case whose proving file the verification command omits gets its own criterion on a slice whose command runs that file",
+        "boundary": "the five-slice paragraph stays first, the Task manifest section does not contain 24576, and the template stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
