@@ -51,3 +51,18 @@ export function capResidue(calls: readonly MinimalToolCallRecord[], prior: strin
 	if (prior && !prior.startsWith('AUDIT_REQUIRED')) parts.push(prior);
 	return parts.join('\n');
 }
+
+export interface PresenceTrack {
+	remembered: string | null;
+	continued: boolean;
+}
+
+/** The first copy of a presence sentence stays in the attempt. The same sentence again ends it. */
+export function presenceStay(
+	sentence: string | null,
+	remembered: string | null,
+): { stay: boolean; remembered: string | null } {
+	if (sentence === null) return { stay: false, remembered: null };
+	if (sentence === remembered) return { stay: false, remembered };
+	return { stay: true, remembered: sentence };
+}

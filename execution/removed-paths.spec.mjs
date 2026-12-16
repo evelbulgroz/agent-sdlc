@@ -45,7 +45,7 @@ test('delete_file removes a declared path and rejects a sibling under the broad 
 test('completion names a removed path that is still on disk and continues when it is absent', async () => {
 	const present = openLoop({
 		label: 'removed-still-present',
-		script: Array.from({ length: 4 }, () => ({ action: { kind: 'complete', summary: 'candidate' } })),
+		script: Array.from({ length: 6 }, () => ({ action: { kind: 'complete', summary: 'candidate' } })),
 		execCli: () => {
 			throw new Error('verification ran before the removed path was absent');
 		},

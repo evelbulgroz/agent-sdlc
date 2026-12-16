@@ -96,12 +96,14 @@ test('removed paths stay out of the authored write set and are listed for deleti
 	assert.equal(scoped.includes('\n- services/billing\n'), false);
 });
 
-test('scopeSpecSummaryForTask scopes touched surfaces to task pathPrefixes and prepends task header', () => {
+test('scopeSpecSummaryForTask keeps authored and removed surfaces and drops the feature narrative', () => {
 	const task = {
 		taskId: 'example-pwa-frontend-task',
 		title: 'PWA Frontend distance display',
 		targetPackage: 'frontends/example-pwa-frontend',
 		pathPrefixes: ['frontends/example-pwa-frontend'],
+		authoredPaths: ['frontends/example-pwa-frontend/src/domain/billing-log.ts'],
+		removedPaths: ['frontends/example-pwa-frontend/src/ui/SessionMetadata.tsx'],
 	};
 
 	const specSummary = [
@@ -112,6 +114,7 @@ test('scopeSpecSummaryForTask scopes touched surfaces to task pathPrefixes and p
 		'services/billing/src/billing.entity.ts',
 		'frontends/example-pwa-frontend/src/domain/billing-log.ts',
 		'frontends/example-pwa-frontend/src/ui/SessionMetadata.tsx',
+		'frontends/example-pwa-frontend/src/ui/DistanceBadge.tsx',
 		'',
 		'Invariants & Constraints:',
 		'Preserve bounded context separation',
@@ -119,24 +122,19 @@ test('scopeSpecSummaryForTask scopes touched surfaces to task pathPrefixes and p
 
 	const scoped = scopeSpecSummaryForTask({ specSummary, task });
 
-	assert.match(scoped, /### Current Task Scope: example-pwa-frontend-task/);
+	assert.match(scoped, /^### Current Task Scope: example-pwa-frontend-task/);
 	assert.match(scoped, /Target Package: frontends\/example-pwa-frontend/);
-	assert.match(scoped, /- frontends\/example-pwa-frontend/);
+	assert.match(scoped, /- frontends\/example-pwa-frontend\/src\/domain\/billing-log\.ts/);
 	assert.match(scoped, /Package-local files may be inspected for prior art/);
 	assert.match(scoped, /do NOT modify files outside the authorized mutation path prefixes/);
-
-	// Must include frontend touched surfaces
 	assert.ok(scoped.includes('frontends/example-pwa-frontend/src/domain/billing-log.ts'));
 	assert.ok(scoped.includes('frontends/example-pwa-frontend/src/ui/SessionMetadata.tsx'));
-
-	// Must NOT include billing service surfaces in touched surfaces
-	assert.ok(!scoped.includes('services/billing/src/derive-effective-distance.helper.ts'));
-	assert.ok(!scoped.includes('services/billing/src/billing.entity.ts'));
-
-	// Preserves other sections
-	assert.ok(scoped.includes('Goal: Add distance source indicators'));
-	assert.ok(scoped.includes('Invariants & Constraints:'));
-	assert.ok(scoped.includes('Preserve bounded context separation'));
+	assert.equal(scoped.includes('frontends/example-pwa-frontend/src/ui/DistanceBadge.tsx'), false);
+	assert.equal(scoped.includes('services/billing/src/derive-effective-distance.helper.ts'), false);
+	assert.equal(scoped.includes('services/billing/src/billing.entity.ts'), false);
+	assert.equal(scoped.includes('Goal: Add distance source indicators'), false);
+	assert.equal(scoped.includes('Invariants & Constraints:'), false);
+	assert.equal(scoped.includes('Preserve bounded context separation'), false);
 });
 
 test('@ac AC-05 formatTaskScope forbids a second declaration and states the line-shift repair', () => {

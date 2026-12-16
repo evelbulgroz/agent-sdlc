@@ -55,6 +55,7 @@ test('@ac AC-01 @case AC-01.3 a missing authored file stores the missing-path se
 		auditGate: true,
 		authoredPaths: ['src/missing.ts'],
 		authoredTestPaths: ['src/missing.spec.ts'],
+		turns: 6,
 	});
 	assert.equal(result.evidenceSummary, MISSING_SENTENCE);
 	assert.equal(result.status, 'failed');
@@ -98,7 +99,7 @@ test('@ac AC-01 @case AC-01.6 a verification failure stores no evidence summary'
 test('@ac AC-01 @case AC-01.7 a removed path still on disk stores the removed-path sentence', async () => {
 	const loop = openLoop({
 		label: 'removed-summary',
-		script: Array.from({ length: 3 }, () => ({ action: { kind: 'complete', summary: 'candidate' } })),
+		script: Array.from({ length: 6 }, () => ({ action: { kind: 'complete', summary: 'candidate' } })),
 	});
 	try {
 		fs.mkdirSync(path.dirname(path.join(loop.worktreeDir, REMOVED)), { recursive: true });
@@ -258,7 +259,7 @@ test('a source write keeps a missing authored path in the next prompt', async ()
 		const result = await loop.executor.execute(loopInput(loop.worktreeDir, {
 			auditGate: true,
 			authoredPaths: ['src/missing.ts'],
-			maxSourceEditIterations: 2,
+			maxSourceEditIterations: 1,
 		}));
 		const prompt = String(loop.governor.calls[2].prompt);
 		assert.match(prompt, /Missing: src\/missing\.ts/);
@@ -267,6 +268,7 @@ test('a source write keeps a missing authored path in the next prompt', async ()
 		assert.equal(fs.readFileSync(path.join(loop.worktreeDir, 'src/note.txt'), 'utf8'), 'edited\n');
 		assert.equal(result.status, 'failed');
 		assert.equal(result.failureReason, 'evidence-failed');
+		assert.equal(result.attempts, 1);
 	} finally {
 		await loop.close();
 	}
@@ -286,13 +288,14 @@ test('a source write keeps a removed path that is still on disk', async () => {
 		fs.writeFileSync(path.join(loop.worktreeDir, 'src/old.ts'), 'export const old = 1;\n');
 		const result = await loop.executor.execute(loopInput(loop.worktreeDir, {
 			removedPaths: ['src/old.ts'],
-			maxSourceEditIterations: 2,
+			maxSourceEditIterations: 1,
 		}));
 		const prompt = String(loop.governor.calls[2].prompt);
 		assert.match(prompt, /Still on disk: src\/old\.ts/);
 		assert.equal(prompt.includes('Previous check reported an issue'), false);
 		assert.equal(result.status, 'failed');
 		assert.equal(result.failureReason, 'evidence-failed');
+		assert.equal(result.attempts, 1);
 	} finally {
 		await loop.close();
 	}

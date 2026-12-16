@@ -40,7 +40,7 @@ for (const limit of [undefined, 1, 2]) {
 			});
 			const expected = limit ?? 3;
 			assert.deepEqual(result, { status: 'failed', failureReason: 'evidence-failed', attempts: expected, lastSummary: 'candidate', evidenceSummary: 'AUDIT_REQUIRED: Cannot complete until all authoredPaths and authoredTestPaths exist on disk. Missing: src/missing.ts, src/missing.spec.ts' });
-			assert.equal(loop.governor.calls.length, expected);
+			assert.equal(loop.governor.calls.length, expected * 2);
 			assert.equal(commands, 0);
 			assert.equal(readTranscripts(loop.fixture.artifacts.artifactsDir).length, expected);
 		} finally { await loop.close(); }

@@ -2,10 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { citationRule, verificationBlock } from './ac-author-feedback.ts';
 import { assertToolPathContained, safeCanonicalPath } from './tool-path-guards.ts';
-import {
-	EXECUTOR_INLINE_BYTE_CAP,
-	EXECUTOR_PAGE_EDGE_LINES,
-} from './tool-read.ts';
+
+const IMPLEMENT_SENTENCE =
+	'Implement the task in the worktree. Read, search, edit, and run the allowlisted pnpm command. Declare complete only when every file that must exist is on disk, every file that must be absent is absent, and the allowlisted command has passed.';
 
 const COMPACT_WRITE_TOOLS: ReadonlySet<string> = new Set([
 	'write_file',
@@ -21,6 +20,7 @@ export interface MinimalPromptInput {
 	readonly acceptanceCriteria?: readonly string[];
 	readonly agentsMd?: string;
 	readonly authoredPaths?: readonly string[];
+	readonly removedPaths?: readonly string[];
 	readonly targetedVerificationCommand?: readonly string[] | null;
 	readonly verificationCommands?: readonly (readonly string[])[];
 	readonly generatorCommand?: readonly string[] | null;
@@ -125,40 +125,59 @@ export function compactToolCallEntry(
 	return `${String(toolName)} ${JSON.stringify(params)}\n${JSON.stringify(result)}`;
 }
 
-export function formatWorkingSetBlock(input: MinimalPromptInput = {}): string | null {
-	if (!Array.isArray(input.authoredPaths) || input.authoredPaths.length === 0) return null;
-	if (!input.worktreeDir || typeof input.worktreeDir !== 'string') return null;
-	const entries: string[] = [];
+function canonicalPaths(values: readonly string[] | undefined): string[] {
 	const seen = new Set<string>();
-	for (const rawPath of input.authoredPaths) {
+	const paths: string[] = [];
+	for (const rawPath of values ?? []) {
 		const relPath = safeCanonicalPath(rawPath);
 		if (!relPath || seen.has(relPath)) continue;
 		seen.add(relPath);
-		let resolved: string;
-		try {
-			resolved = assertToolPathContained(input.worktreeDir, relPath);
-		} catch {
+		paths.push(relPath);
+	}
+	return paths;
+}
+
+function fileIsOnDisk(worktreeDir: string | undefined, relPath: string): boolean {
+	if (!worktreeDir) return false;
+	try {
+		const resolved = assertToolPathContained(worktreeDir, relPath);
+		return fs.existsSync(resolved) && fs.statSync(resolved).isFile();
+	} catch {
+		return false;
+	}
+}
+
+export function formatTaskBoundary(input: MinimalPromptInput = {}): string {
+	const authored = canonicalPaths(input.authoredPaths);
+	const removed = canonicalPaths(input.removedPaths);
+	const worktreeDir = typeof input.worktreeDir === 'string' ? input.worktreeDir : undefined;
+	const lines = ['### Task boundary'];
+	if (authored.length === 0) {
+		lines.push('Files that must exist: (none).');
+	} else {
+		lines.push(`Files that must exist: ${authored.join(', ')}`);
+		const missing = authored.filter((relPath) => !fileIsOnDisk(worktreeDir, relPath));
+		lines.push(`Not on disk: ${missing.length === 0 ? '(none).' : missing.join(', ')}`);
+	}
+	if (removed.length > 0) lines.push(`Files that must be absent: ${removed.join(', ')}`);
+	return lines.join('\n');
+}
+
+export function formatWorkingSetBlock(input: MinimalPromptInput = {}): string | null {
+	const paths = canonicalPaths(input.authoredPaths);
+	if (paths.length === 0) return null;
+	if (!input.worktreeDir || typeof input.worktreeDir !== 'string') return null;
+	const entries: string[] = [];
+	for (const relPath of paths) {
+		if (!fileIsOnDisk(input.worktreeDir, relPath)) {
+			entries.push(`File: ${relPath} (missing)`);
 			continue;
 		}
-		if (!fs.existsSync(resolved)) continue;
-		let stat: fs.Stats;
-		try {
-			stat = fs.statSync(resolved);
-		} catch {
-			continue;
-		}
-		if (!stat.isFile()) continue;
+		const resolved = assertToolPathContained(input.worktreeDir, relPath);
 		const content = fs.readFileSync(resolved, 'utf8');
 		const hash = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
-		const lines = content.split('\n');
-		const bytes = Buffer.byteLength(content, 'utf8');
-		const body =
-			bytes <= EXECUTOR_INLINE_BYTE_CAP
-				? content
-				: `${lines.slice(0, EXECUTOR_PAGE_EDGE_LINES).join('\n')}\n...\n${lines.slice(-EXECUTOR_PAGE_EDGE_LINES).join('\n')}`;
-		entries.push(
-			`File: ${relPath} (expected_file_hash: ${hash}, totalLines: ${lines.length})\n${body}`,
-		);
+		const totalLines = content.split('\n').length;
+		entries.push(`File: ${relPath} (expected_file_hash: ${hash}, totalLines: ${totalLines})`);
 	}
 	if (entries.length === 0) return null;
 	return `### Working set\n${entries.join('\n\n')}`;
@@ -173,10 +192,12 @@ export function promptBlocks(
 		.map((item, index) => `${index + 1}. ${item}`)
 		.join('\n');
 	const commandsSection = formatAllowlistedCommands(input);
+	const boundary = formatTaskBoundary(input);
 	const blocks: string[] = [
 		[
-			'Implement the task in the worktree. Read, search, edit, and run the allowlisted pnpm command. Declare complete when the task is done.',
+			IMPLEMENT_SENTENCE,
 			`Task: ${String(input.taskId ?? '')}`,
+			boundary,
 			input.specSummary ?? '',
 			commandsSection,
 			criteria,
@@ -192,6 +213,7 @@ export function promptBlocks(
 	}
 	const workingSetBlock = formatWorkingSetBlock(input);
 	if (workingSetBlock) blocks.push(workingSetBlock);
+	blocks.push(boundary);
 	if (feedback) blocks.push(verificationBlock(feedback, toolCalls));
 	return blocks;
 }

@@ -43,7 +43,8 @@ test('later prompts keep earlier tool-result blocks byte-identical', async () =>
 		fs.writeFileSync(path.join(loop.worktreeDir, 'note.txt'), 'same-bytes\n');
 		const result = await loop.executor.execute(loopInput(loop.worktreeDir));
 		assert.equal(result.status, 'completed');
-		assert.equal(loop.governor.calls[0].promptBlocks, undefined);
+		assert.match(loop.governor.calls[0].promptBlocks.at(-1), /^### Task boundary/);
+		assert.equal(loop.governor.calls[0].promptBlocks.join('\n'), loop.governor.calls[0].prompt);
 		const second = loop.governor.calls[1];
 		const third = loop.governor.calls[2];
 		assert.equal(second.promptBlocks.join('\n'), second.prompt);
@@ -85,10 +86,12 @@ test('verification feedback stays outside the cached tool prefix', async () => {
 		const feedbackOnly = loop.governor.calls[1];
 		const firstTool = loop.governor.calls[2];
 		const secondTool = loop.governor.calls[3];
-		assert.equal(feedbackOnly.promptCacheBreakpoint, 0);
+		assert.equal(feedbackOnly.promptCacheBreakpoint, 1);
 		assert.match(feedbackOnly.promptBlocks.at(-1), /^### Verification\nmissing case ids$/);
-		assert.equal(firstTool.promptCacheBreakpoint, 1);
-		assert.equal(secondTool.promptCacheBreakpoint, 2);
+		assert.equal(feedbackOnly.promptBlocks.at(-2), firstTool.promptBlocks.at(-2));
+		assert.match(feedbackOnly.promptBlocks.at(-2), /^### Task boundary/);
+		assert.equal(firstTool.promptCacheBreakpoint, 2);
+		assert.equal(secondTool.promptCacheBreakpoint, 3);
 		assert.equal(secondTool.promptBlocks[0], firstTool.promptBlocks[0]);
 		assert.equal(secondTool.promptBlocks[1], firstTool.promptBlocks[1]);
 		assert.equal(secondTool.promptBlocks.at(-1), firstTool.promptBlocks.at(-1));
@@ -241,7 +244,7 @@ test('@ac AC-01 @case AC-01.3 superseded read_file outputs collapse and formatWo
 		});
 		const expectedHash = crypto.createHash('sha256').update('export const v = 2;\n').digest('hex');
 		assert.match(workingSet, new RegExp(`expected_file_hash: ${expectedHash}`));
-		assert.match(workingSet, /export const v = 2;/);
+		assert.equal(workingSet.includes('export const v = 2;'), false);
 		const d1 = computeWorktreeDigest(worktreeDir, ['src/a.ts']);
 		fs.writeFileSync(file, 'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n');
 		const rangedRead = readFileTool(

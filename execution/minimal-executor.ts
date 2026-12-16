@@ -23,7 +23,14 @@ import { timedExec, timedSpan } from '../persistence/run-spans.ts';
 import { executeTool, minimalActionSchema } from './tools.ts';
 import { withLastSummary } from './last-summary.ts';
 import { repairFeedback, terminalEvidenceFailure } from './evidence-failure-message.ts';
-import { capResidue, checkpointFailure, feedbackAfterWrite, type CheckpointFailure } from './minimal-executor-helpers.ts';
+import {
+	capResidue,
+	checkpointFailure,
+	feedbackAfterWrite,
+	presenceStay,
+	type CheckpointFailure,
+	type PresenceTrack,
+} from './minimal-executor-helpers.ts';
 import type { RunPreparationResult } from './verification-preparation.ts';
 export { minimalActionSchema };
 export const MINIMAL_TOOL_CALL_CAP = 150;
@@ -57,6 +64,14 @@ export type {
 	AttemptOutcome,
 	MinimalExecutorOptions,
 } from './minimal-executor-types.ts';
+
+function presenceSentence(input: MinimalExecutorInput): string | null {
+	const missing =
+		input.auditGate === true
+			? checkMissingAuthoredFiles(input.worktreeDir, input.authoredPaths, input.authoredTestPaths)
+			: null;
+	return missing ?? checkRemainingRemovedPaths(input.worktreeDir, input.removedPaths);
+}
 
 /**
  * Governed working-set implementer loop with post-hoc validation and optional
@@ -133,6 +148,7 @@ export class MinimalExecutor {
 		const schema = minimalActionSchema();
 		let feedback = initialFeedback;
 		let attemptToolCalls = 0;
+		const presenceTrack: PresenceTrack = { remembered: null, continued: false };
 		while (true) {
 			if (this.clock() - started >= MINIMAL_ATTEMPT_WALL_MS) {
 				const prompt = this.buildPrompt(input, feedback, toolCalls);
@@ -170,7 +186,9 @@ export class MinimalExecutor {
 					: null;
 			const action = (outObj?.action ?? null) as GovernorActionOutput | null;
 			if (action?.kind === 'complete') {
-				const finished = await this.finishAttempt(input, { attempt, prompt, toolCalls, started, feedback, auditState, attemptStart });
+				const finished = await this.finishAttempt(input, {
+					attempt, prompt, toolCalls, started, feedback, auditState, attemptStart, presenceTrack,
+				});
 				if (!finished.done && finished.auditRequired) {
 					feedback = finished.feedback;
 					continue;
@@ -187,6 +205,7 @@ export class MinimalExecutor {
 				if (WRITE_TOOLS.has(toolName) && !dispatched.result?.error && !dispatched.result?.code) {
 					auditState.auditedDigest = null;
 					feedback = feedbackAfterWrite(feedback);
+					if (presenceSentence(input) !== presenceTrack.remembered) presenceTrack.remembered = null;
 				}
 				toolCalls.push({ toolName, parameters: action.parameters ?? {}, result: dispatched.result ?? null });
 				attemptToolCalls += 1;
@@ -216,6 +235,7 @@ export class MinimalExecutor {
 			started,
 			auditState,
 			attemptStart,
+			presenceTrack,
 		}: {
 			attempt: number;
 			prompt: string;
@@ -224,6 +244,7 @@ export class MinimalExecutor {
 			feedback?: string;
 			auditState?: AuditState | null;
 			attemptStart: number;
+			presenceTrack: PresenceTrack;
 		},
 	): Promise<AttemptOutcome> {
 		const scopePaths = input.authoredPaths ?? input.allowedWritePathPrefixes ?? [];
@@ -234,12 +255,14 @@ export class MinimalExecutor {
 				return { done: true, result: { status: 'completed', failureReason: null, attempts: attempt } };
 			}
 		}
-		const missing =
-			input.auditGate === true
-				? checkMissingAuthoredFiles(input.worktreeDir, input.authoredPaths, input.authoredTestPaths)
-				: null;
-		const remaining = checkRemainingRemovedPaths(input.worktreeDir, input.removedPaths);
-		const presence = missing ?? remaining;
+		const presence = presenceSentence(input);
+		const decision = presenceStay(presence, presenceTrack.remembered);
+		presenceTrack.remembered = decision.remembered;
+		if (presence && decision.stay) {
+			presenceTrack.continued = true;
+			if (auditState) auditState.auditedDigest = null;
+			return { done: false, auditRequired: true, feedback: presence };
+		}
 		if (presence) {
 			if (auditState) auditState.auditedDigest = null;
 			await this.writeTranscript(input, { attempt, prompt, toolCalls, failureReason: 'evidence-failed', passed: false, started });
@@ -303,7 +326,7 @@ export class MinimalExecutor {
 				return { done: false, feedback };
 			}
 		}
-		if (input.auditGate === true && auditState && !auditState.challenged) {
+		if (input.auditGate === true && auditState && !auditState.challenged && !presenceTrack.continued) {
 			const candidateDigest = computeWorktreeDigest(input.worktreeDir, scopePaths);
 			auditState.auditedDigest = candidateDigest;
 			auditState.challenged = true;

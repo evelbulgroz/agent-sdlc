@@ -1,6 +1,6 @@
 /**
- * Scopes a monorepo-wide specSummary and touched surfaces to a single DAG task.
- * Filters touched surfaces by task.pathPrefixes and prepends an explicit task scope header.
+ * Scopes a monorepo-wide specSummary to one DAG task.
+ * Keeps the task header and touched surfaces that are this task's authored or removed paths.
  */
 export interface TaskScopeTaskLike {
 	readonly taskId?: string;
@@ -37,38 +37,29 @@ export function scopeSpecSummaryForTask({
 	if (!task) {
 		return specSummary || '';
 	}
-	let scopedSummary = specSummary || '';
-	const prefixes = task.pathPrefixes ?? [];
-
-	if (prefixes.length > 0 && scopedSummary.includes('Touched Surfaces:')) {
-		const parts = scopedSummary.split('\n\n');
-		const mappedParts = parts.map((part) => {
-			if (!part.startsWith('Touched Surfaces:')) {
-				return part;
-			}
-			const lines = part.split('\n');
-			const header = lines[0] ?? 'Touched Surfaces:';
-			const surfaces = lines.slice(1);
-			const filteredSurfaces = surfaces.filter((line) => {
-				const trimmed = line.replace(/^[-*\s]+/, '').trim();
-				if (!trimmed) return false;
-				return prefixes.some((prefix) => {
-					const cleanPrefix = prefix.replace(/\/+$/, '');
-					const cleanSurface = trimmed.replace(/\/+$/, '');
-					return cleanSurface.startsWith(cleanPrefix) || cleanPrefix.startsWith(cleanSurface);
-				});
-			});
-			if (filteredSurfaces.length > 0) {
-				return [header, ...filteredSurfaces].join('\n');
-			}
-			return `${header}\n(Scoped to: ${prefixes.join(', ')})`;
-		});
-		scopedSummary = mappedParts.join('\n\n');
-	}
-
 	const taskHeader = formatTaskScope(task, siblingTestPaths);
+	const surfaces = scopedTouchedSurfaces(specSummary || '', task);
+	return surfaces ? `${taskHeader}\n\n${surfaces}` : taskHeader;
+}
 
-	return `${taskHeader}\n\n${scopedSummary}`;
+function scopedTouchedSurfaces(specSummary: string, task: TaskScopeTaskLike): string {
+	const allowed = new Set(
+		[...(task.authoredPaths ?? []), ...(task.removedPaths ?? [])]
+			.map((entry) => entry.trim())
+			.filter((entry) => entry.length > 0),
+	);
+	const kept: string[] = [];
+	for (const part of specSummary.split('\n\n')) {
+		if (!part.startsWith('Touched Surfaces:')) continue;
+		const lines = part.split('\n');
+		const header = lines[0] ?? 'Touched Surfaces:';
+		const surfaces = lines.slice(1).filter((line) => {
+			const trimmed = line.replace(/^[-*\s]+/, '').trim();
+			return trimmed.length > 0 && allowed.has(trimmed);
+		});
+		if (surfaces.length > 0) kept.push([header, ...surfaces].join('\n'));
+	}
+	return kept.join('\n\n');
 }
 
 export function formatTaskScope(
