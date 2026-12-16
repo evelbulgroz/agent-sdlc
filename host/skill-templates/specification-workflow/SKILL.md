@@ -230,3 +230,5 @@ owns no acceptance criteria. Every frozen `AC-NN` has one non-enabling owner.
 `deliveryLayers` values are `domain`, `application`, `ports`, `adapters`,
 `contracts`, `persistence`, `configuration`, `tooling`, or `documentation`.
 With a manifest, set each obligation `ownerTaskId` to that owning `taskId`.
+
+A default product plan admits at most five slices whose kind is vertical or activation. Enabling slices stay outside that count and still own no acceptance criteria. One further vertical or activation slice belongs in a later spec file docs/specs/drafts/<later-slug>.md with sibling docs/specs/drafts/<later-slug>.tasks.json. That later file's Assumptions contain one bullet of the form Earlier spec: <repository-relative path of the earlier markdown>. Its Acceptance criteria do not copy a line from the earlier file. Do not merge slices to stay under the count. Do not place two tasks in one slice so they share its acceptance criteria. Do not raise maxLogicalDispatches. The capacity formula is in `$AGENT_SDLC_PATH/policy/README.md`. `check-spec` does not reject the extra slice.
