@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "finished-test-signal",
+      "kind": "vertical",
+      "goal": "Keep a finished test script on the ordinary preflight failure path.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "finished-test-signal",
+      "sliceId": "finished-test-signal",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/preflight-gate.ts",
+        "workflow/preflight-install-signal.ts",
+        "workflow/preflight-install-failure.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a bare node_modules missing output still installs once",
+        "timeout": "the preflight command deadline is unchanged",
+        "empty": "an empty verifier output does not count as a finished test script",
+        "boundary": "workflow/preflight-gate.spec.mjs and fitness-app stay unedited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
