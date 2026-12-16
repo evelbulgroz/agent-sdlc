@@ -138,6 +138,54 @@ function selectRunnableTests(
 	return { name: 'test:e2e', command: e2eCommand, paths: testPaths };
 }
 
+function verificationArgv(task: VerificationPlanTask): readonly string[] {
+	return Array.isArray(task.verificationCommand) ? task.verificationCommand : [];
+}
+
+function argvListsPath(argv: readonly string[], repoPath: string, packagePath: string): boolean {
+	return argv.some((arg) => {
+		if (typeof arg !== 'string') return false;
+		const normalized = arg.split('\\').join('/');
+		return normalized === repoPath || normalized === packagePath;
+	});
+}
+
+export function omittedRunnableTestPaths(
+	task: VerificationPlanTask,
+	packageJson: PackageJsonLike = {},
+): string[] {
+	const prefix = `${task.targetPackage.replace(/\/+$/, '')}/`;
+	const seen = new Set<string>();
+	const authored: Array<{ repoPath: string; packagePath: string }> = [];
+	for (const candidate of task.authoredPaths ?? []) {
+		if (typeof candidate !== 'string') continue;
+		const repoPath = candidate.split('\\').join('/');
+		if (!repoPath.startsWith(prefix) || !isTestFilePath(repoPath) || seen.has(repoPath)) continue;
+		seen.add(repoPath);
+		authored.push({ repoPath, packagePath: repoPath.slice(prefix.length) });
+	}
+	const selected = selectRunnableTests(
+		packageJson,
+		authored.map((entry) => entry.packagePath),
+	);
+	const argv = verificationArgv(task);
+	const keep = (entry: { repoPath: string; packagePath: string }) =>
+		!argvListsPath(argv, entry.repoPath, entry.packagePath);
+	if (selected) {
+		const chosen = new Set(selected.paths);
+		return authored
+			.filter((entry) => !chosen.has(entry.packagePath) && keep(entry))
+			.map((entry) => entry.repoPath);
+	}
+	const testScript = packageJson.scripts?.test;
+	const e2eScript = packageJson.scripts?.['test:e2e'];
+	const unitMatches = typeof testScript === 'string' && TEST_FRAMEWORK_PATTERN.test(testScript);
+	const e2eIsUnit = typeof e2eScript === 'string' && TEST_FRAMEWORK_PATTERN.test(e2eScript);
+	const allE2e = authored.every((entry) => isPackageE2ePath(entry.packagePath));
+	if (!allE2e || !unitMatches || e2eIsUnit) return [];
+	return authored.filter(keep).map((entry) => entry.repoPath);
+}
+
 function resolveTargetedTestScript(
 	packageJson: PackageJsonLike,
 	testPaths: readonly string[],

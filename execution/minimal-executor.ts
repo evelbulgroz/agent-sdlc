@@ -15,6 +15,7 @@ import {
 	checkMissingAuthoredFiles,
 	checkRemainingRemovedPaths,
 	computeWorktreeDigest,
+	unchangedSkippedTestSentence,
 	evaluateEvidence,
 } from './minimal-verification.ts';
 import { confirmVerification } from './verification-retry.ts';
@@ -70,7 +71,9 @@ function presenceSentence(input: MinimalExecutorInput): string | null {
 		input.auditGate === true
 			? checkMissingAuthoredFiles(input.worktreeDir, input.authoredPaths, input.authoredTestPaths)
 			: null;
-	return missing ?? checkRemainingRemovedPaths(input.worktreeDir, input.removedPaths);
+	return missing
+		?? checkRemainingRemovedPaths(input.worktreeDir, input.removedPaths)
+		?? unchangedSkippedTestSentence(input.worktreeDir, input.skippedTestPaths, input.readParentFile);
 }
 
 /**

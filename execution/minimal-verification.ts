@@ -128,6 +128,35 @@ export function checkMissingAuthoredFiles(
 	return `AUDIT_REQUIRED: Cannot complete until all authoredPaths and authoredTestPaths exist on disk. Missing: ${missing.join(', ')}`;
 }
 
+const UNCHANGED_SKIPPED_PREFIX =
+	'AUDIT_REQUIRED: Cannot complete until this pre-existing authored test path differs from the task parent. The passing command does not run it. Unchanged: ';
+
+export function unchangedSkippedTestSentence(
+	worktreeDir: string | null | undefined,
+	skippedTestPaths: readonly string[] | null | undefined,
+	readParentFile: ((repoRelativePath: string) => Uint8Array | null) | null | undefined,
+): string | null {
+	if (!worktreeDir || !readParentFile || !skippedTestPaths || skippedTestPaths.length === 0) return null;
+	const unchanged: string[] = [];
+	for (const repoPath of skippedTestPaths) {
+		const absolute = path.join(worktreeDir, repoPath);
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(absolute);
+		} catch {
+			continue;
+		}
+		if (!stat.isFile()) continue;
+		const current = fs.readFileSync(absolute);
+		const parent = readParentFile(repoPath);
+		if (parent === null) continue;
+		const parentBytes = Buffer.isBuffer(parent) ? parent : Buffer.from(parent);
+		if (current.equals(parentBytes)) unchanged.push(repoPath);
+	}
+	if (unchanged.length === 0) return null;
+	return `${UNCHANGED_SKIPPED_PREFIX}${unchanged.join(', ')}`;
+}
+
 export function checkRemainingRemovedPaths(
 	worktreeDir: string | null | undefined,
 	removedPaths: readonly string[] = [],

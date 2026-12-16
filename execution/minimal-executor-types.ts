@@ -61,6 +61,8 @@ export interface MinimalExecutorInput extends MinimalPromptInput {
 	readonly authoredPaths?: readonly string[];
 	readonly removedPaths?: readonly string[];
 	readonly authoredTestPaths?: readonly string[];
+	readonly skippedTestPaths?: readonly string[];
+	readonly readParentFile?: (repoRelativePath: string) => Uint8Array | null;
 	readonly allowedWritePathPrefixes?: readonly string[];
 	readonly allowedPackages?: readonly string[];
 	readonly auditGate?: boolean;

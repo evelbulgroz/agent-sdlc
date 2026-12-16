@@ -17,6 +17,7 @@ import {
 	type PackageJsonLike,
 	type TaskPromptContextLike,
 	type VerificationPlanTask,
+	omittedRunnableTestPaths,
 	resolveTaskVerificationContext,
 	resolveTaskVerificationSequence,
 	withContractPreservationCommands,
@@ -123,6 +124,41 @@ export interface TaskExecutorOptions {
 	readonly capabilityId?: string | null;
 	readonly programmerTurn?: unknown;
 	readonly requireWriteToComplete?: boolean | null;
+}
+
+function gitBytes(value: string | Buffer): Buffer {
+	return typeof value === 'string' ? Buffer.from(value) : value;
+}
+
+function gitStatus(error: unknown): number | null {
+	if (!error || typeof error !== 'object' || !('status' in error)) return null;
+	return typeof error.status === 'number' ? error.status : null;
+}
+
+function readParentBlob(
+	gitCli: GitCliFn,
+	cwd: string,
+	parentTreeSha: string,
+	repoRelativePath: string,
+): Buffer | null {
+	const gitOptions: Record<string, unknown> = { cwd, stdio: ['ignore', 'pipe', 'pipe'] };
+	const listed = gitBytes(gitCli('git', ['ls-tree', '-r', parentTreeSha, '--', repoRelativePath], gitOptions)).toString('utf8');
+	if (listed.length === 0) return null;
+	const match = /^[0-7]+ blob ([a-f0-9]{40})\t(.+)\n?$/.exec(listed);
+	if (!match || match[2] !== repoRelativePath) {
+		throw new Error(`Parent listing for ${repoRelativePath} is not one blob`);
+	}
+	const oid = match[1] ?? '';
+	try {
+		return gitBytes(gitCli('git', ['cat-file', 'blob', oid], gitOptions));
+	} catch (blobError) {
+		try {
+			gitCli('git', ['cat-file', '-e', oid], gitOptions);
+		} catch (existsError) {
+			if (gitStatus(existsError) === 1) return null;
+		}
+		throw blobError;
+	}
 }
 
 export class TaskExecutor {
@@ -403,6 +439,8 @@ export class TaskExecutor {
 				acceptanceCriteria: effectiveTaskPromptContext.acceptanceCriteria ?? p.acceptanceCriteria,
 				agentsMd: p.agentsMd,
 				auditGate,
+				skippedTestPaths: omittedRunnableTestPaths(task, packageJson),
+				readParentFile: (repoRelativePath) => readParentBlob(this.gitCli, this.rootDir, p.parentTreeSha, repoRelativePath),
 			});
 		} catch (error) {
 			this.runtimeStore.updateTaskStatus(runId, task.taskId, { status: 'failed' });
