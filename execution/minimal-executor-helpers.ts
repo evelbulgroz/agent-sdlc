@@ -26,8 +26,10 @@ export function checkpointFailure(error: unknown): CheckpointFailure | undefined
 			candidateTreeSha: candidateTreeSha.data, sourceMismatch: diagnostic.data } : undefined;
 }
 
+const STALE_AUDIT_CHALLENGE = 'AUDIT_REQUIRED (candidateDigest=';
+
 export function feedbackAfterWrite(feedback: string): string {
-	if (feedback.startsWith('AUDIT_REQUIRED')) return FILE_MODIFIED_FEEDBACK;
+	if (feedback.startsWith(STALE_AUDIT_CHALLENGE)) return FILE_MODIFIED_FEEDBACK;
 	if (!feedback.startsWith('quality-gate failed')) return feedback;
 	const splitAt = feedback.indexOf('\n');
 	return `Quality-gate findings below are the pre-write result.${splitAt === -1 ? '' : feedback.slice(splitAt)}`;

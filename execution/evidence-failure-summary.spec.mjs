@@ -244,3 +244,56 @@ test('@ac AC-02 @case AC-02.5 a source-mismatch checkpoint keeps its binding and
 		await loop.close();
 	}
 });
+
+test('a source write keeps a missing authored path in the next prompt', async () => {
+	const loop = openLoop({
+		label: 'keep-missing-path',
+		script: [
+			{ action: { kind: 'complete', summary: 'first' } },
+			{ action: { kind: 'tool_call', toolName: 'write_file', parameters: { path: 'src/note.txt', content: 'edited\n' } } },
+			{ action: { kind: 'complete', summary: 'second' } },
+		],
+	});
+	try {
+		const result = await loop.executor.execute(loopInput(loop.worktreeDir, {
+			auditGate: true,
+			authoredPaths: ['src/missing.ts'],
+			maxSourceEditIterations: 2,
+		}));
+		const prompt = String(loop.governor.calls[2].prompt);
+		assert.match(prompt, /Missing: src\/missing\.ts/);
+		assert.equal(prompt.includes('candidateDigest'), false);
+		assert.equal(prompt.includes('Previous check reported an issue'), false);
+		assert.equal(fs.readFileSync(path.join(loop.worktreeDir, 'src/note.txt'), 'utf8'), 'edited\n');
+		assert.equal(result.status, 'failed');
+		assert.equal(result.failureReason, 'evidence-failed');
+	} finally {
+		await loop.close();
+	}
+});
+
+test('a source write keeps a removed path that is still on disk', async () => {
+	const loop = openLoop({
+		label: 'keep-removed-path',
+		script: [
+			{ action: { kind: 'complete', summary: 'first' } },
+			{ action: { kind: 'tool_call', toolName: 'write_file', parameters: { path: 'src/note.txt', content: 'edited\n' } } },
+			{ action: { kind: 'complete', summary: 'second' } },
+		],
+	});
+	try {
+		fs.mkdirSync(path.join(loop.worktreeDir, 'src'), { recursive: true });
+		fs.writeFileSync(path.join(loop.worktreeDir, 'src/old.ts'), 'export const old = 1;\n');
+		const result = await loop.executor.execute(loopInput(loop.worktreeDir, {
+			removedPaths: ['src/old.ts'],
+			maxSourceEditIterations: 2,
+		}));
+		const prompt = String(loop.governor.calls[2].prompt);
+		assert.match(prompt, /Still on disk: src\/old\.ts/);
+		assert.equal(prompt.includes('Previous check reported an issue'), false);
+		assert.equal(result.status, 'failed');
+		assert.equal(result.failureReason, 'evidence-failed');
+	} finally {
+		await loop.close();
+	}
+});
