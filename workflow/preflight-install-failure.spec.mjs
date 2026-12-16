@@ -54,6 +54,14 @@ function fixture(t, outputs, installError = null) {
 	return { ...f, runtimeDir: worktree, snapshot, events, counts: () => ({ verifies, installs }) };
 }
 
+const FINISHED_TEST_SCRIPT = 'Test failed. See above for more details.';
+const MISSING_INSTALL = 'node_modules missing';
+
+function recordedPreflightStatus(snapshot, artifacts) {
+	if (!snapshot.preflightBindingArtifact) return null;
+	return artifacts.readJson(snapshot.preflightBindingArtifact).status ?? null;
+}
+
 test('@ac AC-02 @case AC-02.1 missing node_modules reinstalls once and reruns preflight', async t => {
 	const f = fixture(t, ['node_modules missing', 'OK']);
 	const result = await executePreflightForSnapshot(f.runtime, f.snapshot);
@@ -108,6 +116,41 @@ test('@ac AC-02 @case AC-02.1 missing install output mixed with coverage or port
 		assert.deepEqual(f.events, ['verify', 'install', 'verify']);
 		assert.ok(snapshot.preflightBindingArtifact);
 	}
+});
+
+test('@ac AC-01 @case AC-01.1 a finished test script that warns about node_modules does not reinstall', async t => {
+	const mixed = `${FINISHED_TEST_SCRIPT}\n${MISSING_INSTALL}`;
+	const plain = mixed.replace(MISSING_INSTALL, '');
+	const warned = fixture(t, [mixed]);
+	const unmarked = fixture(t, [plain]);
+	const warnedResult = await executePreflightForSnapshot(warned.runtime, warned.snapshot);
+	const plainResult = await executePreflightForSnapshot(unmarked.runtime, unmarked.snapshot);
+	for (const run of [warned, unmarked]) {
+		assert.deepEqual(run.counts(), { verifies: 1, installs: 0 });
+		assert.equal(fs.existsSync(getHydrationMarkerPath(run.runtimeDir)), true);
+	}
+	assert.equal(warnedResult.snapshot.blockedReason, plainResult.snapshot.blockedReason);
+	assert.notEqual(warnedResult.snapshot.blockedReason, 'HYDRATION_FAILED');
+	assert.notEqual(recordedPreflightStatus(warnedResult.snapshot, warned.artifacts), 'OK');
+	assert.notEqual(recordedPreflightStatus(plainResult.snapshot, unmarked.artifacts), 'OK');
+});
+
+test('@ac AC-01 @case AC-01.2 a finished test on the second result keeps the ordinary failure', async t => {
+	const second = `${FINISHED_TEST_SCRIPT}\n${MISSING_INSTALL}`;
+	const plainSecond = second.replace(MISSING_INSTALL, '');
+	const mixed = fixture(t, [MISSING_INSTALL, second]);
+	const plain = fixture(t, [MISSING_INSTALL, plainSecond]);
+	const mixedResult = await executePreflightForSnapshot(mixed.runtime, mixed.snapshot);
+	const plainResult = await executePreflightForSnapshot(plain.runtime, plain.snapshot);
+	for (const run of [mixed, plain]) {
+		assert.deepEqual(run.counts(), { verifies: 2, installs: 1 });
+		assert.equal(fs.existsSync(getHydrationMarkerPath(run.runtimeDir)), true);
+	}
+	assert.equal(mixedResult.snapshot.blockedReason, plainResult.snapshot.blockedReason);
+	assert.equal(mixedResult.snapshot.lastError.code, plainResult.snapshot.lastError.code);
+	assert.notEqual(mixedResult.snapshot.blockedReason, 'HYDRATION_FAILED');
+	assert.notEqual(recordedPreflightStatus(mixedResult.snapshot, mixed.artifacts), 'OK');
+	assert.notEqual(recordedPreflightStatus(plainResult.snapshot, plain.artifacts), 'OK');
 });
 
 test('@ac AC-02 @case AC-02.2 mixed missing install output on the second verification blocks as hydration failure', async t => {

@@ -29,6 +29,7 @@ import { checkFinalObligationEvidence } from './final-obligation-evidence.ts';
 import { blockQualityCheckpoint } from './quality-interrupt.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
 import { hydrateWorktree, invalidateHydrationMarker } from './hydration.ts';
+import { isMissingInstallSignal } from './preflight-install-signal.ts';
 import { blockCandidatePreflight } from './candidate-preflight-failure.ts';
 import { offerPreflightRepair } from './preflight-repair-offer.ts';
 
@@ -367,12 +368,12 @@ export async function executePreflightForSnapshot(
 		}),
 	});
 	let verifierResult = await verify();
-	if (verifierResult.status === 'FAIL' && verifierResult.sanitizedOutput.includes('node_modules missing')) {
+	if (verifierResult.status === 'FAIL' && isMissingInstallSignal(verifierResult.sanitizedOutput)) {
 		invalidateHydrationMarker(worktreeDir);
 		await hydrateWorktree({ worktreeDir, allowedPackages: auth.allowedPackages,
 			runner: runtime.execCli, now: runtime.now() });
 		verifierResult = await verify();
-		if (verifierResult.status === 'FAIL' && verifierResult.sanitizedOutput.includes('node_modules missing')) {
+		if (verifierResult.status === 'FAIL' && isMissingInstallSignal(verifierResult.sanitizedOutput)) {
 			const next = runtime.transition(snapshot, {
 				to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: `preflight-install-${snapshot.runtimeRevision}`,
 				updates: { blockedReason: 'HYDRATION_FAILED', lastError: {
