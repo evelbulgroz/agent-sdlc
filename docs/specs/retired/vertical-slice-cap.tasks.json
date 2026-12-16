@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "skill-cap",
+      "kind": "vertical",
+      "goal": "State the five-slice cap and the later-spec file shape in the specification skill template.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "readme-cap",
+      "kind": "vertical",
+      "goal": "Record the capacity formula and prove check-spec stays ready while quality validation rejects six counted slices.",
+      "acceptanceCriteria": ["AC-02", "AC-03"],
+      "dependsOn": ["skill-cap"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "skill-cap-task",
+      "sliceId": "skill-cap",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/vertical-slice-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["documentation"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a Task manifest section that omits at most five fails AC-01.1",
+        "timeout": "the test reads the template and does not call the governor",
+        "empty": "enabling slices stay outside the count and still own no acceptance criteria",
+        "boundary": "the new paragraph does not contain 24576, and both files stay within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "readme-cap-task",
+      "sliceId": "readme-cap",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/README.md",
+        "policy/vertical-slice-budget.spec.mjs"
+      ],
+      "pathPrefixes": ["policy"],
+      "generatedOutputs": [],
+      "dependsOn": ["skill-cap-task"],
+      "deliveryLayers": ["documentation"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "validateQualityPlan on six vertical slices throws required 28, and a missing six need 28 fails AC-02.2",
+        "timeout": "the test reads the guide, calls check-spec and validateQualityPlan, and does not call the governor",
+        "empty": "an enabling slice is outside the counted S, in the new bullet and in validateQualityPlan",
+        "boundary": "five counted slices return at 24, six throw required 28, and both files stay within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
