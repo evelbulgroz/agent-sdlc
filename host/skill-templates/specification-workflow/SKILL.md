@@ -156,7 +156,11 @@ closed to the keys above, plus optional `capabilities`.
 - Each `caseId` must be absent from `testFile` when the draft is checked. A
   missing `testFile` is fine. When `check-spec` or `shell start` reports an
   occupied case, follow that reported remedy. Do not delete tests to make a
-  review packet fit.
+  review packet fit. When the remedy says a `@case` tag cannot be resolved,
+  that file has a title the checker cannot read, such as `it.each` with a
+  printf placeholder. Point `testFile` at a different spec whose titles are
+  literal, or at a spec that does not exist yet. The new test may read the
+  unresolved file. Keep the existing tests.
 - `ownerTaskId` is `task-0` when no task manifest is passed. When a manifest
   is passed, it is the task whose slice lists `criterionId`.
 - `obligationId`, `ownerTaskId`, `profileId`, and `caseKey` match
@@ -234,3 +238,7 @@ With a manifest, set each obligation `ownerTaskId` to that owning `taskId`.
 A default product plan admits at most five slices whose kind is vertical or activation. Enabling slices stay outside that count and still own no acceptance criteria. One further vertical or activation slice belongs in a later spec file docs/specs/drafts/<later-slug>.md with sibling docs/specs/drafts/<later-slug>.tasks.json. That later file's Assumptions contain one bullet of the form Earlier spec: <repository-relative path of the earlier markdown>. Its Acceptance criteria do not copy a line from the earlier file. Do not merge slices to stay under the count. Do not place two tasks in one slice so they share its acceptance criteria. Do not raise maxLogicalDispatches. The capacity formula is in `$AGENT_SDLC_PATH/policy/README.md`. `check-spec` does not reject the extra slice.
 
 One vertical slice owns one behavior and the tests that prove it. A second behavior is a later slice in the same manifest with its own acceptance criteria. Do not split one behavior across two tasks in that slice. A case whose proving file is omitted by the slice verification command is its own criterion on a slice whose verification command runs that file. A task that changes an assertion an existing spec already pins lists that spec as an authored path. Stay inside the ceilings in `$AGENT_SDLC_PATH/policy/README.md`. Do not raise those ceilings. A task that passes `check-spec` under those ceilings can still be too wide to finish in one attempt.
+
+When a later task changes behavior that existing tests already execute, do not leave the required test updates on an enabling slice. An enabling slice has no acceptance criteria, and its suite can pass before the behavior changes, so a skipped edit still completes. Each required edit is a case on the vertical task that authors that spec. The case fails while the edit is absent, including when production behavior is still unchanged. The activating task authors every spec that fails once the behavior lands. When that set exceeds the task path ceiling, end the spec before activation. The later spec carries the remaining cases on vertical tasks, and one later task activates the behavior. An intermediate size or budget is a task-boundary measurement. The acceptance case states the lasting limit, and it says the test does not assert the intermediate measurement.
+
+A task is atomic. Its verification command passes using only that task's authored paths and the tree it inherits. The command does not stay red until a later task edits a file this command already runs.
