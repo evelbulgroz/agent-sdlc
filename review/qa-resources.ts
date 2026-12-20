@@ -3,7 +3,7 @@ import type { QualityPolicy } from '../policy/contracts/quality-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { CriticGateRuntimeLike } from './critic-gate.ts';
 import type { CriticGovernorLike, CriticGovernorResult } from './critic-review.ts';
-import { buildCriticOperationId, computeScopeDigest } from './critic-review.ts';
+import { buildCriticOperationId, computeScopeDigest, CriticReviewAdapter } from './critic-review.ts';
 
 const Count = z.number().int().nonnegative().safe();
 const Charge = z.object({
@@ -27,7 +27,7 @@ export type QaDispatchLimits = {
 	maxFailovers: number;
 };
 
-export function qaDispatchIntent(runId: string, attemptKey: string, generation: number, limits: QaDispatchLimits) {
+function qaDispatchIntent(runId: string, attemptKey: string, generation: number, limits: QaDispatchLimits) {
 	return {
 		governorOperationId: buildCriticOperationId({
 			runId, phase: 'qa', scopeDigest: computeScopeDigest(attemptKey), generation,
@@ -116,7 +116,24 @@ function accounting(
 	return usage;
 }
 
-export function governedQaDispatch(
+export function prepareCheckpointQaDispatch(runtime: CriticGateRuntimeLike, {
+	runId, reservationId, attemptKey, generation, limits, policy,
+}: {
+	runId: string; reservationId: string; attemptKey: string; generation: number;
+	limits: QaDispatchLimits; policy: QualityPolicy;
+}) {
+	const adapter = new CriticReviewAdapter({
+		rootDir: runtime.registry.rootDir,
+		governor: governedQaDispatch(runtime, runId, reservationId, limits, policy),
+		runtimeStore: runtime.runtimeStore,
+	});
+	const effectiveGeneration = adapter.resolveEffectiveGeneration({
+		runId, phase: 'qa', scopeDigest: computeScopeDigest(attemptKey), generation,
+	});
+	return { adapter, generation: effectiveGeneration, intent: qaDispatchIntent(runId, attemptKey, effectiveGeneration, limits) };
+}
+
+function governedQaDispatch(
 	runtime: CriticGateRuntimeLike, runId: string, reservationId: string, limits: QaDispatchLimits, policy: QualityPolicy,
 ): CriticGovernorLike {
 	const governor = runtime.governor;
@@ -128,6 +145,9 @@ export function governedQaDispatch(
 		async execute(request) {
 			const operationId = request.operationId;
 			if (typeof operationId !== 'string') throw new SdlcError('INVALID_CONTRACT', 'QA dispatch operation identity missing');
+			if (quality.getQaDispatchIntent(runId, reservationId)?.governorOperationId !== operationId) {
+				throw new SdlcError('STORE_RECONCILIATION_FAILED', 'QA dispatch operation differs from its durable intent');
+			}
 			let result: CriticGovernorResult | undefined;
 			let failure: unknown;
 			try { result = await governor.execute(request); } catch (error: unknown) { failure = error; }

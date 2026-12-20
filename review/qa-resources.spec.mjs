@@ -7,6 +7,7 @@ import { sha256 } from '../policy/contracts.ts';
 import { makeFixture } from '../testing/test-support.mjs';
 import { policy as baseline } from '../testing/quality-test-support.ts';
 import { runCheckpointQaCritic } from './qa-checkpoint.ts';
+import { recoverAbandonedQaDispatches } from './qa-resources.ts';
 
 function fixture(t, options = {}) {
 	const f = makeFixture('qa-resources');
@@ -229,6 +230,9 @@ test('follow-up resource limits use freshly charged remaining budget and replay 
 	const f = fixture(t, { followUp: true, policy: { followUpDispatches: 1 } });
 	assert.equal((await f.run()).status, 'PASS');
 	assert.equal(f.calls.length, 2);
+	assert.deepEqual(f.budget().reservations.map(({ operationId }) =>
+		f.store.quality.getQaDispatchIntent(f.runId, operationId).governorOperationId),
+		f.calls.map(({ operationId }) => operationId));
 	assert.deepEqual(f.calls[0].requestedLimits, {
 		maxPromptTokens: 10000, maxCompletionTokens: 666, maxPhysicalAttempts: 3, maxRetriesPerRoute: 2, maxFailovers: 0,
 	});
@@ -242,6 +246,45 @@ test('follow-up resource limits use freshly charged remaining budget and replay 
 	assert.equal((await f.run()).status, 'PASS');
 	assert.equal(f.calls.length, 2);
 	assert.deepEqual(f.budget(), before);
+});
+
+test('recovery charges actual follow-up usage when interrupted after governor settlement', async t => {
+	const f = fixture(t, { followUp: true, policy: { followUpDispatches: 1 } });
+	const quality = f.store.quality;
+	const charge = quality.chargeBudget;
+	quality.chargeBudget = (...args) => {
+		if (f.calls.length === 2) throw new Error('injected loss before recording follow-up charge');
+		return charge(...args);
+	};
+	await assert.rejects(f.run(), /injected loss/);
+	assert.deepEqual(f.budget().reservations.map(({ status }) => status), ['consumed', 'reserved']);
+	quality.chargeBudget = charge;
+	recoverAbandonedQaDispatches(f.request.runtime, f.runId);
+	assert.deepEqual(f.budget().reservations.map(({ status }) => status), ['consumed', 'interrupted']);
+	assert.equal(f.budget().counters.physicalCalls, 2);
+	assert.equal(f.budget().counters.inputTokens, 246);
+	assert.equal(f.budget().counters.outputTokens, 90);
+	const recovered = f.budget();
+	recoverAbandonedQaDispatches(f.request.runtime, f.runId);
+	assert.deepEqual(f.budget(), recovered);
+	assert.equal(f.calls.length, 2);
+});
+
+test('QA denies operation identity drift after reservation without dispatching', async t => {
+	const f = fixture(t);
+	const quality = f.store.quality;
+	const reserve = quality.reserveBudget;
+	const operations = {};
+	f.request.runtime.governor.getRunOperations = () => operations;
+	quality.reserveBudget = (...args) => {
+		const result = reserve(...args);
+		operations[`${f.runId}:critic:qa:prior:g7`] = { state: 'failed' };
+		return result;
+	};
+	await assert.rejects(f.run(), /operation differs from its durable intent/);
+	assert.equal(f.calls.length, 0);
+	assert.equal(f.budget().reservations[0].status, 'interrupted');
+	assert.equal(f.budget().counters.physicalCalls, 0);
 });
 
 test('synthetic provider-free QA still cannot exceed logical dispatch capacity', async t => {

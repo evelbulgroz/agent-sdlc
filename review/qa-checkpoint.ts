@@ -11,7 +11,6 @@ import {
 	qaCheckpointAttemptKey,
 	type CriticReviewLike,
 } from './critic-budget.ts';
-import { CriticReviewAdapter } from './critic-review.ts';
 import {
 	attachFinalFields,
 	evidenceSourcePaths,
@@ -21,7 +20,7 @@ import {
 } from './final-packet-sources.ts';
 import { packQualityEvidencePacket } from './quality-evidence-packing.ts';
 import { makeQualityRetrievalRequest, retrieveQualitySource } from './quality-evidence-retrieval.ts';
-import { governedQaDispatch, qaDispatchIntent, qaDispatchLimits, qaReplayAccounted,
+import { prepareCheckpointQaDispatch, qaDispatchLimits, qaReplayAccounted,
 	recoverAbandonedQaDispatches, settleUndispatchedQa } from './qa-resources.ts';
 import { promptPacketText, qaReviewScope } from './qa-slice-scope.ts';
 import { checkpointQaDispatchSlot } from './qa-dispatch-slot.ts';
@@ -200,13 +199,16 @@ export async function runCheckpointQaCritic({
 	}
 	try {
 		quality.reserveBudget(snapshot.runId, {
+	const dispatch = prepareCheckpointQaDispatch(runtime, {
+		runId: snapshot.runId, reservationId: operationId, attemptKey: dispatchAttemptKey,
+		generation: snapshot.activeGeneration ?? candidateRevision, limits: requestedLimits, policy,
+	});
 			operationId,
 			kind: 'review',
 			checkpointId,
 			candidateRevision,
 			status: 'reserved',
-		}, qaDispatchIntent(snapshot.runId, dispatchAttemptKey,
-			snapshot.activeGeneration ?? candidateRevision, requestedLimits));
+		}, dispatch.intent);
 	} catch (error: unknown) {
 		if (error instanceof Error && /budget exhausted/i.test(error.message)) {
 			return Object.freeze({
@@ -223,19 +225,14 @@ export async function runCheckpointQaCritic({
 
 	const draft = runtime.artifactStore.readJson(snapshot.draftArtifact);
 	const loaded = runtime.registry.loadRole('critic-reviewer');
-	const adapter = new CriticReviewAdapter({
-		rootDir: runtime.registry.rootDir,
-		governor: governedQaDispatch(runtime, snapshot.runId, operationId, requestedLimits, policy),
-		runtimeStore: runtime.runtimeStore,
-	});
 	const scope = qaReviewScope(typeof draft.goal === 'string' ? draft.goal : '',
 		closure.binding.checkpointKind, obligations);
 	const compactedText = promptPacketText(packet.text, checkpointKind);
 	let result;
 	try {
-		result = await adapter.executeReview({
+		result = await dispatch.adapter.executeReview({
 			runId: snapshot.runId,
-			generation: snapshot.activeGeneration ?? candidateRevision,
+			generation: dispatch.generation,
 			phase: 'qa',
 			scope: dispatchAttemptKey,
 			authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
@@ -271,12 +268,16 @@ export async function runCheckpointQaCritic({
 			try {
 				quality.reserveBudget(snapshot.runId, {
 					operationId: request.operationId,
+			const followUpAttemptKey = `${dispatchAttemptKey}:follow-up:${request.operationId}`;
+			const followUpDispatch = prepareCheckpointQaDispatch(runtime, {
+				runId: snapshot.runId, reservationId: request.operationId, attemptKey: followUpAttemptKey,
+				generation: snapshot.activeGeneration ?? candidateRevision, limits: followUpLimits, policy,
+			});
 					kind: 'follow-up',
 					checkpointId,
 					candidateRevision,
 					status: 'reserved',
-				}, qaDispatchIntent(snapshot.runId, `${dispatchAttemptKey}:follow-up:${request.operationId}`,
-					snapshot.activeGeneration ?? candidateRevision, followUpLimits));
+				}, followUpDispatch.intent);
 			} catch (error: unknown) {
 				if (!(error instanceof Error) || !/budget exhausted/i.test(error.message)) throw error;
 				return Object.freeze({
@@ -314,7 +315,6 @@ export async function runCheckpointQaCritic({
 					artifactHash, attemptKey, retrievalArtifacts,
 				});
 			}
-			const followUpAttemptKey = `${dispatchAttemptKey}:follow-up:${request.operationId}`;
 			const followUpArtifactHash = sha256({
 				originalArtifactHash: artifactHash,
 				requestHash: sha256(request),
@@ -322,14 +322,9 @@ export async function runCheckpointQaCritic({
 			});
 			let followUpResult;
 			try {
-				const followUpAdapter = new CriticReviewAdapter({
-					rootDir: runtime.registry.rootDir,
-					governor: governedQaDispatch(runtime, snapshot.runId, request.operationId, followUpLimits, policy),
-					runtimeStore: runtime.runtimeStore,
-				});
-				followUpResult = await followUpAdapter.executeReview({
+				followUpResult = await followUpDispatch.adapter.executeReview({
 					runId: snapshot.runId,
-					generation: snapshot.activeGeneration ?? candidateRevision,
+					generation: followUpDispatch.generation,
 					phase: 'qa',
 					scope: followUpAttemptKey,
 					authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
