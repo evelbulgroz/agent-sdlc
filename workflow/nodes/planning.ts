@@ -25,6 +25,7 @@ import {
 	getAndValidateAuthorization,
 } from '../node-helpers.ts';
 import { taskManifestHash } from '../specification.ts';
+import { assertOrdinaryDispatchPermitted } from '../pilot-dispatch-guard.ts';
 
 function assertFreezePacking(
 	runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>,
@@ -97,6 +98,7 @@ export function createPlanTasksNode(runtime: WorkflowRuntimeLike) {
 				draft,
 				taskManifest,
 				authorization: auth,
+				rootDir: runtime.rootDir,
 				now: runtime.now,
 			});
 		const preparation = freezePreparationSelection(
@@ -202,6 +204,7 @@ export function createExecutePlanCriticNode(runtime: WorkflowRuntimeLike) {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
 		let current = snapshot;
+		assertOrdinaryDispatchPermitted(runtime, current);
 		const plan = runtime.runtimeStore.getTaskPlan(current.runId);
 		if (!plan) {
 			throw new SdlcError('TASK_PLAN_INVALID', `Task plan not found for run ${current.runId}`);

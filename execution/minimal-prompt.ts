@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { citationRule, verificationBlock } from './ac-author-feedback.ts';
 import { assertToolPathContained, safeCanonicalPath } from './tool-path-guards.ts';
+import type { PilotFixtureToolSurface } from './pilot-fixture-tools.ts';
 
 const IMPLEMENT_SENTENCE =
 	'Implement the task in the worktree. Read, search, edit, and run the allowlisted pnpm command. Declare complete only when every file that must exist is on disk, every file that must be absent is absent, and the allowlisted command has passed.';
@@ -10,6 +11,7 @@ const COMPACT_WRITE_TOOLS: ReadonlySet<string> = new Set([
 	'write_file',
 	'replace_in_file',
 	'replace_snapshot_range',
+	'propose_edit',
 	'delete_file',
 ]);
 
@@ -24,6 +26,7 @@ export interface MinimalPromptInput {
 	readonly targetedVerificationCommand?: readonly string[] | null;
 	readonly verificationCommands?: readonly (readonly string[])[];
 	readonly generatorCommand?: readonly string[] | null;
+	readonly pilotFixtureTools?: PilotFixtureToolSurface;
 	readonly [key: string]: unknown;
 }
 
@@ -57,6 +60,7 @@ export function compactToolCallEntry(
 	const toolName = call?.toolName;
 	const params = call?.parameters ?? {};
 	const result = call?.result ?? {};
+	if (toolName === 'propose_edit') return `${toolName} ${JSON.stringify({ path: params.path })}\n${JSON.stringify(result)}`;
 	if (
 		toolName === 'write_file' ||
 		toolName === 'replace_in_file' ||
@@ -183,35 +187,34 @@ export function formatWorkingSetBlock(input: MinimalPromptInput = {}): string | 
 	return `### Working set\n${entries.join('\n\n')}`;
 }
 
+function taskOpening(input: MinimalPromptInput, instructions: string, boundary: string, commands = ''): string {
+	const criteria = (input.acceptanceCriteria ?? [])
+		.map((item, index) => `${index + 1}. ${item}`)
+		.join('\n');
+	return [
+		instructions, `Task: ${String(input.taskId ?? '')}`, boundary, input.specSummary ?? '',
+		commands, criteria, citationRule(input.acceptanceCriteria), input.agentsMd ?? '',
+	].filter((part) => part !== '').join('\n');
+}
+
+export function pilotStagePrompt(input: MinimalPromptInput, instructions: string): string {
+	const boundary = formatTaskBoundary(input);
+	return [taskOpening(input, instructions, boundary), boundary].join('\n');
+}
+
 export function promptBlocks(
 	input: MinimalPromptInput,
 	feedback = '',
 	toolCalls: readonly MinimalToolCallRecord[] = [],
 ): string[] {
-	const criteria = (input.acceptanceCriteria ?? [])
-		.map((item, index) => `${index + 1}. ${item}`)
-		.join('\n');
-	const commandsSection = formatAllowlistedCommands(input);
+	const commandsSection = input.pilotFixtureTools ? '' : formatAllowlistedCommands(input);
 	const boundary = formatTaskBoundary(input);
-	const blocks: string[] = [
-		[
-			IMPLEMENT_SENTENCE,
-			`Task: ${String(input.taskId ?? '')}`,
-			boundary,
-			input.specSummary ?? '',
-			commandsSection,
-			criteria,
-			citationRule(input.acceptanceCriteria),
-			input.agentsMd ?? '',
-		]
-			.filter((part) => part !== '')
-			.join('\n'),
-	];
+	const blocks = [taskOpening(input, input.pilotFixtureTools?.instructions ?? IMPLEMENT_SENTENCE, boundary, commandsSection)];
 	for (let index = 0; index < toolCalls.length; index += 1) {
 		const body = compactToolCallEntry(toolCalls[index], index, toolCalls, input);
 		blocks.push(index === 0 ? `### Tool results\n${body}` : body);
 	}
-	const workingSetBlock = formatWorkingSetBlock(input);
+	const workingSetBlock = input.pilotFixtureTools ? null : formatWorkingSetBlock(input);
 	if (workingSetBlock) blocks.push(workingSetBlock);
 	blocks.push(boundary);
 	if (feedback) blocks.push(verificationBlock(feedback, toolCalls));

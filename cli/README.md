@@ -59,6 +59,14 @@ agent-sdlc check-spec --goal-file docs/specs/drafts/<slug>.md \
   [--obligations-file docs/specs/drafts/<slug>.obligations.json] \
   [--task-plan-file docs/specs/drafts/<slug>.tasks.json] [--json]
 
+# Offline pilot planning bindings
+agent-sdlc check-spec --pilot-preview --pilot-base-commit <full-commit-sha> \
+  --goal-file <path> --task-plan-file <path> --obligations-file <path> --json
+
+# Read-only smoke approval preflight (no launch)
+agent-sdlc pilot smoke-preflight --file <manifest.json> --governor-root <dir> \
+  --codex-binary <path> [--root <engine-dir>] [--approved-hash <hash>] --json
+
 # Headless lifecycle & maintenance subcommands
 agent-sdlc list [--json]
 agent-sdlc status --run <run-id> [--json]
@@ -79,3 +87,81 @@ agent-sdlc learnings validate [--json]
 agent-sdlc learnings stats [--json]
 agent-sdlc learnings graduations [--advisory|--warn-only] [--root <dir>] [--store <path>] [--json]   # exits 1 when graduated entries remain unless advisory
 ```
+
+`--pilot-preview` requires a clean repository root at the exact base commit and
+an explicit task plan with admitted case-level obligations for every task. On success,
+`pilotPreview.manifest` carries the derived authorization scope and the expected
+task plan and base brief hashes. Single-task manifests keep schema `1.0.0` and
+top-level authored, removed and generated paths. Multi-task manifests use schema
+`2.0.0` and bind those paths separately for each task in integration order, with
+explicit dependencies. A file shared by two tasks does not widen either task's scope.
+The comparison hash excludes run identity and timestamps; stored run hashes keep
+their existing semantics.
+`pilotPreview.planningManifestHash` binds those fields. Hosts can use
+`validatePilotPlanningManifest` and `hashPilotPlanningManifest` from
+`@evelbulgroz/agent-sdlc/pilot-planning-manifest`. This is an offline planning
+record, not a launch authorization. No run, worktree, or model call is created.
+
+`pilot smoke-preflight` accepts a strict `pilot-smoke` manifest (`schemaVersion:
+"1.0.0"`). `sources` supplies `engineCommit` and `governorCommit` for clean
+checkouts. `policy` supplies `fileSha256` for the committed governor
+`policy/default-policy.json` and the declared `effectivePolicyHash`. `budget`
+supplies a distinct `scopeId`, an absolute Unix-millisecond `deadlineAtMs`,
+`ceilingEstimatedMicrousd`, and `acceptEstimatedNotHardBillingCap: true`.
+Each of `api` and `codex` supplies its own `runId`, `operationId`, governor
+`inputHash`, and `reserveEstimatedMicrousd`. The reservations must sum exactly
+to the ceiling.
+`codex` also supplies `version`, `executableSha256`, `companionSha256`, and
+`launchConfigHash`. Keep the manifest outside the pinned checkouts.
+
+Preflight checks the source commits, committed policy bytes and metered API
+route, and the two executable hashes without launching either binary. It emits
+the exact smoke-only registration and `manifestHash`; supplying that digest
+separately as `--approved-hash` checks for drift, not permission to spend.
+The exact provider destination, effective policy hash, Codex version and launch
+configuration are not verified by this read-only command. The governor adapter
+enforces the exact destination during production preparation and dispatch.
+The offline smoke rehearsal rechecks the raw and
+effective policy digests, fixed no-bridge launch config, both input hashes, and the computed
+API reservation against the supplied digest before dispatching to fixtures.
+The internal smoke runner also refuses to resume an attempted scope and
+requires settled identity evidence from the API before starting Codex.
+The governor rechecks the raw policy digest from its own dispatch read.
+A successful preflight result is still `offline-only`: no credentials,
+registration, worktree, or provider call. An estimated reservation is not a
+hard provider billing cap.
+
+`pilot smoke-prepare` is the production approval preview. Run it from a clean
+source checkout with `node cli/cli.ts pilot smoke-prepare --governor-root <dir>
+--codex-binary <path> --json`. It measures both committed revisions, the fixed
+policy, exact probe requests, executables, runtime and trust bundle. It reads
+no credentials, creates no ledger, and makes no provider calls. Save only the
+returned `manifest` object outside the checkouts and review its `manifestHash`
+separately. The approval expires after 20 minutes.
+
+After explicitly approving the digest and the estimated USD 0.10 reservation,
+call `pilot smoke-run --file <manifest.json> --approved-hash <digest>
+--governor-root <dir> --codex-binary <path> --json` through the same source CLI,
+inside a non-root `agent-sdlc-smoke-*.service` user unit with cgroup v2 delegation.
+Make distinct, dedicated `OPENAI_API_KEY` and `CODEX_API_KEY` credentials
+available to that process without passing them on the command line. The runner
+checks the sandboxed Codex version, never resumes an attempted scope, and
+stores evidence in `~/.agent-sdlc-pilot-smoke`. A match reports only smoke model
+identity parity; it is not a scored comparison. The estimated reservation is
+not a hard billing limit, and one CONNECT tunnel can carry multiple requests.
+
+The host can validate the paired activation record with
+`validatePilotActivationManifest` and derive its shared governor grant with
+`pilotActivationRegistration` from `@evelbulgroz/agent-sdlc/pilot-activation-manifest`.
+It pins both runs, their routes, the exact base policy bytes and effective-policy
+hash, an explicit fixture read allowlist, and the budget deadline. Offline
+preparation checks a separate trusted approval of the manifest hash, run and
+arm. There is no shell flag that enables live dispatch.
+
+The read-only `projectPilotTaskReceipt` export from
+`@evelbulgroz/agent-sdlc/pilot-task-receipt` checks the stored artifact hash,
+approved task-grant hash, and activation manifest. It projects recorded task
+outcomes, candidate-bound package and QA evidence, and redacted governor
+accounting. Supply both hashes from trusted local records, not from the
+receipt under inspection. The projection is not a scored comparison: it
+does not attest canonical preflight, operator effort, or actual charges.

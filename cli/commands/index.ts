@@ -21,6 +21,8 @@ import { authorizeRun } from './authorize.ts';
 import { executePostMortem } from './candidate-learning.ts';
 import { assertStartHostProfile, hostCheck } from './host-check.ts';
 import { hostScaffold } from './host-scaffold.ts';
+import { pilotSmokePreflight } from './pilot-smoke-preflight.ts';
+import { pilotSmokePrepare, pilotSmokeRun } from './pilot-smoke-live.ts';
 import { runInit } from './run-init.ts';
 import { telemetryExport, telemetryRecord } from './telemetry.ts';
 import {
@@ -252,6 +254,9 @@ const COMMAND_TABLE: Readonly<Record<string, CommandEntry>> = {
 		progressSink: false,
 	},
 	'check-spec': { handler: checkSpecRun, progressSink: false, exitCode: checkSpecExit },
+	'pilot smoke-preflight': { handler: pilotSmokePreflight, progressSink: false, exitCode: () => 0 },
+	'pilot smoke-prepare': { handler: pilotSmokePrepare, progressSink: false, exitCode: () => 0 },
+	'pilot smoke-run': { handler: pilotSmokeRun, progressSink: false, exitCode: result => result.status === 'match' ? 0 : 1 },
 	'reliability replay': {
 		handler: replayReliabilityCommand,
 		progressSink: false,

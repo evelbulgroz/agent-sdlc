@@ -313,7 +313,7 @@ export function humanResult(
 	if (command === 'help' || result.state === 'HELP') {
 		return result.message || usage();
 	}
-	if (command === 'prune-runs') {
+	if (command === 'prune-runs' || command === 'pilot smoke-preflight' || command === 'pilot smoke-prepare' || command === 'pilot smoke-run') {
 		return result.message ?? '';
 	}
 	if (command === 'post-mortem') {

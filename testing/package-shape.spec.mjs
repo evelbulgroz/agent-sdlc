@@ -97,6 +97,18 @@ test('@ac AC-01 @case AC-01.2 package.json declares package-local scripts, build
 			types: './dist/cli/auto-prune.d.ts',
 			default: './dist/cli/auto-prune.js',
 		},
+		'./pilot-planning-manifest': {
+			types: './dist/policy/pilot-planning-manifest.d.ts',
+			default: './dist/policy/pilot-planning-manifest.js',
+		},
+		'./pilot-activation-manifest': {
+			types: './dist/policy/pilot-activation-manifest.d.ts',
+			default: './dist/policy/pilot-activation-manifest.js',
+		},
+		'./pilot-task-receipt': {
+			types: './dist/workflow/pilot-task-receipt.d.ts',
+			default: './dist/workflow/pilot-task-receipt.js',
+		},
 	});
 	assert.equal(pkg.scripts?.sdlc, 'node ./cli/cli.ts');
 	assert.equal(pkg.scripts?.review, 'node ./review/agent-review.ts');

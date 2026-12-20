@@ -16,6 +16,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
 	'write_file',
 	'replace_in_file',
 	'replace_snapshot_range',
+	'propose_edit',
 	'delete_file',
 ]);
 

@@ -12,6 +12,7 @@ import {
 	materializeGenerationTree,
 } from '../../review/review-generation.ts';
 import { assessSemanticFindings } from '../../review/semantic-review-evidence.ts';
+import { requiresPilotAuthorship } from '../../review/pilot-author-provenance.ts';
 import { blockQualityCheckpoint } from '../quality-interrupt.ts';
 import { getCapability } from '../../roles/capability-registry.ts';
 import {
@@ -278,6 +279,7 @@ export function createExecuteQaCriticNode(runtime: WorkflowRuntimeLike) {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
 		const checkpointContext = resolveCheckpointQualityContext(runtime, snapshot);
+		const pilot = requiresPilotAuthorship(runtime.runtimeStore, snapshot.runId);
 		if (checkpointContext) {
 			const coverage = runtime.runtimeStore.listEvents(snapshot.runId).slice().reverse().find(event =>
 				['AC_COVERAGE_FAILED', 'AC_COVERAGE_PASSED'].includes(event.eventType) &&
@@ -319,7 +321,7 @@ export function createExecuteQaCriticNode(runtime: WorkflowRuntimeLike) {
 					}),
 				};
 			}
-			const deferred = deferUnavailableCritic(runtime, snapshot, 'qa', error);
+			const deferred = pilot ? null : deferUnavailableCritic(runtime, snapshot, 'qa', error);
 			if (!deferred) {
 				return { snapshot: blockForGovernorError(runtime, snapshot, error) };
 			}
@@ -337,6 +339,12 @@ export function createExecuteQaCriticNode(runtime: WorkflowRuntimeLike) {
 		});
 		if (checkpointContext) {
 			return advanceAfterGreenPreflight(runtime, snapshot, criticResult);
+		}
+		if (pilot && (criticResult.hasP1 || (criticResult.status !== 'PASS' &&
+			!(criticResult.status === 'SKIP' && criticResult.review?.artifactHash === criticResult.artifactHash &&
+				criticResult.review?.attemptKey === criticResult.attemptKey)))) {
+			return { snapshot: blockForGovernorError(runtime, snapshot,
+				new SdlcError('POLICY_VIOLATION', 'Pilot delivery requires an exact passing QA review')) };
 		}
 		if (
 			(criticResult.status === 'SKIP' || criticResult.status === 'BUDGET_EXHAUSTED') &&

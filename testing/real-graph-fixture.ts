@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ArtifactStore } from '../persistence/artifacts.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
+import { liveRunRoot } from '../persistence/run-paths.ts';
 import { RoleRegistry } from '../roles/role-registry.ts';
 import { SdlcWorkflowRuntime } from '../workflow/graph.ts';
 import { StatusProjection } from '../cli/status-projection.ts';
@@ -18,6 +19,9 @@ export function makeRealGraphFixture(
 	label: string, script: FakeGovernorScriptItem[], options: {
 		execCli?: GitCliFn; preflightStatus?: string; requireAcceptanceCitation?: boolean;
 		onBoundary?: (boundary: string, context: Record<string, unknown>) => Promise<void>;
+		seedBase?: (rootDir: string) => void;
+		evidenceSpawn?: import('../host/evidence-types.ts').EvidenceSpawn;
+		canonicalRunDir?: boolean;
 	} = {},
 ) {
 	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-real-graph-'));
@@ -34,15 +38,21 @@ export function makeRealGraphFixture(
 	fs.writeFileSync(path.join(rootDir, '.gitignore'),
 		'tools/.agent-sdlc/\ntools/.review/\ntools/.model-usage/\ndocs/specs/runs/\ntools/.agent-preflight-last.json\nnode_modules/\n**/dist/\n');
 	seedWorkspacePackageManifest(rootDir);
+	options.seedBase?.(rootDir);
 	const git = (args: string[]) => execFileSync('git', args, { cwd: rootDir, encoding: 'utf8', stdio: 'pipe' }).trim();
 	git(['init', '--quiet']);
 	git(['config', 'user.name', 'Fixture']);
 	git(['config', 'user.email', 'fixture@example.invalid']);
 	git(['add', '-A']);
-	git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture']);
+	if (options.seedBase) {
+		execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture'], {
+			cwd: rootDir, stdio: 'pipe',
+			env: { ...process.env, GIT_AUTHOR_DATE: '2026-11-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-11-01T00:00:00Z' },
+		});
+	} else git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture']);
 	const baseCommitSha = git(['rev-parse', 'HEAD']);
 	const runId = `2026-11-01-${label}-${crypto.randomUUID().slice(0, 8)}`;
-	const runtimeDir = path.join(rootDir, 'tools/.agent-sdlc/test-fixtures', runId);
+	const runtimeDir = path.join(options.canonicalRunDir ? liveRunRoot(rootDir) : path.join(rootDir, 'tools/.agent-sdlc/test-fixtures'), runId);
 	fs.mkdirSync(runtimeDir, { recursive: true });
 	fs.mkdirSync(path.join(rootDir, 'docs/specs/runs'), { recursive: true });
 	const store = new RuntimeStore(path.join(runtimeDir, 'runtime.sqlite'));
@@ -59,7 +69,7 @@ export function makeRealGraphFixture(
 	};
 	const runtime = new SdlcWorkflowRuntime({
 		rootDir, runtimeStore: store, artifactStore: artifacts, registry, governor, gitCli, execCli,
-		onBoundary: options.onBoundary,
+		onBoundary: options.onBoundary, evidenceSpawn: options.evidenceSpawn,
 	});
 	const projection = new StatusProjection({
 		rootDir, paths: { rootDir, runId, runsRoot: path.join(rootDir, 'docs/specs/runs'),

@@ -24,6 +24,8 @@ import {
 	getAndValidateAuthorization,
 } from '../node-helpers.ts';
 import { createTaskQualitySession } from '../task-quality-session.ts';
+import { assertOrdinaryDispatchPermitted, readVerifiedPilotPlanningBinding } from '../pilot-dispatch-guard.ts';
+import { resolveCheckpointQualityContext } from '../quality-context.ts';
 import { sha256 } from '../../policy/contracts.ts';
 
 export interface TaskPromptContext {
@@ -140,6 +142,11 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		const pilot = readVerifiedPilotPlanningBinding(runtime, snapshot);
+		if (pilot && (!pilot.activation || snapshot.qualityCheckpointKind !== 'slice' ||
+			resolveCheckpointQualityContext(runtime, snapshot, { allowAccepted: true })?.closure.status !== 'accepted')) {
+			assertOrdinaryDispatchPermitted(runtime, snapshot);
+		}
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		if (snapshot.taskPlanFrozen !== true) {
 			throw new SdlcError(
@@ -214,6 +221,7 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 				taskPromptContexts,
 				checkpointer: runtime.checkpointer,
 				quality: qualitySession?.hooks,
+				requireCompletedTasks: Boolean(pilot),
 			});
 			if (execution.status === 'CHECKPOINT_REQUIRED') {
 				if (!qualitySession) throw new SdlcError('POLICY_VIOLATION', 'Checkpoint yielded without quality policy');

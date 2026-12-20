@@ -35,6 +35,7 @@ import {
 } from './critic-review.ts';
 import type { TouchedFileEntry } from './critic-prompt.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
+import { resolvePilotAuthorship, type PilotAuthorshipStore } from './pilot-author-provenance.ts';
 
 export interface CriticGateSnapshot extends CriticBudgetSnapshot {
 	state?: string;
@@ -55,7 +56,7 @@ export interface CriticGateSnapshot extends CriticBudgetSnapshot {
 
 export interface CriticGateRuntimeStoreLike
 	extends CriticRuntimeStoreLike,
-		AuthorVendorRuntimeStoreLike {
+		AuthorVendorRuntimeStoreLike, PilotAuthorshipStore {
 	quality?: QualityRecords;
 	listCriticReviews(runId: string): readonly CriticReviewLike[];
 	getGeneration?(runId: string, generation: number): { taskOwnedPaths?: readonly string[] } | null;
@@ -386,10 +387,12 @@ export async function runQaCritic({
 		throw new SdlcError('INVALID_CONTRACT', 'preflightResultHash must be a 64-character hex digest');
 	}
 	const approvedSpecHash = snapshot.approvedSpecHash ?? '';
-	const artifactHash = qaArtifactHash({
-		approvedSpecHash,
-		preflightResultHash,
-	});
+	const authorship = resolvePilotAuthorship(runtime.runtimeStore, { ...snapshot, treeSha: snapshot.targetTreeSha });
+	if (authorship && binding.targetTreeSha !== snapshot.targetTreeSha) {
+		throw new SdlcError('POLICY_VIOLATION', 'Pilot QA preflight is not bound to the authored tree');
+	}
+	const baseHash = qaArtifactHash({ approvedSpecHash, preflightResultHash });
+	const artifactHash = authorship ? sha256([baseHash, authorship.hash]) : baseHash;
 	const attemptKey = qaAttemptKey(approvedSpecHash);
 	const round = nextRound({
 		phase: 'qa',
@@ -462,7 +465,8 @@ export async function runQaCritic({
 		runId: snapshot.runId,
 		generation: snapshot.activeGeneration ?? 0,
 		phase: 'qa',
-		authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
+		...(authorship && { scope: artifactHash, requireCanonicalReviewer: true }),
+		authorVendors: authorship?.vendors ?? resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
 			synthetic: runtime.governor?.synthetic === true,
 		}),
 		promptPolicy: loaded.promptPolicy,

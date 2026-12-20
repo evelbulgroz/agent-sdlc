@@ -9,6 +9,9 @@ Host `integrationDiagnostics.testFailure` accepts a closed failing diagnostic wi
 - `review/agent-review.ts` — Standalone critic CLI (`agent-review --phase <spec|plan|code|qa> --author-vendor <vendor>`).
 - `review/critic-gate.ts` & `review/critic-budget.ts` — Graph-node critic runners (`spec`, `plan`, `qa`), round caps, and `attemptKey` / `artifactHash` deduplication.
 - `review/critic-review.ts` & `review/author-vendor.ts` — Heterogeneous `CriticReviewAdapter`, vendor exclusion resolution, and surrogate-pair-safe prompt truncation (`sliceSafe`).
+  Trusted QA callers can supply `testExcerpts` packed from the approved case list
+  when the criterion prose references other tests. The adapter still enforces the
+  configured prompt budget and reviewer exclusion.
 - `review/critic-input-packing.ts`, `review/critic-prompt.ts` & `review/excerpt-extractor.ts` — Rubric loading (`.agents/review-rubrics/*.md`), 24 KB / 1,000-line context ceiling, secret stripping, and compact test assertion excerpt packing.
 - `review/critic-report-store.ts` & `review/citation-verifier.ts` — Report persistence under `tools/.review/<run-id>/` and finding citation checks.
 - `review/review-generation.ts`, `review/review-execution.ts` & `review/semantic-review-evidence.ts` — Uncommitted tree materialization (`git write-tree`), scope fingerprints, and adversarial semantic review validation.

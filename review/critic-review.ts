@@ -5,7 +5,7 @@ import { sha256, type CriticReviewRecord } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { verifyFindings, type CitationFindingLike } from './citation-verifier.ts';
-import { canonicalizeAuthorVendors, type CanonicalAuthorVendor } from './author-vendor.ts';
+import { canonicalizeAuthorVendor, canonicalizeAuthorVendors, type CanonicalAuthorVendor } from './author-vendor.ts';
 import {
 	CRITIC_FINDINGS_SCHEMA, buildPhasePrompt, estimateCriticPromptTokens, truncatePromptToTokenCeiling, type TouchedFileEntry,
 } from './critic-prompt.ts';
@@ -51,10 +51,11 @@ export interface ExecuteCriticReviewInput {
 	runId: string; taskId?: string; generation?: number; phase?: string; scope?: string | readonly string[];
 	authorVendor?: unknown; authorVendors?: readonly unknown[] | null; promptPolicy?: string; specSummary?: string;
 	acceptanceCriteria?: readonly string[]; diff?: string; touchedFiles?: readonly TouchedFileEntry[];
-	testOutput?: string; documentText?: string; rubric?: string; preferredRouteIds?: readonly string[];
+	testOutput?: string; testExcerpts?: string; documentText?: string; rubric?: string; preferredRouteIds?: readonly string[];
 	requestedLimits?: { maxPromptTokens?: number; [key: string]: unknown }; artifactHash?: string | null; attemptKey?: string | null;
 	groundingRootDir?: string | null;
 	requireUntruncatedInput?: boolean;
+	requireCanonicalReviewer?: boolean;
 }
 
 export interface CriticReviewExecutionResult {
@@ -261,6 +262,7 @@ export class CriticReviewAdapter {
 			diff = '',
 			touchedFiles = [],
 			testOutput = '',
+			testExcerpts,
 			documentText = '',
 			rubric = '',
 			preferredRouteIds = [],
@@ -296,6 +298,7 @@ export class CriticReviewAdapter {
 			diff,
 			touchedFiles,
 			testOutput,
+			testExcerpts,
 			documentText,
 			rubric,
 		});
@@ -368,6 +371,13 @@ export class CriticReviewAdapter {
 		const reviewerModel = result.route?.model ?? result.model ?? 'unknown';
 		if (!reviewerVendor || reviewerVendor === 'unknown') {
 			throw new SdlcError('CRITIC_REVIEW_FAILED', 'Governor returned an unresolved reviewer vendor');
+		}
+		if (input.requireCanonicalReviewer) {
+			try {
+				if (canonicalizeAuthorVendor(reviewerVendor) !== reviewerVendor) throw new Error('Non-canonical vendor');
+			} catch {
+				throw new SdlcError('CRITIC_REVIEW_FAILED', 'Governor returned a non-canonical reviewer vendor');
+			}
 		}
 		if ((canonicalAuthors as readonly string[]).includes(reviewerVendor)) {
 			throw new SdlcError(

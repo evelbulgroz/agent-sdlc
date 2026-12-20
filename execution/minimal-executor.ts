@@ -3,13 +3,11 @@ import { estimatePromptTokens as estimatePromptTokensDefault } from '@evelbulgro
 import type { ModelOperationInput } from '../persistence/model-operation-records.ts';
 import { SdlcError } from '../policy/errors.ts';
 import {
-	type MinimalPromptInput,
 	type MinimalToolCallRecord,
 	promptBlocks as renderPromptBlocks,
 } from './minimal-prompt.ts';
 import {
 	type CompletionValidatorFn,
-	type VerificationRuntimeStoreLike,
 	WRITE_TOOLS,
 	buildAuditRequiredFeedback,
 	checkMissingAuthoredFiles,
@@ -32,7 +30,6 @@ import {
 	type CheckpointFailure,
 	type PresenceTrack,
 } from './minimal-executor-helpers.ts';
-import type { RunPreparationResult } from './verification-preparation.ts';
 export { minimalActionSchema };
 export const MINIMAL_TOOL_CALL_CAP = 150;
 export const MINIMAL_ATTEMPT_WALL_MS = 60 * 60 * 1000;
@@ -148,7 +145,7 @@ export class MinimalExecutor {
 	): Promise<AttemptOutcome> {
 		const started = this.clock();
 		const attemptStart = toolCalls.length;
-		const schema = minimalActionSchema();
+		const schema = input.pilotFixtureTools?.schema ?? minimalActionSchema();
 		let feedback = initialFeedback;
 		let attemptToolCalls = 0;
 		const presenceTrack: PresenceTrack = { remembered: null, continued: false };
@@ -398,6 +395,11 @@ export class MinimalExecutor {
 		input: MinimalExecutorInput,
 	): Promise<{ terminal: true; reason: string; result?: undefined } | { terminal?: false; result: Record<string, unknown> | null }> {
 		try {
+			const fixture = input.pilotFixtureTools;
+			if (fixture) {
+				if (fixture.worktreeDir !== input.worktreeDir) throw new SdlcError('INVALID_INPUT', 'Fixture worktree mismatch');
+				return { result: await fixture.call(action.toolName, action.parameters) };
+			}
 			const result = executeTool({
 				toolName: action.toolName,
 				parameters: action.parameters ?? {},

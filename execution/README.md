@@ -14,6 +14,80 @@ Inner-loop implementer execution (`--executor minimal`), allowlisted workspace t
 - `execution/local-api-signals.ts` — Repository-local API misuse guards and diagnostic emitters.
 - `host/evidence-port.ts` — Framework-neutral `executeEvidence(request, registration, context, spawn, store, callbacks?)` host-command boundary; `host/evidence-types.ts` defines injected collaborators, and `host/evidence-store.ts` adapts `runtimeStore.quality` lifecycle and budget transactions.
 
+## Offline pilot fixture bridge
+
+With the patched model-observation build, the dependent-task rehearsal matches
+implementation identity receipts after reopening the ledger. The API arm uses
+the production loop and OpenAI adapter with scripted HTTP responses; the Codex
+arm uses patched native Codex with scripted Responses streams. Both check low
+reasoning effort on the test wires. This evidence is offline and does not
+authorize dispatch or stand in for independent QA.
+
+[`startPilotFixtureBridge`](./pilot-fixture-bridge.ts) is an internal loopback-only MCP fixture. It accepts a temporary checkout, explicit read, authored-path, and tool-call limits, and a fresh private SQLite lease outside the checkout. Its two tools read bounded text or replace an existing authored file only if both the candidate revision and file hash still match. Revocation rejects new calls and any requests still uploading their bodies.
+
+The opt-in tool parity fixture passes a trusted `checkSnapshot` runner. This
+adds `list_paths`, paged `read_file` (one-based lines, exclusive end), and
+`run_check`, and supports existing UTF-8 files up to 64 KiB. Both the API
+`MinimalExecutor` and native Codex use the same path allowlist, edit checks,
+and revision-bound check feedback. The check receives immutable copies of the
+authored files and must run against a separate offline checkout; the model
+cannot choose an executable, arguments, or paths for the check. Fence
+revocation cancels the check and suppresses late feedback. The offline
+tool-parity rehearsal scripts oracle edits for both arms and independently
+verifies their candidates. Its result is not a scored comparison.
+
+[`fencePilotFixtureLease`](../persistence/pilot-fixture-lease.ts) fences an existing attempt after process loss without issuing new credentials. Its receipt records the last confirmed revision and withholds an evidence hash when a write may have happened without a committed revision. An existing lease file cannot be reused to start a bridge.
+
+Run the credential-free fixture tests with `node --test execution/pilot-fixture-{bridge,acceptance}.spec.mjs persistence/pilot-fixture-lease.spec.mjs`. These fixtures do not authorize or isolate Codex and are not wired into the engine CLI or live routing.
+
+The [opt-in governor recovery rehearsal](../testing/qualification/pilot-governor-recovery.spec.mjs) connects this fixture to the local governor pilot sources without changing package exports or enabling a route. On Linux with user systemd and cgroup v2 delegation, run it from the engine root:
+
+```bash
+GOVERNOR_ROOT=/absolute/path/to/model-usage-govenor
+systemd-run --user --wait --pipe --collect \
+  --unit="agent-sdlc-pilot-rehearsal-$$" \
+  --property=Delegate=yes --property=RuntimeMaxSec=35s \
+  --working-directory="$PWD" \
+  --setenv=AGENT_SDLC_FIXTURE_GOVERNOR_ROOT="$GOVERNOR_ROOT" \
+  -- "$(command -v node)" --test testing/qualification/pilot-governor-recovery.spec.mjs
+```
+
+The rehearsal launches only synthetic processes. The recovery case interrupts the owner after a bridge edit and verifies that a durable fence receipt releases capacity but not unresolved spend. The completion cases use the same completion claim against missing, partial, and complete test evidence. The serial case runs the API arm and its QA before Codex and its QA, then verifies matching candidate digests and one shared budget. [`verifyPilotFixtureCompletion`](./pilot-fixture-acceptance.ts) reuses the engine's authored-file check, verification runner, and execution-backed AC validator. Ordinary unit runs skip the delegated rehearsal.
+
+The [graph delivery fixture](../workflow/pilot-fixture-delivery.spec.mjs) verifies a bridge-edited candidate through engine review and preflight, using real local tests, a synthetic critic, and a fixture host preflight report. It journals the attempt binding before edits and records a synthetic settled receipt against the measured parent and child trees. [Pilot lineage](../review/pilot-author-lineage.ts) derives the QA exclusions by walking from the exact candidate back to the approved base tree. It keeps earlier authors on that ancestry, ignores discarded branches, and blocks on unresolved attempts or inconsistent receipts. Green preflight and distinct QA can reach `READY_FOR_GIT_APPROVAL` without advancing the fixture repository's HEAD.
+
+The [dispatch guard](../workflow/pilot-dispatch-guard.ts) recomputes the offline preview bindings from the run's approved draft, authorization, stored obligations, and plan. A marked plan cannot fall through to ordinary plan review, worktree setup, or implementation even when the hashes match. Neither fixture activates a live pilot route.
+
+The [Codex startup preflight](../testing/qualification/codex-launch-preflight.spec.mjs) can check a pinned native binary under Bubblewrap without credentials or network access:
+
+```bash
+AGENT_SDLC_FIXTURE_CODEX_BINARY=/absolute/path/to/native/codex \
+AGENT_SDLC_FIXTURE_CODEX_SHA256='approved-sha256' \
+AGENT_SDLC_FIXTURE_CODEX_VERSION=0.178.0 \
+node --test testing/qualification/codex-launch-preflight.spec.mjs
+```
+
+Replace `approved-sha256` with the expected SHA-256 before running. The check covers version, flag parsing, an isolated network namespace, and read-only fixture mounts. It does not start a turn or qualify approval behavior, MCP discovery, or the live egress policy.
+
+To qualify the [governed native turn](../testing/qualification/codex-native-turn.spec.mjs), use user systemd with cgroup v2 delegation and Bubblewrap. Supply the approved SHA-256 of `codex-code-mode-host` beside the native binary and a local governor source checkout:
+
+```bash
+AGENT_SDLC_FIXTURE_CODEX_BINARY=/absolute/path/to/native/codex \
+AGENT_SDLC_FIXTURE_CODEX_SHA256='approved-codex-sha256' \
+AGENT_SDLC_FIXTURE_CODEX_HOST_SHA256='approved-code-mode-host-sha256' \
+AGENT_SDLC_FIXTURE_CODEX_VERSION=0.178.0 \
+AGENT_SDLC_FIXTURE_GOVERNOR_ROOT=/absolute/path/to/model-usage-govenor \
+node --test testing/qualification/codex-native-turn.spec.mjs
+```
+
+The fake Responses server scripts discovery, a scoped MCP edit, and denied shell, escalation, ambient MCP, and direct edit requests. Only `read_file` and `propose_edit` on the fixture server are preapproved; global approvals stay at `never`. Codex has a loopback-only network namespace and private socket relays to the two fixture endpoints. The checkouts, candidate, and parent credential sentinels are outside its sandbox. Every Responses request checks that the governor recorded the joined process and is holding the reservation. After fencing the bridge and proving the cgroup empty, the governor settles synthetic usage, rejects an over-budget attempt, and refuses to relaunch the same operation. The engine verifies the fenced candidate with real tests. This does not qualify production egress, live credential handling, or live model behavior.
+
+With the patched model-observation build pinned and `AGENT_SDLC_FIXTURE_CODEX_MODEL_IDENTITY=1`, the suite also runs an offline identity smoke pair. It sends a synthetic prompt with `low` reasoning effort on both routes, checks the effort on the outgoing requests, and compares provider-reported fixture IDs on the two settled operations after reopening the shared ledger. The Codex probe has no candidate checkout or MCP bridge; intrinsic CLI tools may still be advertised, but the scripted provider invokes none. This is not a production smoke entry point or evidence of live model parity.
+
+The same command runs the activation rehearsal. One manifest binds two synthetic runs to one governor budget. The API arm sends the base brief and pinned source from the read allowlist to a fake adapter, validates its structured edit proposal, and applies it through the fixture bridge. The Codex arm applies matching edits through the isolated native process. The graph checks real JUnit obligation evidence, runs independently routed synthetic QA at the slice and final checkpoints, and stops both arms at `READY_FOR_GIT_APPROVAL` with matching candidates and unchanged Git refs. An activated, accepted slice may resume graph bookkeeping only if all tasks are already complete; it cannot dispatch unfinished tasks. This is a fixture, not a live activation entry point.
+
+The activation test prints an `offline-activation-rehearsal` JSON receipt (use `--test-name-pattern='offline activation drives'` to run only this case). It includes planning and policy hashes, candidate-bound evidence, QA operation IDs, and each shared-budget settlement. The receipt excludes prompts, source, paths and credentials, labels billing as unconfirmed, and marks the result `scoreable: false`; it is not a host comparison report.
+
 ## Approved command evidence API
 
 `executeEvidence` accepts the versioned contracts from `policy/contracts/quality-schema.ts`.

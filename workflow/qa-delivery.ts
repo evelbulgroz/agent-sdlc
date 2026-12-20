@@ -5,7 +5,7 @@ import { type RuntimeState, createEvent, sha256 } from '../policy/contracts.ts';
 import type { QualityAnswer } from '../policy/contracts/quality-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { CriticGateResult } from '../review/critic-gate.ts';
-import { qaCheckpointAttemptKey } from '../review/critic-budget.ts';
+import { resolveCheckpointQaIdentity } from '../review/pilot-author-provenance.ts';
 import { assessSemanticFindings } from '../review/semantic-review-evidence.ts';
 import { assertQualityDeliveryAllowed } from './quality-delivery.ts';
 import {
@@ -57,12 +57,13 @@ export async function advanceAfterGreenPreflight(
 			}
 			const treeSha = snapshot.qualityCheckpointTreeSha;
 			if (!treeSha) throw new SdlcError('POLICY_VIOLATION', 'Final refutation is missing its candidate tree');
-			attemptKey = qaCheckpointAttemptKey({
+			({ attemptKey } = resolveCheckpointQaIdentity(runtime.runtimeStore, {
+				runId: snapshot.runId,
 				approvedSpecHash: snapshot.approvedSpecHash ?? '',
 				taskPlanHash: snapshot.taskPlanHash ?? '',
 				checkpointKind: 'final',
 				treeSha,
-			});
+			}));
 			const qualityHumanRefutation = {
 				attemptKey,
 				bindingHash: snapshot.qualityCheckpointBindingHash,

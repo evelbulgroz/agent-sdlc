@@ -382,17 +382,22 @@ export function twoTaskScript(surfaces: string[]) {
 
 export type GraphFixture = ReturnType<typeof makeGraphFixture>;
 
-export async function reachSpecApproved(fixture: GraphFixture, goal: string = fixture.defaultGoal) {
+export async function reachSpecApproved(
+	fixture: GraphFixture, goal: string = fixture.defaultGoal,
+	{ authorVendor, taskManifest, acceptance }: { authorVendor?: string; taskManifest?: unknown; acceptance?: string } = {},
+) {
 	const initial = fixture.runtime.initialize({
 		runId: fixture.runId,
 		goal,
+		taskManifest,
+		...(authorVendor && { authorVendor }),
 	});
 	const waitingQuestions = await fixture.runtime.start(initial);
 	assert.equal(waitingQuestions.state, 'WAITING_FOR_ANSWERS');
 
 	const pendingQuestions = fixture.store.getPendingInterrupt(fixture.runId);
 	assert.ok(pendingQuestions && waitingQuestions.pendingInterruptId);
-	const answers = answersForPending(pendingQuestions);
+	const answers = answersForPending(pendingQuestions, { acceptance });
 	fixture.store.recordInterruptResponse(
 		waitingQuestions.pendingInterruptId,
 		fixture.artifacts.writeJson('human-response', answers),

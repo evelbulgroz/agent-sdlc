@@ -9,6 +9,7 @@ import { SdlcError } from '../policy/errors.ts';
 import { checkpointHydrationBinding } from '../workflow/checkpoint-hydration.ts';
 import { hydrateWorktree } from '../workflow/hydration.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from '../workflow/node-helpers.ts';
+import { assertOrdinaryDispatchPermitted } from '../workflow/pilot-dispatch-guard.ts';
 import { claimPreflightRepairExecution } from '../workflow/preflight-repair-decision.ts';
 import { assertPlanFrozenThenCreateWorktree } from '../workflow/worktree-guard.ts';
 import { captureCandidateInventory } from './candidate-inventory.ts';
@@ -34,6 +35,7 @@ export async function executeApprovedPreflightRepairEdit({
 	runtime: WorkflowRuntimeLike;
 	snapshot: Readonly<RuntimeState>;
 }): Promise<PreflightRepairEditResult> {
+	assertOrdinaryDispatchPermitted(runtime, snapshot);
 	const claimed = claimPreflightRepairExecution({ runtime, snapshot });
 	const card = claimed.lastError?.metadata?.preflightRepairCard as PreflightRepairCard;
 	const auth = getAndValidateAuthorization(runtime, claimed);

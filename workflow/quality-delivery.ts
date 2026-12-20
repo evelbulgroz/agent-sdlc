@@ -1,7 +1,7 @@
 import type { RuntimeEvent, RuntimeState } from '../policy/contracts.ts';
 import { sha256 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
-import { qaCheckpointAttemptKey } from '../review/critic-budget.ts';
+import { resolveCheckpointQaIdentity } from '../review/pilot-author-provenance.ts';
 import {
 	getRunCheckpointQualityPolicy,
 	resolveCheckpointQualityContext,
@@ -60,7 +60,8 @@ export function assertQualityDeliveryAllowed(
 	) {
 		throw new SdlcError('POLICY_VIOLATION', 'Current final acceptance coverage has not passed');
 	}
-	const attemptKey = qaCheckpointAttemptKey({
+	const { attemptKey } = resolveCheckpointQaIdentity(runtime.runtimeStore, {
+		runId: snapshot.runId,
 		approvedSpecHash: snapshot.approvedSpecHash ?? '',
 		taskPlanHash: snapshot.taskPlanHash ?? '',
 		checkpointKind: 'final',

@@ -18,6 +18,7 @@ import { rebuildQualityCorrectionClosures } from './quality-correction-closures.
 import { qualityParentRevisionHash } from './quality-checkpoints.ts';
 import { blockFailedCorrection, correctionNeedsAdjudication, pendingCorrectionAdjudication } from './quality-correction-failure.ts';
 import { projectPreflightRepairTaskDelta } from '../execution/preflight-repair-reconcile.ts';
+import { assertOrdinaryDispatchPermitted } from './pilot-dispatch-guard.ts';
 
 export async function runApprovedQualityCorrection({
 	runtime, snapshot, answer, correctionId,
@@ -25,6 +26,7 @@ export async function runApprovedQualityCorrection({
 	runtime: WorkflowRuntimeLike; snapshot: Readonly<RuntimeState>;
 	answer: QualityAnswer; correctionId: string;
 }): Promise<Readonly<RuntimeState>> {
+	assertOrdinaryDispatchPermitted(runtime, snapshot);
 	const quality = runtime.runtimeStore.quality;
 	const plan = runtime.runtimeStore.getTaskPlan(snapshot.runId);
 	if (!quality || !plan || plan.schemaVersion !== '2.0.0' || !plan.slices || !answer.correction) {

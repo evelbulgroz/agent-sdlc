@@ -12,6 +12,10 @@ const VALUE_FLAGS = new Set([
 	'--goal-file',
 	'--task-plan-file',
 	'--obligations-file',
+	'--pilot-base-commit',
+	'--approved-hash',
+	'--governor-root',
+	'--codex-binary',
 	'--author-vendor',
 	'--run',
 	'--interrupt',
@@ -50,6 +54,7 @@ const VALUE_FLAGS = new Set([
 
 const BOOLEAN_FLAGS = new Set([
 	'--json',
+	'--pilot-preview',
 	'--upsert',
 	'--missing-files',
 	'--skip-canary',
@@ -140,7 +145,10 @@ const COMMAND_FLAGS = new Map<string, Set<string>>([
 	['prune-runs', new Set(['--dry-run', '--json'])],
 	['skills', new Set(['--run', '--apply', '--key', '--yes', '--json'])],
 	['help', new Set(['--json'])],
-	['check-spec', new Set(['--goal', '--goal-file', '--task-plan-file', '--obligations-file', '--json'])],
+	['check-spec', new Set(['--goal', '--goal-file', '--task-plan-file', '--obligations-file', '--pilot-preview', '--pilot-base-commit', '--json'])],
+	['pilot smoke-preflight', new Set(['--file', '--approved-hash', '--governor-root', '--codex-binary', '--root', '--json'])],
+	['pilot smoke-prepare', new Set(['--governor-root', '--codex-binary', '--json'])],
+	['pilot smoke-run', new Set(['--file', '--approved-hash', '--governor-root', '--codex-binary', '--json'])],
 	['reliability replay', new Set(['--json'])],
 	['reliability report', new Set(['--run', '--json'])],
 	['reliability routes', new Set(['--run', '--json'])],
@@ -221,6 +229,7 @@ export function parseArguments(args: readonly string[]): ParsedArguments {
 	if (
 		(command === 'reliability' ||
 			command === 'canary' ||
+			command === 'pilot' ||
 			command === 'shell' ||
 			command === 'learnings' ||
 			command === 'telemetry' ||
@@ -291,6 +300,11 @@ export function usage(): string {
 		'               --slug <slug> --goal <text> | --goal-file <path> [--task-plan-file <path>] [--obligations-file <path>] [--executor minimal] [--skip-canary] [--prior-run <run-id> --prior-task <task-id>] [--json]',
 		'  check-spec   Validate a spec without creating a run',
 		'               --goal <text> | --goal-file <path> [--task-plan-file <path>] [--obligations-file <path>] [--json]',
+		'  pilot smoke-preflight',
+		'               Inspect smoke pins without dispatch --file <manifest> --governor-root <dir> --codex-binary <path>',
+		'               [--root <engine-dir>] [--approved-hash <hash>] [--json]',
+		'  pilot smoke-prepare --governor-root <dir> --codex-binary <path> --json',
+		'  pilot smoke-run --file <manifest> --approved-hash <hash> --governor-root <dir> --codex-binary <path> [--json]',
 		'  reliability replay',
 		'               Replay the provider-free sanitized reliability corpus [--json]',
 		'  reliability report',

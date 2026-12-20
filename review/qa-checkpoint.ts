@@ -4,11 +4,11 @@ import { sha256 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { CriticGateRuntimeLike, CriticGateSnapshot, CriticGateResult } from './critic-gate.ts';
 import { resolveCodeAuthorVendors } from './author-vendor.ts';
+import { resolveCheckpointQaIdentity } from './pilot-author-provenance.ts';
 import {
 	assertCriticAllowed,
 	findingsFromExistingReview,
 	nextRound,
-	qaCheckpointAttemptKey,
 	type CriticReviewLike,
 } from './critic-budget.ts';
 import {
@@ -72,7 +72,8 @@ export async function runCheckpointQaCritic({
 	const binding = closure.binding;
 	const checkpointId = binding.checkpointId;
 	const candidateRevision = binding.candidateRevision;
-	const attemptKey = qaCheckpointAttemptKey({
+	const { authorship, attemptKey } = resolveCheckpointQaIdentity(runtime.runtimeStore, {
+		runId: snapshot.runId,
 		approvedSpecHash: binding.approvedSpecHash,
 		taskPlanHash: binding.taskPlanHash,
 		checkpointKind: binding.checkpointKind === 'final' ? 'final' : 'slice',
@@ -84,6 +85,7 @@ export async function runCheckpointQaCritic({
 		bindingHash: sha256(binding),
 		qualityPolicyHash: binding.qualityPolicyHash,
 		receiptHashes: closure.receiptHashes,
+		...(authorship && { authorshipHash: authorship.hash }),
 	});
 	const quality = runtime.runtimeStore.quality;
 	if (!quality) throw new SdlcError('STORE_RECONCILIATION_FAILED', 'Quality record store is unavailable');
@@ -197,12 +199,12 @@ export async function runCheckpointQaCritic({
 			review: null, artifactHash, attemptKey,
 		});
 	}
-	try {
-		quality.reserveBudget(snapshot.runId, {
 	const dispatch = prepareCheckpointQaDispatch(runtime, {
 		runId: snapshot.runId, reservationId: operationId, attemptKey: dispatchAttemptKey,
 		generation: snapshot.activeGeneration ?? candidateRevision, limits: requestedLimits, policy,
 	});
+	try {
+		quality.reserveBudget(snapshot.runId, {
 			operationId,
 			kind: 'review',
 			checkpointId,
@@ -235,7 +237,8 @@ export async function runCheckpointQaCritic({
 			generation: dispatch.generation,
 			phase: 'qa',
 			scope: dispatchAttemptKey,
-			authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
+			requireCanonicalReviewer: Boolean(authorship),
+			authorVendors: authorship?.vendors ?? resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
 				synthetic: runtime.governor?.synthetic === true,
 			}),
 			promptPolicy: loaded.promptPolicy,
@@ -265,14 +268,14 @@ export async function runCheckpointQaCritic({
 			if (!followUpLimits) return Object.freeze({
 				status: 'FAIL', hasP1: true, findings: result.findings, review: result, artifactHash, attemptKey,
 			});
-			try {
-				quality.reserveBudget(snapshot.runId, {
-					operationId: request.operationId,
 			const followUpAttemptKey = `${dispatchAttemptKey}:follow-up:${request.operationId}`;
 			const followUpDispatch = prepareCheckpointQaDispatch(runtime, {
 				runId: snapshot.runId, reservationId: request.operationId, attemptKey: followUpAttemptKey,
 				generation: snapshot.activeGeneration ?? candidateRevision, limits: followUpLimits, policy,
 			});
+			try {
+				quality.reserveBudget(snapshot.runId, {
+					operationId: request.operationId,
 					kind: 'follow-up',
 					checkpointId,
 					candidateRevision,
@@ -327,7 +330,8 @@ export async function runCheckpointQaCritic({
 					generation: followUpDispatch.generation,
 					phase: 'qa',
 					scope: followUpAttemptKey,
-					authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
+					requireCanonicalReviewer: Boolean(authorship),
+					authorVendors: authorship?.vendors ?? resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
 						synthetic: runtime.governor?.synthetic === true,
 					}),
 					promptPolicy: loaded.promptPolicy,

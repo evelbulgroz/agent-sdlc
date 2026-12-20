@@ -92,6 +92,7 @@ export interface ExecuteTaskCommonOptions {
 export interface ExecuteTaskPlanOptions extends ExecuteTaskCommonOptions {
 	readonly taskPromptContexts?: Readonly<Record<string, TaskPromptContextLike | undefined>>;
 	readonly quality?: TaskQualityHooks;
+	readonly requireCompletedTasks?: boolean;
 }
 
 export interface ExecuteTaskOptions extends ExecuteTaskCommonOptions {
@@ -232,6 +233,9 @@ export class TaskExecutor {
 		});
 
 		const livePlan: ExecutableTaskPlan = { ...taskPlan, tasks: liveTasks };
+		if (opts.requireCompletedTasks && liveTasks.some(task => task.status !== 'completed')) {
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Checkpoint continuation cannot dispatch unfinished tasks');
+		}
 		const taskMap = new Map(liveTasks.map((t) => [t.taskId, t]));
 
 		for (;;) {

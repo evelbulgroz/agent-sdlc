@@ -15,6 +15,7 @@ import { checkoutRecordedPriorTask } from '../prior-task-tree.ts';
 import { assertPlanFrozenThenCreateWorktree } from '../worktree-guard.ts';
 import { freshIntegrationCheckout } from '../reconciliation.ts';
 import { timedSpan } from '../../persistence/run-spans.ts';
+import { assertOrdinaryDispatchPermitted } from '../pilot-dispatch-guard.ts';
 
 export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 	return async ({
@@ -22,6 +23,7 @@ export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		assertOrdinaryDispatchPermitted(runtime, snapshot);
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		if (!auth.allowedOperations?.createDetachedWorktree) {
 			throw new SdlcError(

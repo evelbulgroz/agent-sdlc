@@ -48,7 +48,13 @@ export interface RepositoryModelGovernorOptions {
 	governorPath?: string;
 	portVersion?: string;
 	rootDir?: string;
+	policyPath?: string;
 	localPolicyPath?: string | null;
+	pilotApi?: {
+		readonly scopeId: string;
+		readonly registrationHash: string;
+		readonly routes: readonly { readonly phase: string; readonly profile: string; readonly routeId: string }[];
+	};
 }
 
 export class RepositoryModelGovernor {
@@ -58,6 +64,7 @@ export class RepositoryModelGovernor {
 	readonly governorPath: string;
 	readonly portVersion: string;
 	readonly synthetic: boolean;
+	readonly #pilotApi: RepositoryModelGovernorOptions['pilotApi'];
 
 	constructor({
 		execute,
@@ -66,8 +73,13 @@ export class RepositoryModelGovernor {
 		governorPath = DEFAULT_GOVERNOR_FILE,
 		portVersion = GOVERNOR_PORT_VERSION,
 		rootDir,
+		policyPath,
 		localPolicyPath = null,
+		pilotApi,
 	}: RepositoryModelGovernorOptions = {}) {
+		if (executeOptions.pilotApi !== undefined || (pilotApi && (execute !== undefined || assessReservation !== undefined))) {
+			throw new SdlcError('GOVERNOR_UNAVAILABLE', 'Pilot API requires a capability-checked governor entrypoint');
+		}
 		if (execute !== undefined && typeof execute !== 'function') {
 			throw new SdlcError('GOVERNOR_UNAVAILABLE', 'Model Usage Governor is unavailable');
 		}
@@ -88,9 +100,27 @@ export class RepositoryModelGovernor {
 			executeOptions.defaultLocalPolicyPath === undefined
 				? { defaultLocalPolicyPath: resolvedHostPolicyPath, ...executeOptions }
 				: executeOptions;
+		if (policyPath !== undefined) this.executeOptions = { ...this.executeOptions, policyPath: path.resolve(policyPath) };
+		this.#pilotApi = pilotApi ? structuredClone(pilotApi) : undefined;
 		this.governorPath = governorPath;
 		this.portVersion = portVersion;
 		this.synthetic = false;
+	}
+
+	#optionsFor(request: unknown): Record<string, unknown> {
+		if (!this.#pilotApi) return this.executeOptions;
+		const operation = request && typeof request === 'object' ? request : null;
+		const profile = operation && 'profile' in operation ? operation.profile : null;
+		const attribution = operation && 'attribution' in operation ? operation.attribution : null;
+		const phase = attribution && typeof attribution === 'object' && 'phase' in attribution ? attribution.phase : null;
+		const matches = this.#pilotApi.routes.filter((route) => route.phase === phase && route.profile === profile);
+		const pinned = matches[0];
+		if (!pinned || matches.length !== 1) {
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'No unique approved pilot API route for the operation phase and profile');
+		}
+		return { ...this.executeOptions, pilotApi: {
+			scopeId: this.#pilotApi.scopeId, registrationHash: this.#pilotApi.registrationHash, routeId: pinned.routeId,
+		} };
 	}
 
 	async assertAvailable(): Promise<boolean> {
@@ -110,6 +140,9 @@ export class RepositoryModelGovernor {
 			try {
 				const governorUrl = pathToFileURL(this.governorPath).href;
 				const mod = (await import(governorUrl)) as Record<string, unknown>;
+				if (this.#pilotApi && (mod.PILOT_API_VERSION !== '1.0.0' || typeof mod.assessReservation !== 'function')) {
+					throw new SdlcError('GOVERNOR_UNAVAILABLE', 'Model Usage Governor does not support shared pilot API reservations');
+				}
 				if (typeof mod.executeOperation !== 'function') {
 					throw new SdlcError(
 						'GOVERNOR_UNAVAILABLE',
@@ -158,6 +191,7 @@ export class RepositoryModelGovernor {
 	}
 
 	async assertCanReserve(request: unknown): Promise<unknown> {
+		const options = this.#optionsFor(request);
 		let assess = this.assessReservation;
 		if (typeof assess !== 'function') {
 			await this.assertAvailable();
@@ -173,7 +207,7 @@ export class RepositoryModelGovernor {
 			this.assessReservation = assess;
 		}
 		try {
-			return await assess(request, this.executeOptions);
+			return await assess(request, options);
 		} catch (error: unknown) {
 			if (error instanceof SdlcError) throw error;
 			throw mapGovernorError(error);
@@ -181,12 +215,13 @@ export class RepositoryModelGovernor {
 	}
 
 	async execute(request: unknown): Promise<GovernorPortResult> {
+		const options = this.#optionsFor(request);
 		await this.assertAvailable();
 		try {
 			if (!this.executeOperation) {
 				throw new SdlcError('GOVERNOR_UNAVAILABLE', 'Model Usage Governor is unavailable');
 			}
-			const rawResult = await this.executeOperation(request, this.executeOptions);
+			const rawResult = await this.executeOperation(request, options);
 			const result =
 				rawResult && typeof rawResult === 'object' ? (rawResult as Record<string, unknown>) : null;
 			if (!result || result.schemaVersion !== GOVERNOR_PORT_VERSION || result.status !== 'succeeded') {

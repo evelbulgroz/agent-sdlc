@@ -25,7 +25,7 @@ import type {
 	TaskPlan,
 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
-import { qaCheckpointAttemptKey } from '../review/critic-budget.ts';
+import { resolveCheckpointQaIdentity } from '../review/pilot-author-provenance.ts';
 import type { RoleExecutor, RoleExecutorGovernorPort } from '../roles/role-executor.ts';
 import type { RoleRegistry } from '../roles/role-registry.ts';
 import type { GitCliFn } from './git-manager.ts';
@@ -206,13 +206,14 @@ export function collectQaBriefAndAdvisories(
 	const currentAttemptKey = qualityPolicy && plan?.schemaVersion === '2.0.0' &&
 		snapshot.approvedSpecHash && snapshot.taskPlanHash && snapshot.qualityCheckpointKind &&
 		snapshot.qualityCheckpointTreeSha
-		? qaCheckpointAttemptKey({
+		? resolveCheckpointQaIdentity(runtime.runtimeStore, {
+			runId: snapshot.runId,
 			approvedSpecHash: snapshot.approvedSpecHash,
 			taskPlanHash: snapshot.taskPlanHash,
 			checkpointKind: snapshot.qualityCheckpointKind,
 			sliceId: snapshot.qualityCheckpointSliceId,
 			treeSha: snapshot.qualityCheckpointTreeSha,
-		})
+		}).attemptKey
 		: null;
 	const qaReviews = runtime.runtimeStore
 		.listCriticReviews(snapshot.runId)

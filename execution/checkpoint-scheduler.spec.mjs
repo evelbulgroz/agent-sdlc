@@ -59,6 +59,18 @@ test('@case AC-03.2 @case AC-09.5 yields slice reviews before releasing vertical
 	assert.equal((await f.executor.executeTaskPlan(opts)).status, 'COMPLETED');
 });
 
+test('checkpoint-only continuation rejects unfinished tasks without dispatching', async () => {
+	const f = fixture();
+	const opts = { taskPlan: f.plan, snapshot: { taskPlanFrozen: true }, quality: f.quality };
+	assert.equal((await f.executor.executeTaskPlan(opts)).sliceId, 'vertical');
+	f.statuses.set('vertical', 'accepted');
+	const before = [...f.calls];
+	await assert.rejects(f.executor.executeTaskPlan({ ...opts, requireCompletedTasks: true }), {
+		code: 'OPERATION_NOT_PERMITTED',
+	});
+	assert.deepEqual(f.calls, before);
+});
+
 test('enabling verification error and missing freeze prevent release', async () => {
 	const f = fixture();
 	f.quality.verifyEnabling = async () => { throw new Error('verification timeout'); };

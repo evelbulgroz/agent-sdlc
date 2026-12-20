@@ -143,7 +143,7 @@ function toolArm(
 	};
 }
 
-export function minimalActionSchema(): Record<string, unknown> {
+export function minimalActionSchema(toolCalls?: readonly Parameters<typeof toolArm>[]): Record<string, unknown> {
 	return {
 		type: 'object',
 		additionalProperties: false,
@@ -151,7 +151,7 @@ export function minimalActionSchema(): Record<string, unknown> {
 		properties: {
 			action: {
 				anyOf: [
-					toolArm('read_file', ['path', 'start_line', 'end_line'], {
+					...(toolCalls?.map((args) => toolArm(...args)) ?? [toolArm('read_file', ['path', 'start_line', 'end_line'], {
 						path: SCHEMA_STR,
 						start_line: SCHEMA_OPT_INT,
 						end_line: SCHEMA_OPT_INT,
@@ -190,7 +190,7 @@ export function minimalActionSchema(): Record<string, unknown> {
 					toolArm('run_allowlisted_command', ['command', 'args'], {
 						command: SCHEMA_STR,
 						args: { type: 'array', items: SCHEMA_STR },
-					}),
+					})]),
 					{
 						type: 'object',
 						additionalProperties: false,

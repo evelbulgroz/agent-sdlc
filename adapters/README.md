@@ -5,6 +5,8 @@ Outbound infrastructure ports connecting `@evelbulgroz/agent-sdlc` to the reposi
 ## Key Files & Entrypoints
 
 - `adapters/model-governor.ts` — `RepositoryModelGovernor` wrapping `executeOperation` and `assessReservation` from `packages/model-usage/governor.ts` under consumer `agent-sdlc`.
+
+The internal pilot option pins one route per approved phase and profile for assessment and execution. It requires a governor entrypoint advertising `PILOT_API_VERSION`; older versions are rejected before either call. The trusted base `policyPath` is passed separately from local overlay settings. No shell command enables this option.
 - `adapters/github-pr.ts` — `createDraftPullRequest` and remote branch push integration for explicitly authorized runs (`agent-sdlc pr`).
 
 ## Core Invariants

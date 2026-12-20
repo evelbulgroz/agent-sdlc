@@ -30,6 +30,18 @@
     "./auto-prune": {
       "types": "./dist/cli/auto-prune.d.ts",
       "default": "./dist/cli/auto-prune.js"
+    },
+    "./pilot-planning-manifest": {
+      "types": "./dist/policy/pilot-planning-manifest.d.ts",
+      "default": "./dist/policy/pilot-planning-manifest.js"
+    },
+    "./pilot-activation-manifest": {
+      "types": "./dist/policy/pilot-activation-manifest.d.ts",
+      "default": "./dist/policy/pilot-activation-manifest.js"
+    },
+    "./pilot-task-receipt": {
+      "types": "./dist/workflow/pilot-task-receipt.d.ts",
+      "default": "./dist/workflow/pilot-task-receipt.js"
     }
   },
   "scripts": {

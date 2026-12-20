@@ -24,6 +24,7 @@ import {
 import { type ParsedArguments, requiredValue } from '../arguments.ts';
 import { loadStartObligations } from '../product-obligations-file.ts';
 import { resolveGoalText, resolveTaskManifest } from '../run-context.ts';
+import { buildPilotPreview, pilotPreviewBase } from './pilot-preview.ts';
 
 export interface PruneRunsOptions {
 	rootDir?: string;
@@ -72,8 +73,9 @@ export async function pruneRuns(
 
 export function checkSpecRun(
 	parsed: ParsedArguments,
-	{ rootDir }: { rootDir: string },
+	{ rootDir, gitCli }: { rootDir: string; gitCli?: GitCliFn },
 ) {
+	const pilotBase = pilotPreviewBase(parsed, rootDir, gitCli);
 	const loaded = new RoleRegistry({ rootDir }).load();
 	const goal = resolveGoalText(parsed, {
 		rootDir,
@@ -106,20 +108,23 @@ export function checkSpecRun(
 		? measureSpecPrompt(draft, rootDir, admitted?.document ? sha256(admitted.document) : undefined)
 		: undefined;
 	const oversizedImplementationFiles = scanOversizedImplementationFiles(rootDir, draft);
+	const ready = completeness.complete === true &&
+		acceptanceCriteriaQuality.complete === true &&
+		taskReadiness !== null &&
+		specPromptPacking?.fits !== false &&
+		occupiedCases.length === 0 &&
+		oversizedImplementationFiles.every((entry) => entry.excused);
 	return {
-		ready:
-			completeness.complete === true &&
-			acceptanceCriteriaQuality.complete === true &&
-			taskReadiness !== null &&
-			specPromptPacking?.fits !== false &&
-			occupiedCases.length === 0 &&
-			oversizedImplementationFiles.every((entry) => entry.excused),
+		ready,
 		completeness,
 		acceptanceCriteriaQuality,
 		taskReadiness,
 		...(specPromptPacking ? { specPromptPacking } : {}),
 		...(occupiedCases.length > 0 ? { productObligations: { occupiedCases } } : {}),
 		oversizedImplementationFiles,
+		...(pilotBase && ready ? { pilotPreview: buildPilotPreview({
+			rootDir, baseCommitSha: pilotBase, draft, taskManifest, admitted,
+		}) } : {}),
 	};
 }
 

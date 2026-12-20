@@ -139,6 +139,7 @@ function acceptForHost({
 export interface StartObligationsLoad {
 	document: ProductObligationsDocument | null;
 	occupiedCases: OccupiedCaseFinding[];
+	qualityPlan?: ReturnType<typeof acceptProductObligations>['plan'];
 }
 
 /**
@@ -156,8 +157,13 @@ export function loadStartObligations({
 }): StartObligationsLoad {
 	if (!obligationsFile && goalFileIsExempt(rootDir, goalFile)) return { document: null, occupiedCases: [] };
 	const obligations = obligationsFile ? readProductObligationsFile(path.resolve(rootDir, obligationsFile)) : null;
-	const document = acceptForHost({ rootDir, draft, taskManifest, obligations, code: 'INVALID_INPUT' })?.document ?? null;
-	return { document, occupiedCases: document ? occupiedObligationCases(rootDir, document) : [] };
+	const accepted = acceptForHost({ rootDir, draft, taskManifest, obligations, code: 'INVALID_INPUT' });
+	const document = accepted?.document ?? null;
+	return {
+		document,
+		occupiedCases: document ? occupiedObligationCases(rootDir, document) : [],
+		...(accepted?.plan ? { qualityPlan: accepted.plan } : {}),
+	};
 }
 
 /** Validates a start-time obligations file and returns the document to store with the run. */

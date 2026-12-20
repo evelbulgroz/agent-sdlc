@@ -288,7 +288,12 @@ export function validateTaskPlan(input: unknown): Readonly<TaskPlan> {
 	}
 }
 
-export function hashTaskPlanProjection(input: unknown): string {
+export function hashTaskPlanProjection(input: unknown, options?: { pilotComparison: true }): string {
+	if (options?.pilotComparison) {
+		const { runId, createdAt, planPolicyHash, ...projection } = projectTaskPlan(input);
+		// The legacy policy hash also embeds the run ID; authorization scope is bound separately by the pilot manifest.
+		return sha256(projection);
+	}
 	const record = input as Record<string, unknown> | null;
 	if (record?.schemaVersion === '2.0.0') return sha256(taskPlanV2WireProjection(input));
 	return TaskPlanLegacyDecoderSchema.parse(input).planPolicyHash;
