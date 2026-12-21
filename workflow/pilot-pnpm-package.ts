@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { PILOT_PACKAGE_MOUNT_AUDIT } from './pilot-package-mount-audit.ts';
 
 const exec = promisify(execFile);
 const bubblewrap = '/usr/bin/bwrap';
@@ -14,6 +15,7 @@ const MAX_OUTPUT = 2 * 1024 * 1024;
 const timeoutMs = 108_000;
 const hosts = '127.0.0.1 localhost\n::1 localhost\n';
 const sandboxScript = `
+node -e '${PILOT_PACKAGE_MOUNT_AUDIT}' < /proc/self/mountinfo
 ip -j link | node -e 'const a=JSON.parse(require("node:fs").readFileSync(0)); if(a.length!==1||a[0].ifname!=="lo")process.exit(1)'
 test "$(ip -j route)" = '[]'
 test "$(pnpm --version)" = '${pnpmVersion}'
@@ -112,10 +114,19 @@ export function createPilotPnpmPackageRunner({
 		packagePath,
 		command,
 		measure,
-		async run(worktreeDir: string, approvedHash: string, signal: AbortSignal) {
+		async run(worktreeDir: string, approvedHash: string, signal: AbortSignal): Promise<{
+			exitCode: number;
+			output: string;
+			report: string;
+			packageIsolation?: { verificationRuntimeHash: string; profile: 'audited-pnpm-mounts-v1' };
+		}> {
 			signal.throwIfAborted();
 			if (await measure() !== approvedHash) throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot package runtime differs from approval');
 			assertCanonical(worktreeDir, true);
+			if ([store, pnpmRoot].some(root => path.relative(root, worktreeDir).split(path.sep)[0] !== '..' ||
+				path.relative(worktreeDir, root).split(path.sep)[0] !== '..')) {
+				throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot verification workspace overlaps a read-only runtime mount');
+			}
 			const manifestPath = path.join(worktreeDir, packagePath, 'package.json');
 			assertCanonical(manifestPath, false);
 			const manifest: unknown = JSON.parse(readReport(manifestPath));
@@ -139,7 +150,10 @@ export function createPilotPnpmPackageRunner({
 						env: {}, timeout: timeoutMs, signal, killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT,
 					});
 					const report = readReport(path.join(evidence, 'package.json'));
-					return { exitCode: report ? 0 : 1, output: `${stdout}\n${stderr}`.slice(-8192), report };
+					return {
+						exitCode: report ? 0 : 1, output: `${stdout}\n${stderr}`.slice(-8192), report,
+						...(report ? { packageIsolation: { verificationRuntimeHash: approvedHash, profile: 'audited-pnpm-mounts-v1' } } : {}),
+					};
 				} catch (error: unknown) {
 					signal.throwIfAborted();
 					const record = error && typeof error === 'object' ? error : {};

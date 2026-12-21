@@ -13,6 +13,21 @@ import { preparePilotTaskLaunchGrant } from '../../../workflow/pilot-task-launch
 const digest = value => createHash('sha256').update(value).digest('hex');
 const policyPath = '.agents/model-usage-policy.json';
 const policy = '{"schemaVersion":"1.0.0"}\n';
+const lockfile = "lockfileVersion: '9.0'\nimporters:\n  .: {}\n";
+const preflight = `
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const git = ref => execFileSync('/usr/bin/git', ['rev-parse', ref], { encoding: 'utf8' }).trim();
+const base = git('HEAD^');
+assert.deepEqual(process.argv.slice(2), ['--', '--base', base]);
+const startedAt = new Date().toISOString();
+execFileSync(process.execPath, ['--test', 'src/label.spec.ts', 'src/count.spec.ts'], { stdio: 'inherit' });
+writeFileSync(process.env.AGENT_PREFLIGHT_RESULT_FILE, JSON.stringify({
+  schemaVersion: 1, status: 'OK', canonical: true, staged: false, exitCode: 0, skippedGates: [],
+  base, gitHeadSha: git('HEAD'), startedAt, finishedAt: new Date().toISOString(),
+}), { flag: 'wx' });
+`;
 const verify = `
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,11 +90,19 @@ export async function makeFixedPnpmFixture(t, pnpmRoot, order, prepareNative) {
 		Object.entries(baseline).map(([file, body]) => blob(path.basename(file), body))));
 	const agentTree = tree([blob(path.basename(policyPath), policy)]);
 	const packageName = '@pilot-fixture/prepared-pair';
+	const scripts = { test: 'node verify.mjs' };
+	const supportFiles = [];
+	if (process.env.AGENT_SDLC_FIXTURE_SUPPORT_EXPORT) {
+		const scriptName = process.env.AGENT_SDLC_FIXTURE_SUPPORT_PREFLIGHT_SCRIPT ?? '';
+		if (!/^(?!test$)[a-z][a-z0-9:-]{0,62}$/u.test(scriptName)) throw new Error('Supply the host fixture preflight script name');
+		scripts[scriptName] = 'node preflight-fixture.mjs';
+		supportFiles.push(blob('preflight-fixture.mjs', preflight));
+	}
 	const rootTree = tree([
 		`040000 tree ${sourceTree}\tsrc\n`, `040000 tree ${agentTree}\t.agents\n`,
 		blob('package.json', JSON.stringify({ name: packageName, private: true, type: 'module', packageManager: 'pnpm@9.15.9',
-			scripts: { test: 'node verify.mjs' } })),
-		blob('verify.mjs', verify), blob('pnpm-lock.yaml', "lockfileVersion: '9.0'\nimporters:\n  .: {}\n"),
+			scripts })),
+		blob('verify.mjs', verify), blob('pnpm-lock.yaml', lockfile), ...supportFiles,
 	]);
 	const baseCommitSha = git(['hash-object', '-t', 'commit', '-w', '--stdin'],
 		`tree ${rootTree}\nauthor Test <test@example.invalid> 1 +0000\ncommitter Test <test@example.invalid> 1 +0000\n\nFresh fixture object\n`);
@@ -129,7 +152,7 @@ export async function makeFixedPnpmFixture(t, pnpmRoot, order, prepareNative) {
 		runId: activation[arm].runId, runtimeRevision: 0,
 		approvedSpecHash: planning.approvedSpecHash, taskManifestHash: planning.taskManifestHash,
 	}]));
-	return { rootDir, tasks, native, policy: digest(policy), activation, options: {
+	return { rootDir, tasks, native, policy: digest(policy), lockfileHash: digest(lockfile), activation, options: {
 		input, approvedHash: approvalHash, brief, tools, rootDir, snapshots, obligations, now: () => new Date(),
 		signal: AbortSignal.timeout(175_000),
 	} };

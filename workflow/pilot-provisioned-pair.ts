@@ -1,5 +1,6 @@
 import { SdlcError } from '../policy/errors.ts';
 import { ProductObligationsDocumentSchema } from '../policy/product-quality-plan.ts';
+import { preparePilotCandidateHandoff } from './pilot-candidate-handoff.ts';
 import { withApprovedPilotCandidates } from './pilot-candidate-provision.ts';
 import { runLivePilotTaskPair } from './pilot-live-task-pair.ts';
 import { bindPilotPackageObligations, collectPilotPackageEvidence } from './pilot-package-evidence.ts';
@@ -18,10 +19,11 @@ type TrustedRuntime = Pick<Pair, 'owner' | 'measureSources' | 'prepareTask' | 'r
 
 /** Internal composition; the fixed host package runner and source-pin loader are supplied by the launcher. */
 export async function runProvisionedPilotTaskPair({
-	obligations, signal, createRuntime, ...launch
+	obligations, signal, createRuntime, handoffDirectory, ...launch
 }: Launch & {
 	obligations: unknown;
 	signal: AbortSignal;
+	handoffDirectory?: string;
 	createRuntime(workspace: Provisioned): Promise<TrustedRuntime>;
 }) {
 	signal.throwIfAborted();
@@ -32,15 +34,25 @@ export async function runProvisionedPilotTaskPair({
 		throw new SdlcError('AUTHORIZATION_INVALID', 'Provisioned pair requires approved reservations and obligations');
 	}
 	bindPilotPackageObligations(planning, product.data);
+	const handoff = handoffDirectory === undefined ? undefined : preparePilotCandidateHandoff(handoffDirectory, launch.rootDir);
 	return withApprovedPilotCandidates({ ...launch, input: grant }, async workspace => {
 		signal.throwIfAborted();
 		const runtime = await createRuntime(workspace);
-		return runLivePilotTaskPair({
+		const report = await runLivePilotTaskPair({
 			...runtime, ...launch, input: grant, signal, candidates: workspace.candidates, gitCli: workspace.gitCli,
 			async reviewEvidence(authorized, candidateDigest) {
 				const { receipts, ...evidence } = await runtime.reviewEvidence(authorized, candidateDigest);
 				return { ...evidence, ...collectPilotPackageEvidence({ planning, obligations: product.data, candidateDigest, receipts }) };
 			},
 		});
+		if (!handoff) return report;
+		try {
+			const bundleHash = handoff({ grant, approvalHash, report, candidates: workspace.candidates });
+			return { ...report, candidateHandoff: bundleHash ? { status: 'retained' as const, bundleHash } :
+				{ status: 'no-qa-passed-candidate' as const } };
+		} catch {
+			// A local export failure must not discard the already durable governor and QA receipt.
+			return { ...report, candidateHandoff: { status: 'unavailable' as const } };
+		}
 	});
 }

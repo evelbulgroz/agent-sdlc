@@ -14,6 +14,7 @@ import { makeConnectFixture } from './fixtures/codex-connect-fixture.mjs';
 import { executeNativeFixture, nativeFixtureLaunchHash } from './fixtures/codex-native-owner.mjs';
 import { responsesFixtureTurnCount } from './fixtures/codex-responses-fixture.mjs';
 import { loadGovernorPilot } from './fixtures/pilot-recovery-owner.mjs';
+import { exportSyntheticSupportCase } from './fixtures/pilot-support-export.mjs';
 
 const pnpmRoot = process.env.AGENT_SDLC_FIXTURE_PNPM_9_ROOT;
 const governorRoot = process.env.AGENT_SDLC_FIXTURE_GOVERNOR_ROOT;
@@ -59,6 +60,8 @@ async function execute(t, order, incident = undefined, prepareNative = undefined
 	const ledger = ModelUsageLedger.forPilot({ stateRoot });
 	const artifactDir = path.join(rootDir, 'artifacts');
 	const artifactStore = new ArtifactStore({ artifactsDir: artifactDir, runtimeStore: { registerArtifact() {} } });
+	const handoffDirectory = fs.mkdtempSync('/tmp/sdlc-handoff-qualification-');
+	t.after(() => fs.rmSync(handoffDirectory, { recursive: true, force: true }));
 	const counters = new Map();
 	const calls = [];
 	let generation = 0;
@@ -68,7 +71,9 @@ async function execute(t, order, incident = undefined, prepareNative = undefined
 	fs.writeFileSync(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o600, flag: 'wx' });
 	const publicKeySpkiSha256 = createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
 	const operatorSignature = sign(null, Buffer.from(`agent-sdlc/pilot-task-approval/v1\n${approvedHash}\n`, 'ascii'), privateKey).toString('hex');
-	const launcher = { ...runtime, operatorTrust: { publicKeyPath, publicKeySpkiSha256 }, roleRegistry: new RoleRegistry(), artifactStore };
+	const launcher = {
+		...runtime, operatorTrust: { publicKeyPath, publicKeySpkiSha256 }, roleRegistry: new RoleRegistry(), artifactStore, handoffDirectory,
+	};
 	const report = await runSignedPnpmPilotPair({ input, operatorSignature }, launcher, async ({ policyPath, pins }) => {
 		assert.equal(sha256(fs.readFileSync(policyPath, 'utf8')), policy);
 		assert.equal(pins.hostVerificationHash, options.input.pins.hostVerificationHash);
@@ -173,6 +178,71 @@ async function execute(t, order, incident = undefined, prepareNative = undefined
 
 	const receipt = JSON.parse(fs.readFileSync(path.join(artifactDir, `${report.receiptHash}.json`), 'utf8'));
 	const projection = projectPilotTaskReceipt({ receipt, receiptHash: report.receiptHash, approvedGrantHash: options.approvedHash, manifest: activation });
+	const provenanceBytes = fs.readFileSync(path.join(artifactDir, `${report.executionProvenanceHash}.json`));
+	assert.equal(createHash('sha256').update(provenanceBytes).digest('hex'), report.executionProvenanceHash);
+	const provenance = JSON.parse(provenanceBytes);
+	assert.equal(provenance.kind, 'pilot-task-execution-provenance');
+	assert.equal(provenance.mode, 'offline-qualification');
+	assert.equal(provenance.receiptHash, report.receiptHash);
+	assert.equal(provenance.bundleHash, report.candidateHandoff.bundleHash ?? null);
+	assert.deepEqual(provenance.planFreezeReceipts, report.planFreezeReceipts);
+	assert.deepEqual(provenance.modelAccountReceipts, {});
+	assert.deepEqual(provenance.packageIsolationReceipts, report.packageIsolationReceipts);
+	assert.deepEqual(provenance.implementationIsolationReceipts, report.implementationIsolationReceipts);
+	for (const [arm, hash] of Object.entries(report.planFreezeReceipts)) {
+		const bytes = fs.readFileSync(path.join(artifactDir, `${hash}.json`));
+		assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
+		const freeze = JSON.parse(bytes);
+		assert.equal(freeze.kind, 'pilot-plan-freeze-attestation');
+		assert.equal(freeze.arm, arm);
+		assert.equal(freeze.runId, activation[arm].runId);
+		assert.equal(freeze.comparisonTaskPlanHash, activation.planning.expectedTaskPlanHash);
+		const first = projection.budget.operations.find(op => op.runId === freeze.runId)?.startedAtMs;
+		if (first != null) assert.ok(freeze.frozenAtMs <= first);
+	}
+	if (report.status === 'completed') {
+		assert.deepEqual(Object.keys(report.planFreezeReceipts), order);
+		assert.deepEqual(Object.keys(report.packageIsolationReceipts), order);
+		assert.deepEqual(Object.keys(report.implementationIsolationReceipts), order);
+		for (const arm of projection.arms) {
+			const hash = report.packageIsolationReceipts[arm.arm];
+			const bytes = fs.readFileSync(path.join(artifactDir, `${hash}.json`));
+			assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
+			const isolation = JSON.parse(bytes);
+			assert.equal(isolation.profile, 'audited-pnpm-mounts-v1');
+			assert.equal(isolation.runId, arm.runId);
+			assert.equal(isolation.candidateDigest, arm.review.candidateDigest);
+			assert.equal(isolation.verificationRuntimeHash, options.input.pins.hostVerificationHash);
+			const implementationHash = report.implementationIsolationReceipts[arm.arm];
+			const implementationBytes = fs.readFileSync(path.join(artifactDir, `${implementationHash}.json`));
+			assert.equal(createHash('sha256').update(implementationBytes).digest('hex'), implementationHash);
+			const implementation = JSON.parse(implementationBytes);
+			assert.equal(implementation.candidateDigest, arm.review.candidateDigest);
+			assert.deepEqual(implementation.fences.map(fence => fence.taskId), tasks.map(task => task.taskId));
+			assert.doesNotMatch(implementationBytes.toString(), /\/tmp\//u);
+		}
+		assert.equal(report.candidateHandoff.status, 'retained');
+		const bundlePath = path.join(handoffDirectory, `${report.candidateHandoff.bundleHash}.json`);
+		const bytes = fs.readFileSync(bundlePath);
+		assert.equal(fs.statSync(bundlePath).mode & 0o777, 0o600);
+		assert.equal(createHash('sha256').update(bytes).digest('hex'), report.candidateHandoff.bundleHash);
+		const bundle = JSON.parse(bytes);
+		assert.equal(bundle.receiptHash, report.receiptHash);
+		assert.deepEqual(bundle.arms.map(arm => arm.arm), order);
+		for (const [index, arm] of bundle.arms.entries()) {
+			assert.equal(arm.candidateDigest, projection.arms[index].review.candidateDigest);
+			assert.deepEqual(arm.files, tasks.flatMap(task => task.edits.map(edit => ({ path: edit.path, content: edit.change.content })))
+				.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+		}
+	} else {
+		assert.equal(report.candidateHandoff.status, 'no-qa-passed-candidate');
+		assert.deepEqual(fs.readdirSync(handoffDirectory), []);
+	}
+	if (native && (!incident || incident === 'preparation')) {
+		exportSyntheticSupportCase({
+			name: incident ? 'preparation-halt' : `${order[0]}-first`, fixture, report, artifactDir, handoffDirectory,
+		});
+	}
 	return { report, projection, calls };
 }
 
@@ -194,6 +264,9 @@ test('native preparation failure records no execution and stops the pair', nativ
 	assert.deepEqual(calls, ['codex:label']);
 	assert.equal(report.status, 'blocked');
 	assert.equal(projection.arms[1], null);
+	assert.deepEqual(Object.keys(report.planFreezeReceipts), ['codex']);
+	assert.deepEqual(report.packageIsolationReceipts, {});
+	assert.deepEqual(report.implementationIsolationReceipts, {});
 	assert.equal(projection.budget.heldMicrousd, 0);
 	assert.equal(projection.budget.operations.length, 1);
 	assert.equal(projection.budget.operations[0].usageCompleteness, 'proven-no-execution');

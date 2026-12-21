@@ -9,8 +9,10 @@ import { startPilotFixtureBridge } from '../execution/pilot-fixture-bridge.ts';
 import { fixtureToolInstructions } from '../execution/pilot-fixture-tools.ts';
 import { assertToolPathContained } from '../execution/tool-path-guards.ts';
 import type { ArtifactStore } from '../persistence/artifacts.ts';
-import { sha256 } from '../policy/contracts/primitives.ts';
+import { HASH_PATTERN, sha256 } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { auditPilotCandidateIsolation } from './pilot-candidate-isolation.ts';
+import { recordPilotTaskAccountEvidence, type PilotAccountReader } from './pilot-task-account-evidence.ts';
 import { preparePilotTaskLaunchGrant } from './pilot-task-launch.ts';
 import { runApprovedPilotTaskPair } from './pilot-task-pair.ts';
 import { capturePilotReceiptLedger, PilotTaskPairReceipt } from './pilot-task-receipt.ts';
@@ -32,6 +34,7 @@ type PreparedTask = {
 	verify(): Promise<boolean>;
 };
 type BoundOwner = {
+	readImplementationAccount?: PilotAccountReader;
 	executeApi: NonNullable<RepositoryModelGovernorOptions['execute']>;
 	assessApi: NonNullable<RepositoryModelGovernorOptions['assessReservation']>;
 	executeCodex(input: {
@@ -65,6 +68,8 @@ export async function runLivePilotTaskPair({
 	signal: AbortSignal;
 }) {
 	const ready = new Set<Launch['arm']>();
+	const planFreezeReceipts: Partial<Record<Launch['arm'], string>> = {};
+	const fences: Record<Launch['arm'], { taskId: string; evidenceHash: string }[]> = { api: [], codex: [] };
 	let active: Promise<BoundOwner> | undefined;
 	const bind = ({ scopeId, registrationHash, grant }: Launch) => {
 		const { activation, pins } = grant;
@@ -95,6 +100,7 @@ export async function runLivePilotTaskPair({
 		throw new SdlcError('AUTHORIZATION_INVALID', 'Live pilot arms require separate candidates');
 	}
 	const roots = { api: apiRoot, codex: codexRoot };
+	const workspaceIdentity = auditPilotCandidateIsolation(roots);
 	const measureCandidate = (launch: Launch) => computeWorktreeDigest(roots[launch.arm], scope(launch));
 	const report = await runApprovedPilotTaskPair({
 		...pair, register: owner.register.bind(owner), inspect: owner.inspect.bind(owner), measureCandidate,
@@ -119,6 +125,20 @@ export async function runLivePilotTaskPair({
 					}
 				}
 				ready.add(arm);
+				if (planning.schemaVersion === '2.0.0') {
+					try {
+						const { tasks, expectedBaseBriefHash, expectedTaskPlanHash } = planning;
+						planFreezeReceipts[arm] = artifactStore.writeJson('pilot-plan-freeze-attestation', {
+							kind: 'pilot-plan-freeze-attestation', schemaVersion: '1.0.0',
+							approvalHash, manifestHash: sha256(grant.activation), scopeId: launch.scopeId, arm, runId,
+							comparisonTaskPlanHash: expectedTaskPlanHash,
+							frozenTaskPlanHash: sha256({ expectedBaseBriefHash, tasks }),
+							frozenAtMs: pair.now().getTime(),
+						}, { redactionStatus: 'redacted' });
+					} catch {
+						// Missing freeze evidence prevents scoring without discarding the arm receipt.
+					}
+				}
 			}
 			if (task.removedPaths.length || task.generatedOutputs.length) {
 				throw new SdlcError('OPERATION_NOT_PERMITTED', 'Live pilot tools support replacement of approved files only');
@@ -182,9 +202,11 @@ export async function runLivePilotTaskPair({
 						!('status' in result.result) || result.result.status !== 'succeeded') return { status: 'failed' };
 				}
 				signal.throwIfAborted();
-				if (!bridge || bridge.revokeAndDrain().candidateUncertain) return { status: 'failed' };
+				const fence = bridge?.revokeAndDrain();
+				if (!fence?.evidenceHash || fence.candidateUncertain) return { status: 'failed' };
 				const verifiedDigest = measureCandidate(launch);
 				if (checkedDigest !== verifiedDigest || !await stage.verify() || measureCandidate(launch) !== verifiedDigest) return { status: 'failed' };
+				fences[arm].push({ taskId: task.taskId, evidenceHash: fence.evidenceHash });
 				return { status: 'completed' };
 			} finally {
 				await bridge?.close();
@@ -218,5 +240,28 @@ export async function runLivePilotTaskPair({
 		...report,
 	});
 	const receiptHash = artifactStore.writeJson('pilot-task-pair-receipt', receipt, { redactionStatus: 'redacted' });
-	return { ...report, receiptHash };
+	const bound = await active?.catch(() => undefined);
+	const modelAccountReceipts = bound?.readImplementationAccount ? recordPilotTaskAccountEvidence({
+		receipt, receiptHash, artifactStore, read: bound.readImplementationAccount,
+		runIds: { api: grant.activation.api.runId, codex: grant.activation.codex.runId },
+	}) : {};
+	const implementationIsolationReceipts: Partial<Record<Launch['arm'], string>> = {};
+	try {
+		const finalIdentity = auditPilotCandidateIsolation(roots);
+		for (const arm of receipt.armOrder) {
+			const state = receipt.arms[arm];
+			if (workspaceIdentity[arm] !== finalIdentity[arm] || state?.review?.status !== 'PASS' ||
+				fences[arm].length !== state.tasks.length ||
+				fences[arm].some((row, index) => row.taskId !== state.tasks[index] || !HASH_PATTERN.test(row.evidenceHash))) continue;
+			implementationIsolationReceipts[arm] = artifactStore.writeJson('pilot-implementation-isolation-observation', {
+				kind: 'pilot-implementation-isolation-observation', schemaVersion: '1.0.0', arm, runId: grant.activation[arm].runId,
+				approvalHash, manifestHash: receipt.manifestHash, scopeId: report.scopeId, receiptHash,
+				candidateDigest: state.review.candidateDigest, workspaceIdentityHash: workspaceIdentity[arm], fences: fences[arm],
+				toolProfile: arm === 'api' ? 'fixed-api-tool-surface-v1' : 'governed-codex-bridge-v1',
+			}, { redactionStatus: 'redacted' });
+		}
+	} catch {
+		// If we cannot attest the terminal workspace, retain only the evidence already established.
+	}
+	return { ...report, receiptHash, planFreezeReceipts, modelAccountReceipts, implementationIsolationReceipts };
 }

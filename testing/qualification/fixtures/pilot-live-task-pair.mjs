@@ -18,8 +18,9 @@ export async function exerciseLiveTaskPair(t, { measurement, input }, { options,
 		'pkg/feature.ts': 'export const feature = true;\n',
 	};
 	for (const directory of Object.values(candidates)) {
-		fs.mkdirSync(`${directory}/pkg`, { recursive: true });
-		for (const file of Object.keys(files)) fs.writeFileSync(`${directory}/${file}`, 'abc');
+		fs.mkdirSync(directory, { mode: 0o700 });
+		fs.mkdirSync(`${directory}/pkg`, { mode: 0o700 });
+		for (const file of Object.keys(files)) fs.writeFileSync(`${directory}/${file}`, 'abc', { mode: 0o600 });
 	}
 	const { activation } = input;
 	const { tasks } = activation.planning;

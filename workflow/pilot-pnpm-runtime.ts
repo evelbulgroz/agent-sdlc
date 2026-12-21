@@ -3,10 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { computeWorktreeDigest } from '../execution/minimal-verification.ts';
 import { bindPilotBaseBrief, type buildPilotBaseBrief } from '../execution/pilot-base-brief.ts';
-import { PILOT_FILE_LIMIT } from '../execution/pilot-fixture-tools.ts';
-import { assertToolPathContained } from '../execution/tool-path-guards.ts';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { readPilotCandidateSource } from './pilot-candidate-handoff.ts';
 import { authenticatePilotTaskGrant, loadPilotOperatorKey, type PilotOperatorTrust } from './pilot-operator-authorization.ts';
 import { createPilotPnpmPackageRunner } from './pilot-pnpm-package.ts';
 import { runProvisionedPilotTaskPair } from './pilot-provisioned-pair.ts';
@@ -21,27 +20,12 @@ type PackageRunner = ReturnType<typeof createPilotPnpmPackageRunner>;
 type PackageResult = Awaited<ReturnType<PackageRunner['run']>>;
 const PILOT_TASK_DISPATCH_ENABLED = false;
 
-function readCandidate(root: string, file: string, sourcePrefix: string) {
-	const target = assertToolPathContained(root, file, [sourcePrefix]);
-	if (fs.realpathSync(target) !== target) throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot candidate contains a linked path');
-	const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-	try {
-		const stat = fs.fstatSync(fd);
-		if (!stat.isFile() || stat.nlink !== 1 || stat.size > PILOT_FILE_LIMIT) throw new TypeError('Invalid pilot package file');
-		const buf = Buffer.alloc(PILOT_FILE_LIMIT + 1);
-		const length = fs.readSync(fd, buf);
-		if (length !== stat.size) throw new TypeError('Pilot package file size changed');
-		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, length));
-	} finally {
-		fs.closeSync(fd);
-	}
-}
-
 export function createPilotPnpmChecks({
-	workspace, brief, runner, packageHash, allowedPackages, signal,
+	workspace, brief, runner, packageHash, allowedPackages, signal, recordPackageIsolation,
 }: {
 	workspace: Workspace; brief: Brief; runner: PackageRunner; packageHash: string;
 	allowedPackages: readonly string[]; signal: AbortSignal;
+	recordPackageIsolation?(arm: 'api' | 'codex', candidateDigest: string, evidence: NonNullable<PackageResult['packageIsolation']>): void;
 }): Pick<Runtime, 'prepareTask' | 'reviewEvidence'> {
 	if (allowedPackages.length !== 1 || allowedPackages[0] !== runner.packagePath) {
 		throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot verification must use the single approved workspace package');
@@ -73,7 +57,7 @@ export function createPilotPnpmChecks({
 					const current = digest();
 					checked = undefined;
 					const replacements = Object.fromEntries(cumulative.map(file => [
-						file, task.authoredPaths.includes(file) ? snapshot[file] : readCandidate(candidate, file, sourcePrefix),
+						file, task.authoredPaths.includes(file) ? snapshot[file] : readPilotCandidateSource(candidate, file, [sourcePrefix]),
 					]));
 					const combined = AbortSignal.any([signal, checkSignal]);
 					return workspace.withVerificationTree(task.taskId, replacements, async (dir) => {
@@ -107,7 +91,7 @@ export function createPilotPnpmChecks({
 			const reviewDir = fs.mkdtempSync(path.join(workspace.scratchDir, `qa-${arm}-`));
 			const before = path.join(reviewDir, 'base');
 			const after = path.join(reviewDir, 'candidate');
-			const touchedFiles = files.map(file => ({ path: file, content: readCandidate(candidate, file, sourcePrefix) }));
+			const touchedFiles = files.map(file => ({ path: file, content: readPilotCandidateSource(candidate, file, [sourcePrefix]) }));
 			const diff = touchedFiles.map(({ path: file, content }) => {
 				fs.writeFileSync(before, workspace.readBaseFile(file));
 				fs.writeFileSync(after, content);
@@ -116,6 +100,7 @@ export function createPilotPnpmChecks({
 				if (result.error || result.status !== 0 && result.status !== 1) throw new SdlcError('AUTHORIZATION_INVALID', 'Could not derive the pilot package diff');
 				return result.stdout;
 			}).join('');
+			if (recorded.result.packageIsolation) recordPackageIsolation?.(arm, candidateDigest, recorded.result.packageIsolation);
 			return {
 				reviewDir, diff, touchedFiles, acceptanceCriteria: [...new Set(tasks.flatMap(task => task.acceptanceCriteria))],
 				// Every stage belongs to this one package, so one final full-package result covers all its approved cases.
@@ -141,23 +126,47 @@ type OwnerLoader = (input: Pick<Parameters<typeof loadPinnedPilotTaskGovernor>[0
 
 /** Internal operator entry; only the trusted launcher supplies key provenance. */
 export async function runPreparedPnpmPilotPair(
-	request: SignedRequest, launcher: TrustedLauncher & { governorRoot: string; codexBinary: string },
+	request: SignedRequest, launcher: TrustedLauncher & { governorRoot: string; codexBinary: string; handoffDirectory: string },
 ) {
 	if (!PILOT_TASK_DISPATCH_ENABLED) {
 		throw new SdlcError('OPERATION_NOT_PERMITTED', 'Live pilot task dispatch is disabled');
 	}
+	if (!launcher.handoffDirectory) throw new SdlcError('AUTHORIZATION_INVALID', 'Live pilot needs a private candidate handoff directory');
 	const { governorRoot, codexBinary, ...trusted } = launcher;
-	return runSignedPnpmPilotPair(request, trusted, ({ policyPath, pins }) =>
-		loadPinnedPilotTaskGovernor({ governorRoot, binary: codexBinary, policyPath, pins }));
+	return runAuthenticatedPnpmPilotPair(request, trusted, ({ policyPath, pins }) =>
+		loadPinnedPilotTaskGovernor({ governorRoot, binary: codexBinary, policyPath, pins }), 'live-task');
 }
 
 /** Internally shared with offline qualification; production fixes the owner loader above. */
 export async function runSignedPnpmPilotPair(request: SignedRequest, launcher: TrustedLauncher, loadOwner: OwnerLoader) {
+	return runAuthenticatedPnpmPilotPair(request, launcher, loadOwner, 'offline-qualification');
+}
+
+async function runAuthenticatedPnpmPilotPair(
+	request: SignedRequest, launcher: TrustedLauncher, loadOwner: OwnerLoader, mode: 'live-task' | 'offline-qualification',
+) {
 	const { operatorTrust, ...pair } = launcher;
 	pair.signal.throwIfAborted();
 	const operatorKey = loadPilotOperatorKey(operatorTrust);
 	const { grant, approvalHash } = authenticatePilotTaskGrant(request.input, request.operatorSignature, operatorKey, Date.now());
-	return runFixedPnpmPilotPair({ ...pair, input: grant, approvedHash: approvalHash, now: () => new Date() }, loadOwner);
+	const result = await runFixedPnpmPilotPair({ ...pair, input: grant, approvedHash: approvalHash, now: () => new Date() }, loadOwner);
+	const candidateHandoff = 'candidateHandoff' in result ? result.candidateHandoff : undefined;
+	let executionProvenanceHash: string | null = null;
+	try {
+		executionProvenanceHash = pair.artifactStore.writeJson('pilot-task-execution-provenance', {
+			kind: 'pilot-task-execution-provenance', schemaVersion: '1.0.0', mode, receiptHash: result.receiptHash,
+			approvalHash, manifestHash: sha256(grant.activation), scopeId: result.scopeId,
+			engineRevision: grant.pins.engineCommit, governorRevision: grant.pins.governorCommit, armOrder: grant.armOrder,
+			bundleHash: candidateHandoff?.status === 'retained' ? candidateHandoff.bundleHash : null,
+			planFreezeReceipts: result.planFreezeReceipts,
+			modelAccountReceipts: result.modelAccountReceipts,
+			packageIsolationReceipts: result.packageIsolationReceipts,
+			implementationIsolationReceipts: result.implementationIsolationReceipts,
+		}, { redactionStatus: 'redacted' });
+	} catch {
+		// Failure to record provenance is not authority to score, and does not erase the task receipt.
+	}
+	return { ...result, executionProvenanceHash };
 }
 
 async function runFixedPnpmPilotPair({
@@ -175,15 +184,28 @@ async function runFixedPnpmPilotPair({
 		throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot task launch needs the approved brief and fixed package runtime');
 	}
 	const runner = createPilotPnpmPackageRunner(tools);
-	return runProvisionedPilotTaskPair({
+	const packageIsolationReceipts: Partial<Record<'api' | 'codex', string>> = {};
+	const result = await runProvisionedPilotTaskPair({
 		...pair, input: grant,
 		async createRuntime(workspace) {
 			if (await runner.measure() !== packageHash) throw new SdlcError('AUTHORIZATION_INVALID', 'Pilot package runtime differs from approval');
 			const checks = createPilotPnpmChecks({
 				workspace, brief: frozenBrief, runner, packageHash, allowedPackages: planning.allowedPackages, signal: pair.signal,
+				recordPackageIsolation(arm, candidateDigest, evidence) {
+					try {
+						packageIsolationReceipts[arm] = artifactStore.writeJson('pilot-package-isolation-observation', {
+							kind: 'pilot-package-isolation-observation', schemaVersion: '1.0.0', arm, runId: grant.activation[arm].runId,
+							approvalHash, manifestHash: sha256(grant.activation), scopeId: grant.activation.budget.scopeId,
+							candidateDigest, ...evidence,
+						}, { redactionStatus: 'redacted' });
+					} catch {
+						// Package isolation evidence does not replace the package or QA receipt.
+					}
+				},
 			});
 			const governed = await loadOwner({ policyPath: workspace.policyPath, pins: grant.pins });
 			return { ...checks, ...governed, roleRegistry, artifactStore };
 		},
 	});
+	return { ...result, packageIsolationReceipts };
 }

@@ -25,6 +25,18 @@ The launcher's trusted `operatorTrust` configuration supplies `publicKeyPath` (a
 
 The grant binds the deadline, pinned sources and package verification, arm order, four implementation/QA ceilings, and per-task Codex estimates. The governor atomically claims the scope once and reserves capacity before each paid operation. A signature is not a hard billing cap. The prepared launcher remains disabled and has no CLI entry point.
 
+The trusted launcher supplies a private `handoffDirectory` (`0700`, owned by the operator, outside Git worktrees). After QA and before scratch cleanup, the engine can retain only the approved source paths from QA-passed arms in a `0600` local file named `<bundleHash>.json`. Its raw SHA-256 binds exact source bytes, the grant, the task receipt, and each reviewed candidate digest. Keep it local; the redacted task receipt contains no source bytes. `candidateHandoff` records retention separately from QA and accounting, so a failed handoff never replaces or upgrades the task receipt.
+
+The engine registers a redacted `pilot-task-execution-provenance` artifact, linked to the task receipt and any retained bundle. The offline entry always records `offline-qualification`; only the disabled production entry can record `live-task`. A missing provenance artifact does not authorize scoring.
+
+After checking an arm's starting bytes and before dispatching its first task, the engine registers `pilot-plan-freeze-attestation`. It records the digest of the ordered pilot tasks and verified base-brief hash, separately from the preregistered comparison plan hash. Execution provenance pins the record per run; a non-started arm does not get a freeze record.
+
+The pinned governor owner reports the credential path used for successful, settled implementation operations. The engine only registers `pilot-model-account-attestation` when the runtime evidence matches the receipt's operation and observed model binding, and pins the records in execution provenance. API-key mode is not proof of provider account identity, billing, or a numerical model revision.
+
+The fixed package verifier checks its effective Linux mounts before install or test. Read-only dependency and tool mounts cannot overlap the writable verification workspace or contain nested mounts. Final package verification can emit `pilot-package-isolation-observation`, bound to the reviewed candidate and approved runtime. It covers the package sandbox only, not full arm isolation.
+
+The implementation coordinator audits private candidate trees before dispatch and after review, rejects shared filesystem identities and escaping links, and captures each completed stage's bridge fence. `pilot-implementation-isolation-observation` binds this evidence to the reviewed candidate; it contains opaque root identities rather than paths, device or inode data.
+
 ## Core Invariants
 
 1. **Plan-Frozen Worktree Guard (`worktree-guard.ts`):**

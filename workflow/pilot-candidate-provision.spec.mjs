@@ -8,6 +8,7 @@ import { ModelUsageLedger } from '@evelbulgroz/model-usage-govenor/ledger';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { pilotActivationRegistration } from '../policy/pilot-activation-manifest.ts';
 import { inspectPilotBaseContext } from './pilot-base-context.ts';
+import { preparePilotCandidateHandoff } from './pilot-candidate-handoff.ts';
 import { withApprovedPilotCandidates } from './pilot-candidate-provision.ts';
 import { createPilotHostGit } from './pilot-candidate-tree.ts';
 import { authenticatePilotTaskGrant } from './pilot-operator-authorization.ts';
@@ -18,6 +19,32 @@ const source = 'export const original = true;\r\n';
 const policyBytes = '{"schemaVersion":"1.0.0"}\n';
 const now = new Date('2026-12-20T12:00:00Z');
 const hash = value => value.repeat(64);
+
+test('candidate handoff preserves exact QA-passed bytes outside scratch and rejects drift', async t => {
+	const options = fixture(t);
+	const handoffDir = fs.mkdtempSync('/tmp/sdlc-handoff-test-');
+	t.after(() => fs.rmSync(handoffDir, { recursive: true, force: true }));
+	assert.throws(() => preparePilotCandidateHandoff(options.rootDir, options.rootDir), /outside the host checkout/);
+	const capture = preparePilotCandidateHandoff(handoffDir, options.rootDir);
+	const { grant, approvalHash } = preparePilotTaskLaunchGrant(options.input);
+	const content = 'export const value = "e\u0301";\r\n';
+	const bytesHash = createHash('sha256').update(content).digest('hex');
+	const candidateDigest = createHash('sha256').update(`pkg/feature.ts\0${bytesHash}\n`).digest('hex');
+	const report = { receiptHash: hash('a'), arms: { api: { review: { status: 'PASS', candidateDigest } } } };
+	const bundleHash = await withApprovedPilotCandidates(options, ({ candidates }) => {
+		assert.equal(capture({ grant, approvalHash, candidates, report: { ...report, arms: {} } }), null);
+		assert.throws(() => capture({ grant, approvalHash, candidates, report }), /differ from the QA candidate/);
+		assert.deepEqual(fs.readdirSync(handoffDir), []);
+		fs.writeFileSync(path.join(candidates.api, 'pkg/feature.ts'), content);
+		return capture({ grant, approvalHash, candidates, report });
+	});
+	assert.deepEqual(fs.readdirSync(handoffDir), [`${bundleHash}.json`]);
+	const bytes = fs.readFileSync(path.join(handoffDir, `${bundleHash}.json`));
+	assert.equal(createHash('sha256').update(bytes).digest('hex'), bundleHash);
+	assert.deepEqual(JSON.parse(bytes).arms, [{
+		arm: 'api', runId: grant.activation.api.runId, candidateDigest, files: [{ path: 'pkg/feature.ts', content }],
+	}]);
+});
 
 function fixture(t, linkTarget = '../.agents') {
 	const rootDir = fs.mkdtempSync('/tmp/sdlc-pilot-provision-test-');
