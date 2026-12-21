@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { ArtifactStore } from '../../persistence/artifacts.ts';
 import { sha256 } from '../../policy/contracts/primitives.ts';
 import { RoleRegistry } from '../../roles/role-registry.ts';
-import { runFixedPnpmPilotPair } from '../../workflow/pilot-pnpm-runtime.ts';
+import { runSignedPnpmPilotPair } from '../../workflow/pilot-pnpm-runtime.ts';
 import { projectPilotTaskReceipt } from '../../workflow/pilot-task-receipt.ts';
 import { makeFixedPnpmFixture } from './fixtures/pilot-fixed-pnpm-inputs.mjs';
 import { makeConnectFixture } from './fixtures/codex-connect-fixture.mjs';
@@ -62,7 +62,14 @@ async function execute(t, order, incident = undefined, prepareNative = undefined
 	const counters = new Map();
 	const calls = [];
 	let generation = 0;
-	const report = await runFixedPnpmPilotPair({ ...options, roleRegistry: new RoleRegistry(), artifactStore }, async ({ policyPath, pins }) => {
+	const { input, approvedHash, now: _clock, ...runtime } = options;
+	const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+	const publicKeyPath = path.join(rootDir, 'operator.pem');
+	fs.writeFileSync(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o600, flag: 'wx' });
+	const publicKeySpkiSha256 = createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+	const operatorSignature = sign(null, Buffer.from(`agent-sdlc/pilot-task-approval/v1\n${approvedHash}\n`, 'ascii'), privateKey).toString('hex');
+	const launcher = { ...runtime, operatorTrust: { publicKeyPath, publicKeySpkiSha256 }, roleRegistry: new RoleRegistry(), artifactStore };
+	const report = await runSignedPnpmPilotPair({ input, operatorSignature }, launcher, async ({ policyPath, pins }) => {
 		assert.equal(sha256(fs.readFileSync(policyPath, 'utf8')), policy);
 		assert.equal(pins.hostVerificationHash, options.input.pins.hostVerificationHash);
 		return {

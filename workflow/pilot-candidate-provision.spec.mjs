@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { ModelUsageLedger } from '@evelbulgroz/model-usage-govenor/ledger';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { pilotActivationRegistration } from '../policy/pilot-activation-manifest.ts';
 import { inspectPilotBaseContext } from './pilot-base-context.ts';
 import { withApprovedPilotCandidates } from './pilot-candidate-provision.ts';
 import { createPilotHostGit } from './pilot-candidate-tree.ts';
+import { authenticatePilotTaskGrant } from './pilot-operator-authorization.ts';
 import { runProvisionedPilotTaskPair } from './pilot-provisioned-pair.ts';
 import { preparePilotTaskLaunchGrant } from './pilot-task-launch.ts';
 
@@ -72,6 +74,77 @@ function fixture(t, linkTarget = '../.agents') {
 	}]));
 	return { input, obligations, approvedHash: preparePilotTaskLaunchGrant(input).approvalHash, rootDir, snapshots, now: () => now };
 }
+
+function signedFixture(t) {
+	const { input, rootDir } = fixture(t);
+	const { activation } = input;
+	const phase = { implementationMicrousd: 10_000, qaMicrousd: 2000 };
+	activation.budget.armBudgets = { api: { ...phase }, codex: { ...phase } };
+	activation.budget.registrationHash = sha256(pilotActivationRegistration(activation));
+	input.pins.hostVerificationHash = hash('a');
+	input.armOrder = ['api', 'codex'];
+	input.codexTaskReservations = activation.planning.tasks.map(({ taskId }) => ({ taskId, estimatedMicrousd: 5000 }));
+	const keys = generateKeyPairSync('ed25519');
+	const signatureFor = (grant, domain = 'agent-sdlc/pilot-task-approval/v1') => {
+		const { approvalHash } = preparePilotTaskLaunchGrant(grant);
+		return sign(null, Buffer.from(`${domain}\n${approvalHash}\n`, 'ascii'), keys.privateKey).toString('hex');
+	};
+	return { input, rootDir, ...keys, signatureFor, signature: signatureFor(input) };
+}
+
+test('a signed task grant binds a one-shot governor scope and distinct QA and implementation ceilings', t => {
+	const { input, signature, publicKey, rootDir } = signedFixture(t);
+	const prepared = authenticatePilotTaskGrant(input, signature, publicKey, now.getTime());
+	assert.equal(prepared.approvalHash, preparePilotTaskLaunchGrant(input).approvalHash);
+	const registration = pilotActivationRegistration(prepared.grant.activation);
+	const makeLedger = () => ModelUsageLedger.forPilot({ stateRoot: path.join(rootDir, 'authorization-ledger'), now: () => now });
+	const ledger = makeLedger();
+	const registrationHash = ledger.register(registration, { requireFresh: true });
+	assert.equal(registrationHash, input.activation.budget.registrationHash);
+	assert.throws(() => makeLedger().register(registration, { requireFresh: true }), { code: 'ERR_OPERATION_IN_PROGRESS' });
+	const member = registration.members.find(row => row.runId === input.activation.api.runId && row.phase === 'qa');
+	assert.ok(member);
+	const request = {
+		...member, registrationHash, operationId: 'approved-qa', inputHash: hash('b'),
+		deadlineAtMs: registration.deadlineAtMs, estimatedMicrousd: 2001,
+	};
+	assert.throws(() => ledger.reserve(registration.scopeId, request), { code: 'ERR_BUDGET_RESERVATION_DENIED' });
+	assert.deepEqual(ledger.inspect(registration.scopeId).attempts, []);
+	assert.ok(ledger.reserve(registration.scopeId, { ...request, estimatedMicrousd: 2000 }).attemptId);
+});
+
+test('rejects missing or untrusted signatures, and cannot use a digest or another protocol as approval', t => {
+	const { input, publicKey, privateKey, signature, signatureFor } = signedFixture(t);
+	const { approvalHash } = preparePilotTaskLaunchGrant(input);
+	const wrongKey = generateKeyPairSync('ed25519').publicKey;
+	for (const [proof, key] of [
+		[null, publicKey], ['', publicKey], [approvalHash, publicKey], [`${signature}\n`, publicKey],
+		[signatureFor(input, 'identity-smoke'), publicKey], [signature, wrongKey], [signature, privateKey],
+		[signature, generateKeyPairSync('x25519').publicKey], [signature, undefined],
+	]) {
+		assert.throws(() => authenticatePilotTaskGrant(input, proof, key, now.getTime()), { code: 'AUTHORIZATION_INVALID' });
+	}
+});
+
+test('rejects changed signed terms, incomplete grants, and expiration at the exact deadline', t => {
+	const { input, publicKey, signature, signatureFor } = signedFixture(t);
+	const altered = structuredClone(input);
+	altered.activation.budget.armBudgets.api.qaMicrousd++;
+	altered.activation.budget.registrationHash = sha256(pilotActivationRegistration(altered.activation));
+	for (const changed of [
+		altered, { ...input, armOrder: ['codex', 'api'] },
+		{ ...input, pins: { ...input.pins, governorCommit: '1'.repeat(40) } },
+	]) {
+		assert.throws(() => authenticatePilotTaskGrant(changed, signature, publicKey, now.getTime()), /exact task grant/);
+	}
+	const incomplete = { ...input, codexTaskReservations: undefined };
+	assert.throws(() => authenticatePilotTaskGrant(incomplete, signatureFor(incomplete), publicKey, now.getTime()), /phase reservations/);
+	const deadline = input.activation.budget.deadlineAtMs;
+	assert.ok(authenticatePilotTaskGrant(input, signature, publicKey, deadline - 1));
+	for (const clock of [deadline, deadline + 1, NaN]) {
+		assert.throws(() => authenticatePilotTaskGrant(input, signature, publicKey, clock), /expired or the clock is invalid/);
+	}
+});
 
 test('provisions byte-exact, independent base-only candidates and separates the pinned policy', async t => {
 	const opts = fixture(t);

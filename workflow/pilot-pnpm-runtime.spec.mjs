@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { computeWorktreeDigest } from '../execution/minimal-verification.ts';
-import { createPilotPnpmChecks, runPreparedPnpmPilotPair } from './pilot-pnpm-runtime.ts';
+import { loadPilotOperatorKey } from './pilot-operator-authorization.ts';
+import { createPilotPnpmChecks, runPreparedPnpmPilotPair, runSignedPnpmPilotPair } from './pilot-pnpm-runtime.ts';
 
 const packagePath = 'packages/web';
 const packageCommand = ['pnpm', '--filter', '@pilot-fixture/web', 'run', 'test'];
@@ -15,7 +17,39 @@ const launch = { arm: 'api' };
 const packageHash = 'a'.repeat(64);
 
 test('prepared production dispatch is disabled before accessing any task inputs', async () => {
-	await assert.rejects(runPreparedPnpmPilotPair({}), { code: 'OPERATION_NOT_PERMITTED' });
+	const inaccessible = new Proxy({}, { get: () => assert.fail('disabled launcher accessed input') });
+	await assert.rejects(runPreparedPnpmPilotPair(inaccessible, inaccessible), { code: 'OPERATION_NOT_PERMITTED' });
+});
+
+test('only an operator-owned, fingerprint-pinned Ed25519 public key file can reach signed launch validation', async t => {
+	const root = fs.mkdtempSync('/tmp/sdlc-operator-key-');
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const { publicKey } = generateKeyPairSync('ed25519');
+	const publicKeyPath = path.join(root, 'operator.pem');
+	const publicKeySpkiSha256 = createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+	const trust = { publicKeyPath, publicKeySpkiSha256 };
+	const pem = publicKey.export({ type: 'spki', format: 'pem' });
+	fs.writeFileSync(publicKeyPath, pem, { flag: 'wx', mode: 0o600 });
+	assert.equal(loadPilotOperatorKey(trust).export({ type: 'spki', format: 'pem' }), pem);
+	const symlink = path.join(root, 'linked.pem');
+	fs.symlinkSync(publicKeyPath, symlink);
+	for (const operatorTrust of [
+		undefined, { ...trust, publicKeyPath: 'operator.pem' }, { ...trust, publicKeyPath: symlink },
+		{ ...trust, publicKeyPath: `${publicKeyPath}.missing` }, { ...trust, publicKeySpkiSha256: '' },
+		{ ...trust, publicKeySpkiSha256: '0'.repeat(64) },
+	]) {
+		await assert.rejects(runSignedPnpmPilotPair({ get input() { return assert.fail('untrusted key reached request'); } },
+			{ signal: new AbortController().signal, operatorTrust }, () => assert.fail('untrusted key reached owner')),
+		{ code: 'AUTHORIZATION_INVALID' });
+	}
+	fs.chmodSync(publicKeyPath, 0o622);
+	assert.throws(() => loadPilotOperatorKey(trust), { code: 'AUTHORIZATION_INVALID' });
+	fs.chmodSync(publicKeyPath, 0o600);
+	const replacement = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' });
+	fs.writeFileSync(publicKeyPath, replacement);
+	assert.throws(() => loadPilotOperatorKey(trust), { code: 'AUTHORIZATION_INVALID' });
+	fs.writeFileSync(publicKeyPath, '');
+	assert.throws(() => loadPilotOperatorKey(trust), { code: 'AUTHORIZATION_INVALID' });
 });
 
 function fixture(t, run, allowedPackages = [packagePath]) {

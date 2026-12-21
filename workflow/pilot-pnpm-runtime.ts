@@ -7,6 +7,7 @@ import { PILOT_FILE_LIMIT } from '../execution/pilot-fixture-tools.ts';
 import { assertToolPathContained } from '../execution/tool-path-guards.ts';
 import { sha256 } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { authenticatePilotTaskGrant, loadPilotOperatorKey, type PilotOperatorTrust } from './pilot-operator-authorization.ts';
 import { createPilotPnpmPackageRunner } from './pilot-pnpm-package.ts';
 import { runProvisionedPilotTaskPair } from './pilot-provisioned-pair.ts';
 import { loadPinnedPilotTaskGovernor } from './pilot-task-governor-source.ts';
@@ -133,22 +134,35 @@ type FixedPnpmPair = Omit<Pair, 'createRuntime'> & {
 	artifactStore: Runtime['artifactStore'];
 };
 
-/** Not a CLI entry point. The operator boundary must authenticate the grant digest before calling. */
-export async function runPreparedPnpmPilotPair({
-	governorRoot, codexBinary, ...pair
-}: FixedPnpmPair & { governorRoot: string; codexBinary: string }) {
+type SignedRequest = { input: unknown; operatorSignature: unknown };
+type TrustedLauncher = Omit<FixedPnpmPair, 'input' | 'approvedHash' | 'now'> & { operatorTrust: PilotOperatorTrust };
+type OwnerLoader = (input: Pick<Parameters<typeof loadPinnedPilotTaskGovernor>[0], 'policyPath' | 'pins'>) =>
+	Promise<Pick<Runtime, 'owner' | 'measureSources'>>;
+
+/** Internal operator entry; only the trusted launcher supplies key provenance. */
+export async function runPreparedPnpmPilotPair(
+	request: SignedRequest, launcher: TrustedLauncher & { governorRoot: string; codexBinary: string },
+) {
 	if (!PILOT_TASK_DISPATCH_ENABLED) {
 		throw new SdlcError('OPERATION_NOT_PERMITTED', 'Live pilot task dispatch is disabled');
 	}
-	return runFixedPnpmPilotPair(pair, ({ policyPath, pins }) =>
+	const { governorRoot, codexBinary, ...trusted } = launcher;
+	return runSignedPnpmPilotPair(request, trusted, ({ policyPath, pins }) =>
 		loadPinnedPilotTaskGovernor({ governorRoot, binary: codexBinary, policyPath, pins }));
 }
 
-/** Internal composition shared with offline qualification. Only the owner loader can be substituted. */
-export async function runFixedPnpmPilotPair({
+/** Internally shared with offline qualification; production fixes the owner loader above. */
+export async function runSignedPnpmPilotPair(request: SignedRequest, launcher: TrustedLauncher, loadOwner: OwnerLoader) {
+	const { operatorTrust, ...pair } = launcher;
+	pair.signal.throwIfAborted();
+	const operatorKey = loadPilotOperatorKey(operatorTrust);
+	const { grant, approvalHash } = authenticatePilotTaskGrant(request.input, request.operatorSignature, operatorKey, Date.now());
+	return runFixedPnpmPilotPair({ ...pair, input: grant, approvedHash: approvalHash, now: () => new Date() }, loadOwner);
+}
+
+async function runFixedPnpmPilotPair({
 	brief, tools, roleRegistry, artifactStore, ...pair
-}: FixedPnpmPair, loadOwner: (input: Pick<Parameters<typeof loadPinnedPilotTaskGovernor>[0], 'policyPath' | 'pins'>) =>
-	Promise<Pick<Runtime, 'owner' | 'measureSources'>>) {
+}: FixedPnpmPair, loadOwner: OwnerLoader) {
 	pair.signal.throwIfAborted();
 	const { grant, approvalHash } = preparePilotTaskLaunchGrant(pair.input);
 	const { planning } = grant.activation;

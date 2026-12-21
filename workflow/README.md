@@ -17,6 +17,14 @@ LangGraph JS/TS state machine orchestration, specification hashing, detached git
 - `workflow/task-quality-session.ts`, `workflow/quality-checkpoints.ts`, and `workflow/checkpoint-materialization.ts` — Explicit v2 task evidence, eligible slice closures, registered immutable snapshots, and checkpoint dispatch.
 - `workflow/nodes/quality-answer.ts`, `workflow/quality-correction-runner.ts`, and `workflow/quality-correction-closures.ts` — Human adjudication, approved owning-task edits, consumer rematerialization, staged revision and closure checks, and atomic correction completion.
 
+## Prepared pilot task authorization
+
+The internal prepared-pair launcher in [`pilot-pnpm-runtime.ts`](pilot-pnpm-runtime.ts) accepts the exact task grant and a detached Ed25519 signature as lowercase hex. The operator signs the ASCII bytes `agent-sdlc/pilot-task-approval/v1\n<approvalHash>\n` (where `\n` is a newline). `approvalHash` is the canonical SHA-256 digest returned by [`preparePilotTaskLaunchGrant`](pilot-task-launch.ts). The trusted launcher must provision the operator's public key and runtime configuration independently of the request. The private key stays with the operator; neither a digest nor a request-supplied key grants access.
+
+The launcher's trusted `operatorTrust` configuration supplies `publicKeyPath` (an absolute path to the operator's Ed25519 SPKI public PEM, outside candidate trees) and `publicKeySpkiSha256` (the lowercase SHA-256 of the public key's DER SPKI bytes). Verify the fingerprint through an independent operator channel before provisioning it. The launcher rejects linked, group/world-writable, missing, or mismatched key files; do not put the private key in launcher configuration.
+
+The grant binds the deadline, pinned sources and package verification, arm order, four implementation/QA ceilings, and per-task Codex estimates. The governor atomically claims the scope once and reserves capacity before each paid operation. A signature is not a hard billing cap. The prepared launcher remains disabled and has no CLI entry point.
+
 ## Core Invariants
 
 1. **Plan-Frozen Worktree Guard (`worktree-guard.ts`):**
