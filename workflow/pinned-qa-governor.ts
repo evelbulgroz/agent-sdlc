@@ -15,7 +15,8 @@ export interface PinnedGovernedQaPort {
 }
 
 export const pinnedQaIntent = z.strictObject({
-	kind: z.literal('pinned-slice-qa-dispatch'), handoffHash: z.string().regex(HASH_PATTERN),
+	kind: z.enum(['pinned-slice-qa-dispatch', 'pinned-final-review-dispatch']),
+	handoffHash: z.string().regex(HASH_PATTERN),
 	stateHash: z.string().regex(HASH_PATTERN), requestHash: z.string().regex(HASH_PATTERN), operationId: z.string().min(1),
 });
 type Intent = z.infer<typeof pinnedQaIntent>;
@@ -64,13 +65,14 @@ export function readGovernedQaProof(port: PinnedGovernedQaPort, key: {
 }
 
 export function pinnedQaDispatch({ store, runId, runtimeRevision, handoffHash, stateHash, bindingDigest, authorVendor, deadlineAtMs, signal,
-	requestKey, reservationId, intent, read, durable, now, synthetic, governed,
+	requestKey, reservationId, intent, read, durable, now, synthetic, governed, kind = 'pinned-slice-qa-dispatch',
 }: {
 	store: RuntimeStore; runId: string; runtimeRevision: number; handoffHash: string; stateHash: string;
 	bindingDigest: string; authorVendor: string; requestKey: string; reservationId: string;
 	deadlineAtMs: number; signal: AbortSignal;
 	intent: () => Intent | null; read: () => unknown; durable: () => void; now: () => Date;
 	synthetic?: CriticGovernorLike; governed?: PinnedGovernedQaPort;
+	kind?: 'pinned-slice-qa-dispatch' | 'pinned-final-review-dispatch';
 }): CriticGovernorLike {
 	return {
 		synthetic: !governed,
@@ -90,7 +92,7 @@ export function pinnedQaDispatch({ store, runId, runtimeRevision, handoffHash, s
 					request.implementationAttempt || request.implementationBindingRef || request.routingConstraints.exactRouteId ||
 					sha256(request.routingConstraints.excludedVendors) !== sha256([authorVendor])) return deny();
 				assertAuthoritativeInputSafe(request.prompt, 'Pinned QA prompt');
-				const payload = pinnedQaIntent.parse({ kind: 'pinned-slice-qa-dispatch', handoffHash, stateHash,
+				const payload = pinnedQaIntent.parse({ kind, handoffHash, stateHash,
 					requestHash: operationInputHash(request), operationId: request.operationId });
 				store.appendEvent(createEvent({ eventType: 'MODEL_OPERATION_REQUESTED', runId, runtimeRevision,
 					causalId: requestKey, input: payload, payload, now: now() }));

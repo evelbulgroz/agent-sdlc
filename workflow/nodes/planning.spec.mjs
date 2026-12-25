@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createDefaultAuthorizationEnvelope } from '../../policy/authorization.ts';
 import { assertTaskPlanHash, hashTaskPlanProjection, sha256 } from '../../policy/contracts.ts';
@@ -6,6 +9,8 @@ import { planTaskDag } from '../../policy/task-planner.ts';
 import { policy } from '../../testing/quality-test-support.ts';
 import { readinessDraft, BASE_COMMIT_SHA } from '../../testing/task-planner-fixtures.ts';
 import { PROMPT_MAX_BYTES } from '../../policy/review-input-budget.ts';
+import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
+import { writeSyntheticHostProfile } from '../../testing/cli-test-support.ts';
 import { makeFixture } from '../../testing/test-support.mjs';
 import { runPlanCritic } from '../../review/critic-gate.ts';
 import {
@@ -182,6 +187,66 @@ test('createPlanTasksNode freezes and binds the full v2 plan projection before p
 		assert.throws(() => assertTaskPlanHash(changedPolicy, planHash), /TaskPlan hash/);
 	} finally {
 		fixture.close();
+	}
+});
+
+test('createPlanTasksNode maps a foreign host surface from the runtime root', async () => {
+	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-plan-root-'));
+	const fixture = makeFixture('foreign-plan-root');
+	try {
+		writeSyntheticHostProfile(rootDir, {
+			workspace: {
+				packageRoots: ['packages'],
+				allowedPathRoots: ['app'],
+				repositoryScopes: ['app'],
+			},
+		});
+		const draft = {
+			goal: 'Clamp the probe.',
+			acceptanceCriteria: ['AC-01: The probe returns a bounded value.'],
+			touchedSurfaces: ['app/probe.ts'],
+		};
+		const authorization = createDefaultAuthorizationEnvelope({
+			runId: fixture.runId,
+			approvedSpecHash: 'b'.repeat(64),
+			baseCommitSha: BASE_COMMIT_SHA,
+			allowedPackages: ['app'],
+			allowedPathPrefixes: ['app'],
+			rootDir,
+		});
+		assert.throws(
+			() => planTaskDag({ draft, authorization, now: () => '2026-12-25T00:00:00.000Z' }),
+			/Cannot map touched surface 'app\/probe\.ts'/,
+		);
+		const initial = fixture.runtime.initialize({ runId: fixture.runId, goal: draft.goal });
+		fixture.store.saveAuthorization(authorization);
+		fixture.runtime.rootDir = rootDir;
+		fixture.runtime.currentOrAlreadyAdvanced = () => null;
+		fixture.runtime.transition = (current, options) => ({
+			...current,
+			...options.updates,
+			state: options.to,
+			runtimeRevision: current.runtimeRevision + 1,
+		});
+		fixture.runtime.onBoundary = async () => {};
+		fixture.runtime.now = () => new Date('2026-12-25T00:00:00.000Z');
+		const planned = await createPlanTasksNode(fixture.runtime)({
+			snapshot: {
+				...initial,
+				state: 'PLANNING_TASKS',
+				approvedSpecHash: 'b'.repeat(64),
+				draftArtifact: fixture.artifacts.writeJson('foreign-draft', draft),
+			},
+		});
+		const plan = fixture.store.getTaskPlan(fixture.runId);
+		assert.notEqual(rootDir, REPOSITORY_ROOT);
+		assert.equal(plan.tasks[0].targetPackage, 'app');
+		assert.deepEqual(plan.tasks[0].authoredPaths, ['app/probe.ts']);
+		assert.equal(planned.snapshot.state, 'EVALUATING_POLICY');
+		assert.equal(planned.snapshot.taskPlanHash, hashTaskPlanProjection(plan));
+	} finally {
+		fixture.close();
+		fs.rmSync(rootDir, { recursive: true, force: true });
 	}
 });
 

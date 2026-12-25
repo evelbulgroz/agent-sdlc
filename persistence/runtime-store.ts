@@ -8,6 +8,7 @@ import {
 	validateEvent,
 	validateRuntimeState,
 } from '../policy/contracts.ts';
+import { pinnedRouteTransition } from '../policy/contracts/runtime-transitions.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { assertImplementationSelectionUnchanged, readImplementationSelection } from '../policy/implementation-selection.ts';
 import { type CheckpointRecords, createCheckpointRecords } from './checkpoint-records.ts';
@@ -186,8 +187,7 @@ export class RuntimeStore {
 				throw new SdlcError('INVALID_TRANSITION', 'The repair accounting contract cannot change during a run');
 			}
 			assertImplementationSelectionUnchanged(current, nextState);
-			assertTransition(current.state, nextState.state, Boolean(current.implementationSelectionHash &&
-				event.eventType === 'VERIFICATION_PREPARED' && event.payload.kind === 'pinned-preflight-handoff'));
+			assertTransition(current.state, nextState.state, pinnedRouteTransition(current, event));
 			const updated = this.ledger.updateRunRow(
 				nextState,
 				nextHash,

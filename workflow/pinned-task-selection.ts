@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { materializeClosureTree } from '../execution/eligible-closure.ts';
+import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { createEvent, sha256 } from '../policy/contracts.ts';
 import { HASH_PATTERN } from '../policy/contracts/primitives.ts';
 import type { TaskRevision } from '../policy/contracts/quality-schema.ts';
@@ -96,6 +97,20 @@ export function publishPinnedTaskSelection(runtime: Runtime, snapshot: Snapshot,
 		const replay = materializeClosureTree({ baseTreeSha: receipt.parentTreeSha, tasks: [task],
 			rootDir, gitCli: pinnedClosureGit(gitCli) });
 		if (replay !== receipt.candidate.treeSha) return deny('Pinned task delta does not replay to its candidate tree');
+		if (basis.plan.tasks.length === 1 && basis.plan.integrationOrder.length === 1 &&
+			basis.plan.integrationOrder[0] === selected.taskId) {
+			if (!(store instanceof RuntimeStore)) return deny('Pinned reconciliation requires the runtime store');
+			const latest = store.getLatestReconciliation(runId);
+			if (latest && (latest.status !== 'RECONCILIATION_COMPLETED' || latest.reconciledTreeSha !== replay ||
+				latest.integrationOrder.length !== 1 || latest.integrationOrder[0] !== selected.taskId)) {
+				return deny('Pinned reconciliation does not match the replayed candidate');
+			}
+			if (!latest) store.saveReconciliation({
+				reconciliationId: `recon-${sha256({ runId, tree: replay }).slice(0, 40)}`,
+				runId, integrationOrder: [selected.taskId], reconciledTreeSha: replay, status: 'RECONCILIATION_COMPLETED',
+				conflictDetails: null, reconciledAt: runtime.now().toISOString(),
+			});
+		}
 		store.quality.saveTaskRevision(selected);
 		store.quality.selectTaskRevision(runId, selected.taskId, selected.executionRevision);
 		store.updateTaskStatus(runId, selected.taskId, { status: task.status,
@@ -123,6 +138,15 @@ export function readPinnedTaskSelection(runtime: Runtime, snapshot: Snapshot, op
 		if (sha256(payload) !== event.inputHash ||
 			sha256(store.quality.getCurrentTaskRevision(runId, receipt.taskId)) !== sha256(selected)) {
 			return deny('Pinned task selection no longer matches the verified candidate');
+		}
+		if (basis.plan.tasks.length === 1 && basis.plan.integrationOrder.length === 1 &&
+			basis.plan.integrationOrder[0] === selected.taskId) {
+			if (!(store instanceof RuntimeStore)) return deny('Pinned task selection no longer matches the verified candidate');
+			const latest = store.getLatestReconciliation(runId);
+			if (!latest || latest.status !== 'RECONCILIATION_COMPLETED' || latest.reconciledTreeSha !== selected.targetTreeSha ||
+				latest.integrationOrder.length !== 1 || latest.integrationOrder[0] !== selected.taskId) {
+				return deny('Pinned task selection no longer matches the verified candidate');
+			}
 		}
 		return selected;
 	});

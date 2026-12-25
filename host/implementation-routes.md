@@ -139,8 +139,12 @@ authorized `all` package coverage, and require no preparation. The engine
 replays the candidate, checks acceptance citations and discharges, and admits
 the verifier once on a separate credential-filtered source snapshot. It
 rechecks source and records the qualification separately from production
-verification. Success stops at `PINNED_PREFLIGHT_QUALIFIED`; a failed or
-interrupted execution is not redispatched.
+verification. A passing qualification runs that verifier again on a fresh
+snapshot. Exit 0 stores a canonical preflight binding. A separate final
+critic review then reads that binding for the same tree and stops at
+`GIT_APPROVAL` in `READY_FOR_GIT_APPROVAL`, with no Git commit. Status
+projection reports preflight only at that readiness state. A failed or
+interrupted command records no binding and is not redispatched.
 
 ### Linux check runners for embedded qualification
 
@@ -166,8 +170,8 @@ Codex dispatch.
 
 The standard ordinary-shell fixture uses these real runners with synthetic
 Codex and QA governors. The opt-in fixture below uses native Codex instead.
-Neither fixture enables live QA, production preflight, reconciliation, or Git
-delivery.
+Neither fixture enables reconciliation or Git delivery. A passing preflight
+fixture records the canonical binding from the second isolated run only.
 
 ### Provisioning the native CLI from a trusted host
 
@@ -201,14 +205,19 @@ The launcher does not authorize a run. Use the ordinary `shell start`,
 `shell watch`, and `shell reply` commands with the approved host capability
 and bound manifest. Registration admits only the current frozen intent and
 checks pre-freeze ledger operations against engine evidence. No synthetic QA
-is provisioned by this launcher. Set `enableGovernedQa: true` to opt in to one
-ordinary governed slice-review operation on the registered `critic-review`
-profile. The profile needs an eligible route independent of OpenAI. The
-engine binds the review to the immutable checkpoint, exact request, excluded
-author vendor, and settled governor usage before accepting a verdict. A PASS
-stops at `PINNED_PREFLIGHT_HANDOFF_PENDING`; no production preflight or Git
-delivery is enabled. Without the opt-in, the launcher
-stops at the QA handoff.
+is provisioned by this launcher. Set `enableGovernedQa: true` to opt in to governed review on the registered
+`critic-review` profile: one slice review, then one final review after
+canonical preflight. The profile needs an eligible route independent of
+OpenAI. The engine binds each review to the immutable checkpoint, exact
+request, excluded author vendor, and settled governor usage before accepting
+a verdict. A slice PASS does not approve Git delivery. When the launcher's
+trusted preflight runner is present, qualification replays the candidate and
+records `synthetic: false` with the QA governor proof. A passing qualification
+then runs the verifier again. Exit 0 stores a canonical binding
+(`canonical: true`). The final review stops the shell at `GIT_APPROVAL` in
+`READY_FOR_GIT_APPROVAL` with no Git commit. Without the runner, the shell
+stops at `PINNED_PREFLIGHT_HANDOFF_PENDING`. Without the QA opt-in, the
+launcher stops at the QA handoff.
 
 While the original approval and implementation state are still current,
 ordinary `resume` can reconcile an interrupted Codex operation. It requires
@@ -228,14 +237,27 @@ Responses fixture, a synthetic credential, and synthetic QA.
 Codex uses client-side tool search to discover the exact MCP namespace before
 making two scoped edits and running one named check. The fixture verifies
 complete identity and usage accounting, process and bridge closure, and the
-ordinary shell stop at `PINNED_PREFLIGHT_QUALIFIED` after independent
-verification, acceptance, and synthetic QA. Reopening does not redispatch.
+ordinary shell stop at `GIT_APPROVAL` after independent verification,
+acceptance, synthetic QA, pinned qualification, the second isolated verifier
+run, and a separate final review. Reopening does not redispatch or commit.
+Completion records reconciliation of that replayed tree, the passing
+post-implementation command, and the implementer operation from the closed
+segment. The operation is synthetic only when the segment evidence says so.
 This does not prove live model behavior or calibrate a paid reservation.
 
-The `preflight (native-codex-qa)` case instead uses the real API governor
-and ledger with a fake Anthropic provider adapter. It checks that a
-settled, independent verdict stops before preflight, is not redispatched on
-reopen, and is rejected if the ledger request hash no longer matches.
+The `preflight (native-codex-qa)` case uses the real API governor and ledger.
+The critic profile keeps its published route order and enables only
+`xai-grok-quality` (`grok-4.7`, canonical vendor `xai`) among tier-3 routes.
+That identity is read from the policy before the scripted verdict. The verdict
+is `{ status: "PASS", findings: [] }` and carries no vendor. The settled QA
+operation is separate from the Codex segment and from the later pinned
+preflight qualification. Its request hash matches the handoff for the selected
+candidate tree, and a changed candidate or ledger request hash is rejected.
+The qualification carries `synthetic: false` and the same governor proof hash.
+The second verifier run stores the canonical binding for that same candidate.
+A second critic operation, distinct from the slice review, reads that binding
+and the shell stops in `READY_FOR_GIT_APPROVAL` at `GIT_APPROVAL` with no Git
+commit. A sealed approval does not reopen the critic or the verifier.
 
 The `preflight (native-codex-recovery)` case withholds the initial drain
 acknowledgement after native dispatch. A later ordinary `resume` reopens

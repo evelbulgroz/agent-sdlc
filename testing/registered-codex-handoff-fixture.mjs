@@ -49,7 +49,7 @@ export async function verifyTaskSegmentHandoff(t, input, previous, file, scenari
 				schemaVersion: '1.0.0', runId: active.runId, taskId, operationId, attemptId,
 				candidateRevision: request.lease.initialRevision, transport: 'cli-segment',
 				requestedRouteId: registered.routeId, actualRouteId: registered.routeId,
-				status: 'completed', reason: 'completed', quiescent: true, financialHoldMicrousd: 0, reservationMicrousd: 60, startedAtMs: 1,
+				status: 'completed', reason: 'completed', synthetic: true, quiescent: true, financialHoldMicrousd: 0, reservationMicrousd: 60, startedAtMs: 1,
 				identity: { canonicalVendor: 'openai', model: 'fixture-model', modelCoverage: 'complete' },
 				usage: { kind: 'complete', estimateMicrousd: 10 },
 				closure: { bridge: scenario === 'wrong-drain' ? { ...ack, fenceSequence: 10 } : ack, processDigest: 'a'.repeat(64) },

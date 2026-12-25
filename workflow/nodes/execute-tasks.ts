@@ -177,6 +177,7 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 			plan = planTaskDag({
 				draft,
 				authorization: auth,
+				rootDir: runtime.rootDir,
 				now: runtime.now(),
 			});
 			runtime.runtimeStore.saveTaskPlan(
@@ -202,6 +203,7 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 			const taskPromptContexts = buildTaskPromptContexts({
 				draft,
 				taskPlan: plan,
+				rootDir: runtime.rootDir,
 			});
 			const qualitySession = createTaskQualitySession(runtime, snapshot, plan);
 			const execution = await executor.executeTasks({

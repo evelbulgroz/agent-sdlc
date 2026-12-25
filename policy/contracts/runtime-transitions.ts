@@ -251,15 +251,26 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<RuntimeStateName, ReadonlySet<
 	]),
 });
 
-export function assertTransition(from: string, to: string, pinnedPreflightHandoff = false): void {
+export function pinnedRouteTransition(
+	current: { implementationSelectionHash?: string | null },
+	event: { eventType?: string; payload?: { kind?: unknown } },
+): boolean {
+	if (!current.implementationSelectionHash) return false;
+	const kind = event.payload?.kind;
+	return (event.eventType === 'VERIFICATION_PREPARED' && kind === 'pinned-preflight-handoff') ||
+		(event.eventType === 'VERIFICATION_PASSED' && kind === 'pinned-canonical-preflight');
+}
+
+export function assertTransition(from: string, to: string, pinnedRoute = false): void {
 	if (
 		!(RUNTIME_STATES as readonly string[]).includes(from) ||
 		!(RUNTIME_STATES as readonly string[]).includes(to)
 	) {
 		throw new SdlcError('INVALID_TRANSITION', `Unknown transition ${from} -> ${to}`);
 	}
-	if (!ALLOWED_TRANSITIONS[from as RuntimeStateName].has(to as RuntimeStateName) ||
-		(from === 'REVIEWING_QA' && to === 'VERIFYING_PREFLIGHT' && !pinnedPreflightHandoff)) {
+	const pinnedSelf = pinnedRoute && from === 'VERIFYING_PREFLIGHT' && to === 'VERIFYING_PREFLIGHT';
+	if ((!pinnedSelf && !ALLOWED_TRANSITIONS[from as RuntimeStateName].has(to as RuntimeStateName)) ||
+		(from === 'REVIEWING_QA' && to === 'VERIFYING_PREFLIGHT' && !pinnedRoute)) {
 		throw new SdlcError('INVALID_TRANSITION', `Transition ${from} -> ${to} is not allowed`);
 	}
 }

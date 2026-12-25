@@ -73,7 +73,7 @@ function readBasis(runtime: WorkflowRuntimeLike, store: RuntimeStore, snapshot: 
 	const { runId, runtimeRevision, qualityCheckpointId } = snapshot;
 	const currentHash = sha256(snapshot);
 	const stateHash = preflight?.qaStateHash ?? currentHash;
-	const qaRevision = runtimeRevision - (preflight ? 1 : 0);
+	const qaRevision = runtimeRevision - (preflight ? (snapshot.preflightBindingArtifact ? 2 : 1) : 0);
 	if (snapshot.state !== (preflight ? 'VERIFYING_PREFLIGHT' : 'REVIEWING_QA') || !qualityCheckpointId ||
 		sha256(store.getRun(runId)) !== currentHash ||
 		snapshot.worktreePath || snapshot.integrationWorktreePath || store.getGitCommit(runId)) return deny();
@@ -202,16 +202,25 @@ function qaEvidence(runtime: WorkflowRuntimeLike, store: RuntimeStore, snapshot:
 export function readPinnedQaForPreflight(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, signal: AbortSignal) {
 	const store = runtime.runtimeStore;
 	if (!(store instanceof RuntimeStore) || snapshot.state !== 'VERIFYING_PREFLIGHT' || !snapshot.qualityCheckpointId) return deny();
-	const matches = store.listEvents(snapshot.runId).filter(event => event.causalId === `pinned-preflight-${snapshot.qualityCheckpointId}`);
+	const events = store.listEvents(snapshot.runId);
+	const matches = events.filter(event => event.causalId === `pinned-preflight-${snapshot.qualityCheckpointId}`);
 	const [event] = matches;
-	if (matches.length !== 1 || event.eventType !== 'VERIFICATION_PREPARED' || event.runtimeRevision !== snapshot.runtimeRevision ||
-		!event.inputHash || event.stateHash !== sha256(snapshot) || event.outputHash !== sha256(event.payload)) return deny();
+	const artifact = snapshot.preflightBindingArtifact;
+	const canonical = artifact ? events.filter(item => item.eventType === 'VERIFICATION_PASSED' &&
+		item.payload.kind === 'pinned-canonical-preflight' && item.payload.artifact === artifact) : [];
+	const [bound] = canonical;
+	if (matches.length !== 1 || event.eventType !== 'VERIFICATION_PREPARED' || !event.inputHash ||
+		event.outputHash !== sha256(event.payload) || event.runtimeRevision !== snapshot.runtimeRevision - (artifact ? 1 : 0) ||
+		(artifact ? canonical.length !== 1 || bound.runtimeRevision !== snapshot.runtimeRevision ||
+			bound.stateHash !== sha256(snapshot) || bound.outputHash !== sha256(bound.payload) ||
+			bound.payload.status !== 'OK' || bound.payload.targetTreeSha !== snapshot.targetTreeSha || event.stateHash !== bound.inputHash
+			: event.stateHash !== sha256(snapshot))) return deny();
 	const link = preflightHandoffSchema.parse(event.payload);
 	const { context, getOutcome } = qaEvidence(runtime, store, snapshot, signal, { qaStateHash: event.inputHash });
 	const outcome = getOutcome();
-	if (!outcome?.synthetic || outcome.status !== 'PASS' || sha256(outcome) !== link.qaOutcomeHash ||
-		snapshot.targetTreeSha !== context.closure.binding.treeSha || snapshot.preflightBindingArtifact) return deny();
-	return { context, link };
+	if (!outcome || outcome.status !== 'PASS' || sha256(outcome) !== link.qaOutcomeHash ||
+		snapshot.targetTreeSha !== context.closure.binding.treeSha) return deny();
+	return { context, link, synthetic: outcome.synthetic, governorProofHash: outcome.governorProofHash };
 }
 
 export async function executePinnedSliceQa(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
@@ -234,15 +243,20 @@ export async function executePinnedSliceQa(runtime: WorkflowRuntimeLike, snapsho
 		reservationId, requestKey, outcomeKey, intent, reviewed, getOutcome, treeSha, governorProof, deadlineAtMs } =
 		qaEvidence(runtime, store, snapshot, port.signal);
 	const finish = (outcome: z.infer<typeof outcomeSchema>) => {
-		if (!outcome.synthetic || outcome.status !== 'PASS' || typeof port.preflightRunner !== 'function') return { snapshot };
+		if (outcome.status !== 'PASS' || typeof port.preflightRunner !== 'function' ||
+			outcome.synthetic === Boolean(port.governedQa)) return { snapshot };
 		const { context: accepted } = read();
 		const plan = pinnedPreflightPlan(runtime, snapshot, accepted);
 		const payload = preflightHandoffSchema.parse({
 			kind: 'pinned-preflight-handoff', qaOutcomeHash: sha256(outcome), preflightPlanHash: sha256(plan),
 		});
+		const modelOperations = store.database
+			.prepare('SELECT operation_id FROM model_operations WHERE run_id = ? ORDER BY operation_id')
+			.all(runId)
+			.map(row => String(row.operation_id ?? ''));
 		return { snapshot: runtime.transition(snapshot, {
 			to: 'VERIFYING_PREFLIGHT', eventType: 'VERIFICATION_PREPARED', causalId: `pinned-preflight-${handoff.checkpointId}`,
-			updates: { targetTreeSha: treeSha }, payload,
+			updates: { targetTreeSha: treeSha, modelOperations }, payload,
 		}) };
 	};
 	const priorOutcome = getOutcome();

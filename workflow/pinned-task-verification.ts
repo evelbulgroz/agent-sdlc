@@ -6,8 +6,11 @@ import { z } from 'zod';
 import { resolveCommandPolicy } from '../host/command-policy.ts';
 import { readLatestTaskImplementationAttempt } from '../persistence/implementation-attempts.ts';
 import type { VerificationReceipt } from '../persistence/quality-verification.ts';
+import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { canonicalJson, sha256 } from '../policy/contracts.ts';
 import { getCheckpointQualityPolicy } from '../policy/contracts/quality-policy.ts';
+import { RELIABILITY_SCHEMA_VERSION } from '../policy/contracts/reliability-records.ts';
+import { recordVerificationAttempt } from '../policy/reliability.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveFrozenRouteChecks } from './frozen-route-checks.ts';
 import { writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
@@ -43,6 +46,21 @@ export function assertPinnedCommandReceipt(
 		return deny('Task verification does not belong to the closed segment');
 	}
 	return proof;
+}
+
+function recordPassedCommand(
+	runtime: Runtime, snapshot: Snapshot, source: { operationId: string; taskId: string }, receipt: VerificationReceipt,
+) {
+	const store = runtime.runtimeStore;
+	if (!(store instanceof RuntimeStore) || receipt.status !== 'passed' || receipt.exitCode !== 0 || receipt.command.length === 0) {
+		return deny('Pinned command receipt does not verify the current candidate');
+	}
+	recordVerificationAttempt(store, {
+		schemaVersion: RELIABILITY_SCHEMA_VERSION, attemptId: `pinned-post:${source.operationId}`,
+		runId: snapshot.runId, taskId: source.taskId, command: [...receipt.command], attempt: 1,
+		phase: 'post-implementation', status: receipt.status, exitCode: receipt.exitCode,
+		occurredAt: runtime.now().toISOString(),
+	});
 }
 
 export async function verifyPinnedTaskCommand(
@@ -110,7 +128,10 @@ export async function verifyPinnedTaskCommand(
 		return { timeoutMs };
 	});
 	const { timeoutMs } = admission;
-	if (!timeoutMs) return { receiptHash, receipt };
+	if (!timeoutMs) {
+		recordPassedCommand(runtime, snapshot, source, receipt);
+		return { receiptHash, receipt };
+	}
 	const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 	const started = performance.now();
 	const elapsed = () => Math.ceil(performance.now() - started);
@@ -152,6 +173,7 @@ export async function verifyPinnedTaskCommand(
 			if (artifactStore.writeJson('pinned-task-command-verification', artifact) !== receipt.artifactHash ||
 				quality.saveVerificationReceipt(receipt) !== receiptHash) return deny('Verification receipt did not match its artifact');
 			quality.chargeBudget(runId, verificationId, usage);
+			recordPassedCommand(runtime, snapshot, source, receipt);
 			return { receiptHash, receipt };
 		});
 	} catch (error) {

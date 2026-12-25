@@ -153,8 +153,8 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 			}
 		},
 		gitCli: (cmd, argv, options) => {
-			assert.equal(argv.includes('worktree'), false, 'Qualification must not create ordinary worktrees');
-			assert.equal(argv.includes('branch'), false, 'Qualification must not create a branch');
+			assert.equal(argv.includes('worktree'), false);
+			assert.equal(argv.includes('branch'), false);
 			// Only closure replay sees the host's alternate ordering.
 			const args = acceptance === 'passed' && argv.includes('diff-tree') && options.env?.GIT_INDEX_FILE
 				? ['-c', `diff.orderFile=${orderFile}`, ...argv] : argv;
@@ -228,9 +228,9 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 	t.after(() => reopened.close());
 	const again = runtime(reopened);
 	const { status, lease } = readTaskSegmentLease(rootDir, runId);
-	await assert.rejects(runtime(reopened, { governor: port.governor }).startExternalTransition(active), {
-		code: 'OPERATION_NOT_PERMITTED',
-	});
+	const next = runtime(reopened, { governor: port.governor }).startExternalTransition(active);
+	if (active.state === 'READY_FOR_GIT_APPROVAL') assert.deepEqual(await next, active);
+	else await assert.rejects(next, { code: 'OPERATION_NOT_PERMITTED' });
 	if (restart) {
 		assert.equal(status, 'open');
 		const second = await runCli(['resume', '--run', runId], { ...runtimeOptions, streams: SILENT_STREAMS });
@@ -262,21 +262,20 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		assert.equal(outcome.payload.status, pass ? 'PASS' : qa === 'rejected' ? 'FAIL' : 'UNAVAILABLE');
 		assert.equal(outcome.payload.qualityCheckpointBindingHash, sha256(closure.binding));
 		assert.equal(outcome.payload.synthetic, !governedQa);
+		const ready = preflight?.reason === 'GIT_APPROVAL';
 		if (governedQa) {
 			assert.match(outcome.payload.governorProofHash, /^[a-f0-9]{64}$/u);
-			assert.equal(reopened.listCriticReviews(runId)[0].reviewerVendor, 'anthropic');
-			assert.equal(reopened.quality.getBudget(runId).counters.inputTokens, 7);
-			assert.equal(reopened.quality.getBudget(runId).counters.outputTokens, 3);
-			rehearsal.corruptQaRead();
-			await assert.rejects(again.startExternalTransition(active), { code: 'OPERATION_NOT_PERMITTED' });
+			assert.equal(reopened.quality.getBudget(runId).counters.inputTokens, ready ? 14 : 7);
+			assert.equal(reopened.quality.getBudget(runId).counters.outputTokens, ready ? 6 : 3);
+			await rehearsal.assertQaBound(reopened, runId, taskId, again, active, file, db);
 		}
 		assert.equal(proofEvents().length, 1);
-		assert.equal(qaCalls, governedQa ? 0 : 1);
-		assert.equal(reopened.quality.getBudget(runId).counters.logicalDispatches, 1);
-		assert.equal(reopened.quality.getBudget(runId).counters.physicalCalls, governedQa ? 1 : 0);
+		assert.equal(qaCalls, governedQa ? 0 : ready ? 2 : 1);
+		assert.equal(reopened.quality.getBudget(runId).counters.logicalDispatches, ready ? 2 : 1);
+		assert.equal(reopened.quality.getBudget(runId).counters.physicalCalls, governedQa && ready ? 2 : governedQa ? 1 : 0);
 		assert.equal(reopened.listEvents(runId).filter(event => event.payload.kind === 'pinned-slice-qa-dispatch').length, 1);
-		assert.equal(reopened.listCriticReviews(runId).length, pass || qa === 'rejected' ? 1 : 0);
-		assert.equal(active.preflightBindingArtifact ?? null, null);
+		assert.equal(reopened.listCriticReviews(runId).length, ready ? 2 : pass || qa === 'rejected' ? 1 : 0);
+		assert.equal(Boolean(active.preflightBindingArtifact), ready);
 		assert.equal(reopened.getGitCommit(runId), null);
 		if (qa === 'pass' && !preflight) {
 			const registry = reopened.quality.getWorktree(runId, closure.registryId);

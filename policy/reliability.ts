@@ -29,10 +29,7 @@ export {
 } from './reliability/run-evidence.ts';
 
 export interface VerificationDiagnosticStore {
-	listDiagnostics(
-		runId: string,
-		kind: string,
-	): ReadonlyArray<{ diagnosticId: string; [key: string]: unknown }>;
+	listDiagnostics(runId: string, kind: string): ReadonlyArray<{ diagnosticId: string }>;
 	recordDiagnostic(input: {
 		diagnosticId: string;
 		runId: string;

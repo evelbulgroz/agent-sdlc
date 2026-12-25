@@ -9,6 +9,7 @@ import { enabledFakePolicy, writePolicy } from '@evelbulgroz/model-usage-govenor
 import { RepositoryModelGovernor } from '../adapters/model-governor.ts';
 import { runCli } from '../cli/cli.ts';
 import { createNativeCodexWorkspace } from '../cli/native-codex.ts';
+import { sha256 } from '../policy/contracts.ts';
 import { fixtureCredentialEnv, nativeCodexFixtureProvider } from './native-codex-provider-fixture.mjs';
 import { nativeCandidateTest } from './pinned-preflight-fixture.mjs';
 import { SILENT_STREAMS } from './shell-driver-support.ts';
@@ -30,12 +31,29 @@ export async function prepareNativeCodexRehearsal(t, input, file, scenario) {
 	const artifactRoot = path.join(root, 'artifacts');
 	fs.mkdirSync(artifactRoot, { mode: 0o700 });
 	const policy = enabledFakePolicy();
-	const qaRoute = 'anthropic-claude-quality';
+	const qaRoute = 'xai-grok-quality';
+	const qaVerdict = { status: 'PASS', findings: [] };
 	const ruledQa = scenario === 'native-codex-qa';
 	const restart = scenario === 'native-codex-recovery';
+	const criticRouteIds = [...policy.profiles['critic-review'].routeIds];
+	let configuredCritic = null;
 	if (ruledQa) {
-		policy.profiles['critic-review'].routeIds = [qaRoute];
-		policy.routes.find(route => route.id === qaRoute).enabled = true;
+		const route = policy.routes.find(entry => entry.id === qaRoute);
+		assert.ok(route);
+		assert.equal(criticRouteIds.includes(qaRoute), true);
+		assert.deepEqual(Object.keys(qaVerdict).sort(), ['findings', 'status']);
+		route.enabled = true;
+		for (const id of criticRouteIds) {
+			const candidate = policy.routes.find(entry => entry.id === id);
+			if (candidate.qualityTier >= 3) assert.equal(candidate.enabled, id === qaRoute);
+		}
+		assert.deepEqual(policy.profiles['critic-review'].routeIds, criticRouteIds);
+		configuredCritic = {
+			routeId: route.id, provider: route.provider, model: route.model, canonicalVendor: route.canonicalVendor,
+		};
+		assert.deepEqual(configuredCritic, {
+			routeId: qaRoute, provider: 'xai', model: 'grok-4.7', canonicalVendor: 'xai',
+		});
 	}
 	const meter = policy.routes.find(route => route.id === PRICING_ROUTE);
 	assert.ok(meter);
@@ -76,8 +94,9 @@ export async function prepareNativeCodexRehearsal(t, input, file, scenario) {
 		.governor.assessImplementationRoute(request), { code: 'OPERATION_NOT_PERMITTED' });
 	const workspace = createNativeCodexWorkspace(options);
 	const ledger = new ModelUsageLedger({ stateRoot: common.stateRoot });
-	const qaAdapter = new FakeModelAdapter(qaRoute, [{ status: 'succeeded', output: { status: 'PASS', findings: [] },
-		usage: { promptTokens: 7, completionTokens: 3, source: 'provider' } }]);
+	const qaStep = { status: 'succeeded', output: qaVerdict,
+		usage: { promptTokens: 7, completionTokens: 3, source: 'provider' } };
+	const qaAdapter = new FakeModelAdapter(qaRoute, [qaStep, qaStep]);
 	let corruptQaRead = false;
 	let recorded;
 	let inspected;
@@ -104,7 +123,69 @@ export async function prepareNativeCodexRehearsal(t, input, file, scenario) {
 				}
 				return value;
 			},
-		}, corruptQaRead() { corruptQaRead = true; } } : {}),
+		},
+		async assertQaBound(store, runId, taskId, again, active, candidateFile, databasePath) {
+			const selected = store.quality.getCurrentTaskRevision(runId, taskId);
+			const events = store.listEvents(runId);
+			const [handoff] = events.filter(event => event.payload.kind === 'pinned-slice-qa');
+			const [intent] = events.filter(event => event.payload.kind === 'pinned-slice-qa-dispatch');
+			const [outcome] = events.filter(event => event.payload.kind === 'pinned-slice-qa-outcome');
+			assert.equal(handoff.payload.selectionHash, sha256(selected));
+			assert.equal(intent.payload.handoffHash, sha256(handoff.payload));
+			assert.equal(outcome.payload.qualityCheckpointTreeSha, selected.targetTreeSha);
+			assert.equal(outcome.payload.synthetic, false);
+			const envelope = ledger.readEnvelope(runId);
+			const operation = envelope.operations[intent.payload.operationId];
+			assert.equal(operation.profile, 'critic-review');
+			assert.equal(operation.attribution.phase, 'qa');
+			assert.equal(operation.inputHash, intent.payload.requestHash);
+			assert.equal(Object.hasOwn(envelope.implementation?.segments ?? {}, intent.payload.operationId), false);
+			assert.deepEqual({
+				routeId: operation.route.routeId, provider: operation.route.provider,
+				model: operation.route.model, canonicalVendor: operation.route.canonicalVendor,
+			}, configuredCritic);
+			assert.deepEqual(operation.output, qaVerdict);
+			const [review] = store.listCriticReviews(runId);
+			assert.equal(review.reviewerVendor, configuredCritic.canonicalVendor);
+			assert.equal(review.reviewerModel, configuredCritic.model);
+			const [preflightHandoff] = events.filter(event => event.payload.kind === 'pinned-preflight-handoff');
+			const [qualification] = events.filter(event => event.payload.kind === 'pinned-preflight-qualification');
+			assert.equal(preflightHandoff.payload.qaOutcomeHash, sha256(outcome.payload));
+			assert.equal(qualification.payload.synthetic, false);
+			assert.equal(qualification.payload.status, 'PASS');
+			assert.equal(qualification.payload.governorProofHash, outcome.payload.governorProofHash);
+			assert.equal(qualification.payload.qualityCheckpointTreeSha, selected.targetTreeSha);
+			assert.equal(qualification.causalId.startsWith('pinned-preflight-execution-'), true);
+			assert.notEqual(qualification.causalId, intent.payload.operationId);
+			assert.equal(qualification.payload.synthetic, false);
+			assert.match(store.getRun(runId).preflightBindingArtifact ?? '', /^[a-f0-9]{64}$/u);
+			const [canonical] = events.filter(event => event.eventType === 'VERIFICATION_PASSED' &&
+				event.payload.kind === 'pinned-canonical-preflight');
+			assert.equal(canonical.payload.status, 'OK');
+			assert.equal(canonical.payload.artifact, store.getRun(runId).preflightBindingArtifact);
+			assert.equal(canonical.payload.qualificationHash, sha256(qualification.payload));
+			assert.equal(store.getRun(runId).state, 'READY_FOR_GIT_APPROVAL');
+			assert.equal(store.getGitCommit(runId), null);
+			const [finalReview] = events.filter(event => event.payload.kind === 'pinned-final-review-outcome');
+			const [finalDispatch] = events.filter(event => event.payload.kind === 'pinned-final-review-dispatch');
+			assert.equal(finalReview.payload.status, 'PASS');
+			assert.equal(finalReview.payload.synthetic, false);
+			assert.equal(finalReview.payload.artifact, store.getRun(runId).preflightBindingArtifact);
+			assert.equal(finalReview.payload.targetTreeSha, selected.targetTreeSha);
+			assert.notEqual(finalDispatch.payload.operationId, intent.payload.operationId);
+			const [closure] = store.quality.listClosures(runId);
+			const registry = store.quality.getWorktree(runId, closure.registryId);
+			const target = path.join(path.dirname(databasePath), registry.relativePath, candidateFile);
+			const original = fs.readFileSync(target);
+			fs.writeFileSync(target, 'changed');
+			assert.equal((await again.startExternalTransition(active)).state, 'READY_FOR_GIT_APPROVAL');
+			assert.equal(store.getRun(runId).targetTreeSha, selected.targetTreeSha);
+			fs.writeFileSync(target, original);
+			corruptQaRead = true;
+			assert.equal((await again.startExternalTransition(active)).state, 'READY_FOR_GIT_APPROVAL');
+			assert.equal(finalReview.payload.governorProofHash, events.filter(event =>
+				event.payload.kind === 'pinned-final-review-outcome')[0].payload.governorProofHash);
+		} } : {}),
 		governor() {
 			return {
 				registration: workspace.governor,
@@ -135,7 +216,7 @@ export async function prepareNativeCodexRehearsal(t, input, file, scenario) {
 		},
 		assertPassed() {
 			provider.assertPassed();
-			assert.equal(qaAdapter.callCount, ruledQa ? 1 : 0);
+			assert.equal(qaAdapter.callCount, ruledQa ? 2 : 0);
 			assert.ok(recorded && inspected);
 			if (restart) {
 				assert.equal(recoveries, 1);

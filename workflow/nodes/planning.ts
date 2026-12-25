@@ -67,6 +67,7 @@ export function createPlanTasksNode(runtime: WorkflowRuntimeLike) {
 				draft,
 				taskManifest,
 				authorization: auth,
+				rootDir: runtime.rootDir,
 				now: runtime.now,
 			});
 		const preparation = freezePreparationSelection(

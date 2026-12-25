@@ -317,7 +317,7 @@ function deriveManifestlessTasks({
 			]),
 			generatedOutputs: Object.freeze([]),
 			dependsOn: Object.freeze([]),
-			deliveryLayers: Object.freeze([...new Set(paths.map((surface) => deriveDeliveryLayer(surface, pathToPackage)))]),
+			deliveryLayers: Object.freeze([...new Set(paths.map((surface) => deriveDeliveryLayer(surface, pathToPackage, rootDir)))]),
 			dependencyMutations: Object.freeze([]),
 			shadowPaths: DEFAULT_SHADOW_PATHS,
 			verificationCommand: Object.freeze(verificationCommand),
@@ -327,7 +327,11 @@ function deriveManifestlessTasks({
 	});
 }
 
-function deriveDeliveryLayer(surface: string, pathToPackage: ReadonlyMap<string, string>): DeliveryLayer {
+function deriveDeliveryLayer(
+	surface: string,
+	pathToPackage: ReadonlyMap<string, string>,
+	rootDir: string,
+): DeliveryLayer {
 	if (surface === 'docs' || surface.startsWith('docs/')) return 'documentation';
 	if (surface === '.agents' || surface.startsWith('.agents/')) return 'documentation';
 	if (surface === 'tools' || surface.startsWith('tools/')) return 'tooling';
@@ -342,7 +346,7 @@ function deriveDeliveryLayer(surface: string, pathToPackage: ReadonlyMap<string,
 	if (matched === 'infrastructure') return 'adapters';
 	if (matched) return matched;
 	if (surface === 'package.json' || surface === 'pnpm-lock.yaml') return 'configuration';
-	if (resolveTargetPackage(surface, pathToPackage)) return 'application';
+	if (resolveTargetPackage(surface, pathToPackage, { rootDir })) return 'application';
 	throw new SdlcError('TASK_PLAN_INVALID', `Cannot derive a delivery layer for '${surface}'`);
 }
 

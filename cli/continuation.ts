@@ -82,7 +82,7 @@ export interface ContinuationInputs {
 	pinnedQaPending?: PinnedQaStop | null;
 }
 
-type PinnedQaStop = 'PINNED_QA_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_QUALIFIED' | 'HALTED';
+type PinnedQaStop = 'PINNED_QA_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_QUALIFIED' | 'CANONICAL_PREFLIGHT_BOUND' | 'HALTED';
 
 export function pinnedQaPending(
 	store: { listEvents(runId: string): readonly Readonly<RuntimeEvent>[] },
@@ -99,8 +99,20 @@ export function pinnedQaPending(
 			? 'PINNED_QA_HANDOFF_PENDING' : null;
 	}
 	if (state.state === 'VERIFYING_PREFLIGHT') {
+		if (state.preflightBindingArtifact) {
+			const passed = store.listEvents(state.runId).filter(event => event.runtimeRevision === state.runtimeRevision &&
+				event.eventType === 'VERIFICATION_PASSED' && event.payload.kind === 'pinned-canonical-preflight' &&
+				event.stateHash === stateHash && event.outputHash === sha256(event.payload) &&
+				event.payload.artifact === state.preflightBindingArtifact && event.payload.status === 'OK' &&
+				event.payload.targetTreeSha === state.targetTreeSha);
+			return passed.length === 1 ? null : 'HALTED';
+		}
+		if (events.some(event => event.payload.kind === 'pinned-canonical-preflight' ||
+			event.payload.kind === 'pinned-canonical-preflight-admission')) return 'HALTED';
+		const qualified = (payload: { synthetic?: unknown; governorProofHash?: unknown }) => payload.synthetic === true ||
+			(payload.synthetic === false && typeof payload.governorProofHash === 'string');
 		const bound = events.filter(event => event.payload.qualityCheckpointBindingHash === state.qualityCheckpointBindingHash &&
-			event.payload.synthetic === true);
+			qualified(event.payload));
 		const admissions = bound.filter(event => event.eventType === 'TOOL_EXECUTION_REQUESTED' &&
 			event.payload.kind === 'pinned-preflight-admission');
 		const outcomes = bound.filter(event => event.payload.kind === 'pinned-preflight-qualification');
@@ -109,8 +121,23 @@ export function pinnedQaPending(
 			outcomes[0].payload.status === 'PASS' && `${outcomes[0].causalId}-admission` === admissions[0].causalId &&
 			['qaOutcomeHash', 'preflightPlanHash', 'coverageHash', 'qualityCheckpointTreeSha']
 				.every(key => typeof outcomes[0].payload[key] === 'string' && outcomes[0].payload[key] === admissions[0].payload[key]) &&
-			outcomes[0].payload.qualityCheckpointTreeSha === state.qualityCheckpointTreeSha
+			outcomes[0].payload.qualityCheckpointTreeSha === state.qualityCheckpointTreeSha &&
+			outcomes[0].payload.synthetic === admissions[0].payload.synthetic &&
+			outcomes[0].payload.governorProofHash === admissions[0].payload.governorProofHash
 			? 'PINNED_PREFLIGHT_QUALIFIED' : 'HALTED';
+	}
+	if (state.state === 'REVIEWING_QA' && state.preflightBindingArtifact) {
+		const recorded = store.listEvents(state.runId);
+		const handoff = recorded.filter(event => event.eventType === 'VERIFICATION_PREPARED' &&
+			event.payload.kind === 'pinned-final-review-handoff' && event.runtimeRevision === state.runtimeRevision &&
+			event.stateHash === stateHash && event.payload.artifact === state.preflightBindingArtifact);
+		const finalOutcomes = recorded.filter(event => event.payload.kind === 'pinned-final-review-outcome' &&
+			event.payload.artifact === state.preflightBindingArtifact);
+		if (handoff.length === 1 && (finalOutcomes.length === 0 || (finalOutcomes.length === 1 &&
+			finalOutcomes[0].payload.status === 'PASS' && finalOutcomes[0].payload.targetTreeSha === state.targetTreeSha))) {
+			return null;
+		}
+		return 'HALTED';
 	}
 	const outcomes = events.filter(event => event.eventType === 'REVIEW_EVALUATED' &&
 		event.payload.kind === 'pinned-slice-qa-outcome' && typeof event.payload.synthetic === 'boolean' &&

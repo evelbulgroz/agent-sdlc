@@ -101,8 +101,33 @@ function derive(runtime: Runtime, snapshot: Snapshot, lease: TaskSegmentBridgeLe
 	return { fields, patch, retainedEdits };
 }
 
+type SegmentEvidence = {
+	closure: { processDigest: string } | null;
+	synthetic?: unknown;
+	actualRouteId?: unknown;
+	identity?: { canonicalVendor?: unknown; model?: unknown } | null;
+};
+
+function recordHostedSegment(runtime: Runtime, snapshot: Snapshot, lease: TaskSegmentBridgeLease,
+	evidence: SegmentEvidence, evidenceDigest: string,
+) {
+	const model = evidence.identity?.model;
+	const provider = evidence.identity?.canonicalVendor;
+	const routeId = evidence.actualRouteId;
+	if (typeof routeId !== 'string' || !routeId || typeof provider !== 'string' || !provider ||
+		typeof model !== 'string' || !model) return deny();
+	const outputArtifact = runtime.artifactStore.writeJson('model-proposal', {
+		kind: 'model-proposal', operationId: lease.operationId, evidenceDigest,
+	});
+	runtime.runtimeStore.recordModelOperation({
+		operationId: lease.operationId, runId: snapshot.runId, synthetic: evidence.synthetic === true,
+		status: 'succeeded', outputArtifact, usageRecordIds: [], taskId: lease.taskId, roleId: 'implementer',
+		routeId, provider, modelId: model, now: runtime.now(),
+	});
+}
+
 export function recordSegmentVerificationInput(runtime: Runtime, snapshot: Snapshot, lease: TaskSegmentBridgeLease,
-	candidate: PinnedToolRevision, evidence: { closure: { processDigest: string } | null },
+	candidate: PinnedToolRevision, evidence: SegmentEvidence,
 ) {
 	const closure = evidence.closure;
 	const store = runtime.runtimeStore;
@@ -116,6 +141,7 @@ export function recordSegmentVerificationInput(runtime: Runtime, snapshot: Snaps
 		});
 		const causalId = eventKey(lease);
 		if (store.listEvents(snapshot.runId).some(event => event.causalId === causalId)) return deny();
+		recordHostedSegment(runtime, snapshot, lease, evidence, payload.evidenceDigest);
 		store.appendEvent(createEvent({ runId: snapshot.runId, runtimeRevision: snapshot.runtimeRevision,
 			eventType: 'MODEL_OPERATION_COMPLETED', causalId, input: payload, payload, now: runtime.now() }));
 		return payload;

@@ -28,6 +28,7 @@ import { advanceAfterGreenPreflight, applyLegacyQaP1 } from '../qa-delivery.ts';
 import { preparePinnedReview } from '../pinned-reviewer.ts';
 import { executePinnedSliceQa } from '../pinned-slice-qa.ts';
 import { executePinnedPreflight } from '../pinned-preflight.ts';
+import { executePinnedFinalReview, handoffPinnedFinalReview } from '../pinned-final-review.ts';
 
 export { advanceAfterGreenPreflight };
 
@@ -269,7 +270,11 @@ export function createExecuteVerifierNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
-		if (snapshot.implementationSelectionHash) return executePinnedPreflight(runtime, snapshot);
+		if (snapshot.implementationSelectionHash) {
+			const checked = await executePinnedPreflight(runtime, snapshot);
+			return checked.snapshot.state === 'VERIFYING_PREFLIGHT' && checked.snapshot.preflightBindingArtifact
+				? handoffPinnedFinalReview(runtime, checked.snapshot) : checked;
+		}
 		return executePreflightForSnapshot(runtime, snapshot);
 	};
 }
@@ -280,7 +285,10 @@ export function createExecuteQaCriticNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
-		if (snapshot.implementationSelectionHash) return executePinnedSliceQa(runtime, snapshot);
+		if (snapshot.implementationSelectionHash) {
+			return snapshot.preflightBindingArtifact
+				? executePinnedFinalReview(runtime, snapshot) : executePinnedSliceQa(runtime, snapshot);
+		}
 		const checkpointContext = resolveCheckpointQualityContext(runtime, snapshot);
 		if (checkpointContext) {
 			const coverage = runtime.runtimeStore.listEvents(snapshot.runId).slice().reverse().find(event =>

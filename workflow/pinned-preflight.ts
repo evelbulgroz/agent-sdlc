@@ -10,6 +10,7 @@ import type { WorkflowRuntimeLike } from './node-helpers.ts';
 import { assertPinnedSnapshotFiles, writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
 import { pinnedPreflightPlan } from './pinned-preflight-plan.ts';
 import { evaluatePinnedPreflightCoverage } from './pinned-preflight-source.ts';
+import { bindPinnedCanonicalPreflight, confirmPinnedCanonicalPreflight } from './pinned-canonical-preflight.ts';
 import { readPinnedQaForPreflight } from './pinned-slice-qa.ts';
 import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 
@@ -23,26 +24,29 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 	const port = runtime.frozenRouteWorkspace?.codexCandidateQualification;
 	const runner = port?.preflightRunner;
 	const store = runtime.runtimeStore;
-	if (!(store instanceof RuntimeStore) || !port || typeof runner !== 'function' || port.qaGovernor?.synthetic !== true) {
+	const syntheticQa = port?.qaGovernor?.synthetic === true;
+	const governedQa = port?.governedQa !== undefined;
+	if (!(store instanceof RuntimeStore) || !port || typeof runner !== 'function' || syntheticQa === governedQa) {
 		return deny('PINNED_PREFLIGHT_QUALIFICATION_RUNNER_REQUIRED');
 	}
+	if (snapshot.preflightBindingArtifact) return confirmPinnedCanonicalPreflight(runtime, snapshot);
 	const { signal } = port;
 	const { runId, runtimeRevision } = snapshot;
 	const { quality } = store;
 	const stateHash = sha256(snapshot);
 	const read = () => {
-		const { context, link } = readPinnedQaForPreflight(runtime, snapshot, signal);
+		const { context, link, synthetic, governorProofHash } = readPinnedQaForPreflight(runtime, snapshot, signal);
 		const plan = pinnedPreflightPlan(runtime, snapshot, context);
 		if (sha256(plan) !== link.preflightPlanHash) return deny('PINNED_PREFLIGHT_PLAN_CHANGED');
-		return { context, link, plan };
+		return { context, link, plan, synthetic, governorProofHash };
 	};
-	const { context, link, plan } = read();
+	const { context, link, plan, synthetic, governorProofHash } = read();
 	const { binding } = context.closure;
 	const operationId = `pinned-preflight-execution-${context.closure.registryId}`;
 	const coverage = () => evaluatePinnedPreflightCoverage(runtime, snapshot, context, plan.paths, plan.allowedPathPrefixes);
 	const evidence = coverage();
 	const basis = {
-		kind: 'pinned-preflight-qualification', synthetic: true, stateHash,
+		kind: 'pinned-preflight-qualification', synthetic, ...(governorProofHash ? { governorProofHash } : {}), stateHash,
 		qaOutcomeHash: link.qaOutcomeHash, preflightPlanHash: link.preflightPlanHash,
 		qualityCheckpointBindingHash: sha256(binding), qualityCheckpointTreeSha: binding.treeSha,
 		coverageHash: sha256(evidence),
@@ -90,7 +94,12 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 			causalId: admissionKey, input: payload, payload, now: runtime.now() }));
 		return remaining;
 	});
-	if (!timeoutMs) return { snapshot };
+	const qualified = () => {
+		const [event] = store.listEvents(runId).filter(item => item.causalId === operationId);
+		if (event?.payload.status !== 'PASS') return { snapshot };
+		return bindPinnedCanonicalPreflight(runtime, snapshot);
+	};
+	if (!timeoutMs) return qualified();
 	const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 	const started = performance.now();
 	const elapsed = () => Math.ceil(performance.now() - started);
@@ -131,5 +140,5 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 		store.appendEvent(createEvent({ eventType: 'TOOL_EXECUTION_COMPLETED',
 			runId, runtimeRevision, causalId: operationId, input: payload, payload, now: runtime.now() }));
 	});
-	return { snapshot };
+	return qualified();
 }

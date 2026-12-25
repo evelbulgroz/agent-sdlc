@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertTransition } from './runtime-transitions.ts';
+import { assertTransition, pinnedRouteTransition } from './runtime-transitions.ts';
 
 test('planning and QA transitions allow the Slice 4 edges and reject skipped states', () => {
 	// Test transitions and new runtime states
@@ -38,4 +38,26 @@ test('assertTransition names the illegal and the unknown edge', () => {
 		(error) => error.code === 'INVALID_TRANSITION'
 			&& error.message === 'Unknown transition NOT_A_STATE -> DONE',
 	);
+});
+
+test('pinned canonical preflight may stay in VERIFYING_PREFLIGHT without opening Git', () => {
+	assert.throws(() => assertTransition('VERIFYING_PREFLIGHT', 'VERIFYING_PREFLIGHT'));
+	assert.doesNotThrow(() => assertTransition('VERIFYING_PREFLIGHT', 'VERIFYING_PREFLIGHT', true));
+	assert.throws(() => assertTransition('VERIFYING_PREFLIGHT', 'READY_FOR_GIT_APPROVAL', true));
+	assert.throws(() => assertTransition('VERIFYING_PREFLIGHT', 'COMMITTING_CHANGES', true));
+	assert.doesNotThrow(() => assertTransition('REVIEWING_QA', 'VERIFYING_PREFLIGHT', true));
+	assert.throws(() => assertTransition('REVIEWING_QA', 'VERIFYING_PREFLIGHT'));
+	const current = { implementationSelectionHash: 'a'.repeat(64) };
+	assert.equal(pinnedRouteTransition(current, {
+		eventType: 'VERIFICATION_PREPARED', payload: { kind: 'pinned-preflight-handoff' },
+	}), true);
+	assert.equal(pinnedRouteTransition(current, {
+		eventType: 'VERIFICATION_PASSED', payload: { kind: 'pinned-canonical-preflight' },
+	}), true);
+	assert.equal(pinnedRouteTransition(current, {
+		eventType: 'VERIFICATION_PASSED', payload: { kind: 'pinned-preflight-handoff' },
+	}), false);
+	assert.equal(pinnedRouteTransition({ implementationSelectionHash: null }, {
+		eventType: 'VERIFICATION_PASSED', payload: { kind: 'pinned-canonical-preflight' },
+	}), false);
 });
