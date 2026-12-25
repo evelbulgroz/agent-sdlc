@@ -144,6 +144,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<RuntimeStateName, ReadonlySet<
 		'BLOCKED',
 	]),
 	REVIEWING_QA: new Set<RuntimeStateName>([
+		'VERIFYING_PREFLIGHT',
 		'EXECUTING_IMPLEMENTATION',
 		'REVIEWING_QA',
 		'READY_FOR_GIT_APPROVAL',
@@ -250,14 +251,15 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<RuntimeStateName, ReadonlySet<
 	]),
 });
 
-export function assertTransition(from: string, to: string): void {
+export function assertTransition(from: string, to: string, pinnedPreflightHandoff = false): void {
 	if (
 		!(RUNTIME_STATES as readonly string[]).includes(from) ||
 		!(RUNTIME_STATES as readonly string[]).includes(to)
 	) {
 		throw new SdlcError('INVALID_TRANSITION', `Unknown transition ${from} -> ${to}`);
 	}
-	if (!ALLOWED_TRANSITIONS[from as RuntimeStateName].has(to as RuntimeStateName)) {
+	if (!ALLOWED_TRANSITIONS[from as RuntimeStateName].has(to as RuntimeStateName) ||
+		(from === 'REVIEWING_QA' && to === 'VERIFYING_PREFLIGHT' && !pinnedPreflightHandoff)) {
 		throw new SdlcError('INVALID_TRANSITION', `Transition ${from} -> ${to} is not allowed`);
 	}
 }

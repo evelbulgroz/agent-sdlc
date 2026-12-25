@@ -1,5 +1,5 @@
 // Pure continuation decision. No status file, host card, or store I/O.
-import { type ContinuationRecord, validateContinuation } from '../policy/contracts.ts';
+import { type ContinuationRecord, type RuntimeEvent, type RuntimeState, sha256, validateContinuation } from '../policy/contracts.ts';
 import { isGovernorRecoverableError } from '../policy/errors.ts';
 import { readCorrectionOffer } from './correction-reply.ts';
 import { readPreflightRepairCard } from './preflight-repair-card.ts';
@@ -11,6 +11,7 @@ export interface ContinuationStateLike {
 	targetTreeSha?: string | null;
 	blockedReason?: string | null;
 	pendingInterruptId?: string | null;
+	implementationSelectionHash?: string | null;
 	lastError?: {
 		code?: string | null;
 		executionProvenFalse?: boolean | null;
@@ -78,6 +79,47 @@ export interface ContinuationInputs {
 	qualityAnswerRecorded?: boolean;
 	qualityRecoveryHalted?: boolean;
 	highRiskPaths?: readonly string[] | null;
+	pinnedQaPending?: PinnedQaStop | null;
+}
+
+type PinnedQaStop = 'PINNED_QA_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_HANDOFF_PENDING' | 'PINNED_PREFLIGHT_QUALIFIED' | 'HALTED';
+
+export function pinnedQaPending(
+	store: { listEvents(runId: string): readonly Readonly<RuntimeEvent>[] },
+	state: Readonly<RuntimeState>,
+): PinnedQaStop | null {
+	if (!state.implementationSelectionHash || !['EXECUTING_IMPLEMENTATION', 'REVIEWING_QA', 'VERIFYING_PREFLIGHT'].includes(state.state)) return null;
+	const stateHash = sha256(state);
+	const events = store.listEvents(state.runId).filter(event => event.runtimeRevision === state.runtimeRevision &&
+		event.payload.stateHash === stateHash && event.inputHash === sha256(event.payload));
+	if (state.state === 'EXECUTING_IMPLEMENTATION') {
+		if (events.some(event => event.eventType === 'MODEL_OPERATION_COMPLETED' &&
+			event.payload.kind === 'pinned-segment-recovery')) return 'HALTED';
+		return events.some(event => event.eventType === 'VERIFICATION_PASSED' && event.payload.kind === 'pinned-task-command')
+			? 'PINNED_QA_HANDOFF_PENDING' : null;
+	}
+	if (state.state === 'VERIFYING_PREFLIGHT') {
+		const bound = events.filter(event => event.payload.qualityCheckpointBindingHash === state.qualityCheckpointBindingHash &&
+			event.payload.synthetic === true);
+		const admissions = bound.filter(event => event.eventType === 'TOOL_EXECUTION_REQUESTED' &&
+			event.payload.kind === 'pinned-preflight-admission');
+		const outcomes = bound.filter(event => event.payload.kind === 'pinned-preflight-qualification');
+		if (!admissions.length && !outcomes.length) return null;
+		return admissions.length === 1 && outcomes.length === 1 && outcomes[0].eventType === 'TOOL_EXECUTION_COMPLETED' &&
+			outcomes[0].payload.status === 'PASS' && `${outcomes[0].causalId}-admission` === admissions[0].causalId &&
+			['qaOutcomeHash', 'preflightPlanHash', 'coverageHash', 'qualityCheckpointTreeSha']
+				.every(key => typeof outcomes[0].payload[key] === 'string' && outcomes[0].payload[key] === admissions[0].payload[key]) &&
+			outcomes[0].payload.qualityCheckpointTreeSha === state.qualityCheckpointTreeSha
+			? 'PINNED_PREFLIGHT_QUALIFIED' : 'HALTED';
+	}
+	const outcomes = events.filter(event => event.eventType === 'REVIEW_EVALUATED' &&
+		event.payload.kind === 'pinned-slice-qa-outcome' && typeof event.payload.synthetic === 'boolean' &&
+		event.payload.qualityCheckpointBindingHash === state.qualityCheckpointBindingHash);
+	if (!outcomes.length) return null;
+	const payload = outcomes[0].payload;
+	return outcomes.length === 1 && payload.status === 'PASS' &&
+		(payload.synthetic === true || typeof payload.governorProofHash === 'string')
+		? 'PINNED_PREFLIGHT_HANDOFF_PENDING' : 'HALTED';
 }
 
 export function computeContinuation(
@@ -89,6 +131,7 @@ export function computeContinuation(
 		qualityAnswerRecorded = false,
 		qualityRecoveryHalted = false,
 		highRiskPaths = null,
+		pinnedQaPending = null,
 	}: ContinuationInputs = {},
 ): Readonly<ContinuationRecord> {
 	if (!state) {
@@ -114,22 +157,30 @@ export function computeContinuation(
 	if (state.pendingInterruptId || pendingInterrupt) {
 		const kind = pendingInterrupt?.kind;
 		if (kind === 'authorization' || state.state === 'WAITING_FOR_AUTHORIZATION') {
+			if (state.implementationSelectionHash) {
+				const request = pendingInterrupt?.request ?? pendingInterrupt?.payload;
+				return request?.implementationRoute && kind === 'authorization'
+					? validateContinuation({ action: 'answer', reason: 'HUMAN_RESPONSE_REQUIRED' })
+					: validateContinuation({ action: 'stop', reason: 'HALTED' });
+			}
 			return validateContinuation({ action: 'authorize', reason: 'AUTHORIZATION_REQUIRED' });
 		}
 		return validateContinuation({ action: 'answer', reason: 'HUMAN_RESPONSE_REQUIRED' });
 	}
 
 	if (state.state === 'WAITING_FOR_AUTHORIZATION') {
+		if (state.implementationSelectionHash) return validateContinuation({ action: 'stop', reason: 'HALTED' });
 		return validateContinuation({ action: 'authorize', reason: 'AUTHORIZATION_REQUIRED' });
 	}
-	if (state.state === 'SPEC_APPROVED') {
-		if (!authorization) {
-			return validateContinuation({ action: 'authorize', reason: 'AUTHORIZATION_REQUIRED' });
-		}
+	if (state.state === 'SPEC_APPROVED' && !authorization && !state.implementationSelectionHash) {
+		return validateContinuation({ action: 'authorize', reason: 'AUTHORIZATION_REQUIRED' });
 	}
 
 	if (state.state === 'BUDGET_EXHAUSTED') {
 		return validateContinuation({ action: 'stop', reason: 'HALTED' });
+	}
+	if (state.implementationSelectionHash && pinnedQaPending) {
+		return validateContinuation({ action: 'stop', reason: pinnedQaPending });
 	}
 
 	if (state.state === 'BLOCKED') {

@@ -25,6 +25,9 @@ import {
 } from '../node-helpers.ts';
 import { executePreflightForSnapshot } from '../preflight-gate.ts';
 import { advanceAfterGreenPreflight, applyLegacyQaP1 } from '../qa-delivery.ts';
+import { preparePinnedReview } from '../pinned-reviewer.ts';
+import { executePinnedSliceQa } from '../pinned-slice-qa.ts';
+import { executePinnedPreflight } from '../pinned-preflight.ts';
 
 export { advanceAfterGreenPreflight };
 
@@ -85,7 +88,8 @@ export function createExecuteReviewerNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
-		const auth = getAndValidateAuthorization(runtime, snapshot);
+		const pinned = preparePinnedReview(runtime, snapshot);
+		const auth = pinned?.approval ?? getAndValidateAuthorization(runtime, snapshot);
 		const generation = snapshot.activeGeneration ?? 0;
 		const draft = runtime.artifactStore.readJson(snapshot.draftArtifact) as {
 			goal?: string;
@@ -93,20 +97,17 @@ export function createExecuteReviewerNode(runtime: WorkflowRuntimeLike) {
 		};
 		const reviewerWorktree = snapshot.integrationWorktreePath || snapshot.worktreePath || '';
 
-		let diff = '';
-		try {
-			const rawDiff = runtime.gitCli(
-				'git',
-				['diff', auth.baseCommitSha, snapshot.targetTreeSha ?? ''],
-				{
-					cwd: reviewerWorktree,
-					encoding: 'utf8',
-					stdio: ['ignore', 'pipe', 'pipe'],
-				},
-			);
-			diff = typeof rawDiff === 'string' ? rawDiff : rawDiff.toString('utf8');
-		} catch {
-			diff = '';
+		let diff = pinned?.diff ?? '';
+		if (!pinned) {
+			try {
+				const rawDiff = runtime.gitCli(
+					'git', ['diff', auth.baseCommitSha, snapshot.targetTreeSha ?? ''],
+					{ cwd: reviewerWorktree, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+				);
+				diff = typeof rawDiff === 'string' ? rawDiff : rawDiff.toString('utf8');
+			} catch {
+				diff = '';
+			}
 		}
 
 		// Pre-review pipeline (e.g. architect)
@@ -178,6 +179,7 @@ export function createExecuteReviewerNode(runtime: WorkflowRuntimeLike) {
 				runtimeStore: runtime.runtimeStore,
 				artifactStore: runtime.artifactStore,
 				request,
+				guardAttempt: pinned?.guardAttempt,
 				runId: snapshot.runId,
 				generation,
 			});
@@ -267,6 +269,7 @@ export function createExecuteVerifierNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (snapshot.implementationSelectionHash) return executePinnedPreflight(runtime, snapshot);
 		return executePreflightForSnapshot(runtime, snapshot);
 	};
 }
@@ -277,6 +280,7 @@ export function createExecuteQaCriticNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (snapshot.implementationSelectionHash) return executePinnedSliceQa(runtime, snapshot);
 		const checkpointContext = resolveCheckpointQualityContext(runtime, snapshot);
 		if (checkpointContext) {
 			const coverage = runtime.runtimeStore.listEvents(snapshot.runId).slice().reverse().find(event =>

@@ -7,6 +7,7 @@ import {
 import { TaskExecutor } from '../../execution/task-executor.ts';
 import { loadHostProfileOrFallback } from '../../host/host-profile.ts';
 import { resolveCommandPolicy } from '../../host/command-policy.ts';
+import { claimImplementationAttempt } from '../../persistence/implementation-attempts.ts';
 import { REPOSITORY_ROOT } from '../../persistence/run-paths.ts';
 import type { DagTask, ManifestSlice, RuntimeState, TaskPlan } from '../../policy/contracts.ts';
 import { SdlcError } from '../../policy/errors.ts';
@@ -25,6 +26,8 @@ import {
 } from '../node-helpers.ts';
 import { createTaskQualitySession } from '../task-quality-session.ts';
 import { sha256 } from '../../policy/contracts.ts';
+import { assertUnpinnedWorkspace } from '../frozen-route-registration.ts';
+import { executePinnedCodexQualification } from '../pinned-codex-workflow.ts';
 
 export interface TaskPromptContext {
 	sliceId: string;
@@ -140,6 +143,10 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (snapshot.implementationSelectionHash && runtime.frozenRouteWorkspace?.codexCandidateQualification) {
+			return { snapshot: await executePinnedCodexQualification(runtime, snapshot) };
+		}
+		assertUnpinnedWorkspace(runtime.runtimeStore, snapshot);
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		if (snapshot.taskPlanFrozen !== true) {
 			throw new SdlcError(
@@ -181,6 +188,7 @@ export function createExecuteTasksNode(runtime: WorkflowRuntimeLike) {
 		const executor = new TaskExecutor({
 			governor: runtime.governor,
 			runtimeStore: runtime.runtimeStore,
+			claimImplementationAttempt: (input, now) => claimImplementationAttempt(runtime.runtimeStore, input, now),
 			artifactStore: runtime.artifactStore,
 			roleRegistry: runtime.registry,
 			execCli: runtime.execCli,

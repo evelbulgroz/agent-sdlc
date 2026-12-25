@@ -24,13 +24,13 @@ test('runtime store applies migration v4 cleanly and supports incremental upgrad
 	);
 	fs.mkdirSync(root, { recursive: true });
 	try {
-		// 1. Fresh v0 -> v5
+		// Fresh initialization and incremental upgrades must converge.
 		const freshPath = path.join(root, 'fresh.sqlite');
 		const freshStore = new RuntimeStore(freshPath);
 		const freshVersion = freshStore.database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get().version;
-		assert.equal(freshVersion, 15);
+		assert.equal(freshVersion, 18);
 		const continuationTable = freshStore.database
 			.prepare(
 				"SELECT name FROM sqlite_master WHERE type='table' AND name='continuation_projections'",
@@ -49,7 +49,7 @@ test('runtime store applies migration v4 cleanly and supports incremental upgrad
 		const upgradedVersion1 = upgradedFrom1Store.database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get().version;
-		assert.equal(upgradedVersion1, 15);
+		assert.equal(upgradedVersion1, 18);
 		upgradedFrom1Store.close();
 
 		// 3. Existing v2 DB -> upgrade 2 -> 3 -> 4 -> 5
@@ -62,7 +62,7 @@ test('runtime store applies migration v4 cleanly and supports incremental upgrad
 		const upgradedVersion2 = upgradedFrom2Store.database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get().version;
-		assert.equal(upgradedVersion2, 15);
+		assert.equal(upgradedVersion2, 18);
 		upgradedFrom2Store.close();
 
 		// 4. Existing v3 DB -> upgrade 3 -> 4 -> 5
@@ -75,7 +75,7 @@ test('runtime store applies migration v4 cleanly and supports incremental upgrad
 		const upgradedVersion3 = upgradedFrom3Store.database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get().version;
-		assert.equal(upgradedVersion3, 15);
+		assert.equal(upgradedVersion3, 18);
 		upgradedFrom3Store.close();
 
 		// 5. Existing v4 DB with tool execution and optional role -> upgrade 4 -> 5 table rebuild
@@ -88,7 +88,7 @@ test('runtime store applies migration v4 cleanly and supports incremental upgrad
 		const upgradedVersion4 = upgradedFrom4Store.database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get().version;
-		assert.equal(upgradedVersion4, 15);
+		assert.equal(upgradedVersion4, 18);
 
 		// Verify existing data preserved with task_id default 'task-0'
 		const migratedToolExec = upgradedFrom4Store.getToolExecution('exec-v4-0');
@@ -179,13 +179,13 @@ test('@ac AC-01 @case AC-01.1 fresh and v1-upgraded stores match table, index, a
 	}
 });
 
-test('@ac AC-01 @case AC-01.2 fresh and v1-upgraded stores both record schema version 15', () => {
+test('@ac AC-01 @case AC-01.2 fresh and v1-upgraded stores both record schema version 18', () => {
 	const root = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc/test-fixtures', `schema-versions-${crypto.randomUUID()}`);
 	fs.mkdirSync(root, { recursive: true });
 	try {
 		const fresh = new RuntimeStore(path.join(root, 'fresh.sqlite'));
 		const freshVersions = fresh.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version);
-		assert.equal(Math.max(...freshVersions), 15);
+		assert.equal(Math.max(...freshVersions), 18);
 		fresh.close();
 		const upgradedPath = path.join(root, 'upgraded.sqlite');
 		const seeded = new DatabaseSync(upgradedPath);
@@ -193,8 +193,8 @@ test('@ac AC-01 @case AC-01.2 fresh and v1-upgraded stores both record schema ve
 		seeded.close();
 		const upgraded = new RuntimeStore(upgradedPath);
 		const versions = upgraded.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version);
-		assert.equal(Math.max(...versions), 15);
-		for (let version = 2; version <= 15; version += 1) {
+		assert.equal(Math.max(...versions), 18);
+		for (let version = 2; version <= 18; version += 1) {
 			assert.equal(versions.filter((item) => item === version).length, 1, `version ${version}`);
 		}
 		upgraded.close();
@@ -203,22 +203,22 @@ test('@ac AC-01 @case AC-01.2 fresh and v1-upgraded stores both record schema ve
 	}
 });
 
-test('@ac AC-01 @case AC-01.3 the exported ladder ends at version 15 and rejects a ladder ending at 14', () => {
-	assert.equal(MIGRATION_LADDER.at(-1).version, 15);
-	assert.throws(() => assertLadder(MIGRATION_LADDER.slice(0, -1)), /ends at 14/);
+test('@ac AC-01 @case AC-01.3 the exported ladder ends at version 18 and rejects a ladder ending at 17', () => {
+	assert.equal(MIGRATION_LADDER.at(-1).version, 18);
+	assert.throws(() => assertLadder(MIGRATION_LADDER.slice(0, -1)), /ends at 17/);
 });
 
-test('@ac AC-01 @case AC-01.4 schema version 16 fails to open', () => {
-	const root = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc/test-fixtures', `schema-16-${crypto.randomUUID()}`);
+test('@ac AC-01 @case AC-01.4 schema version 19 fails to open', () => {
+	const root = path.join(REPOSITORY_ROOT, 'tools/.agent-sdlc/test-fixtures', `schema-19-${crypto.randomUUID()}`);
 	fs.mkdirSync(root, { recursive: true });
 	const databasePath = path.join(root, 'runtime.sqlite');
 	try {
 		const database = new DatabaseSync(databasePath);
-		database.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL); INSERT INTO schema_migrations (version, applied_at) VALUES (16, '2026-10-22T00:00:00.000Z');");
+		database.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL); INSERT INTO schema_migrations (version, applied_at) VALUES (19, '2026-10-22T00:00:00.000Z');");
 		database.close();
 		assert.throws(
 			() => new RuntimeStore(databasePath),
-			(error) => error instanceof SdlcError && error.code === 'STORE_VERSION_UNSUPPORTED' && error.message === 'Runtime store schema 16 is newer than supported 15',
+			(error) => error instanceof SdlcError && error.code === 'STORE_VERSION_UNSUPPORTED' && error.message === 'Runtime store schema 19 is newer than supported 18',
 		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
@@ -234,7 +234,8 @@ test('@ac AC-01 @case AC-01.5 a version 14 store missing generations.oracle_snap
 		created.close();
 		const database = new DatabaseSync(databasePath);
 		database.exec('ALTER TABLE generations DROP COLUMN oracle_snapshot_json');
-		database.exec('UPDATE schema_migrations SET version=14 WHERE version=15');
+		database.exec(`DROP TABLE implementation_candidate_revisions; DROP TABLE implementation_attempts;
+			DROP TABLE implementation_route_approvals; UPDATE schema_migrations SET version=14 WHERE version=18`);
 		const version = database.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
 		assert.equal(version, 14);
 		const dropped = database.prepare('PRAGMA table_info(generations)').all().some((column) => column.name === 'oracle_snapshot_json');
@@ -243,7 +244,7 @@ test('@ac AC-01 @case AC-01.5 a version 14 store missing generations.oracle_snap
 		const reopened = new RuntimeStore(databasePath);
 		const restored = reopened.database.prepare('PRAGMA table_info(generations)').all().some((column) => column.name === 'oracle_snapshot_json');
 		assert.equal(restored, true);
-		assert.equal(reopened.database.prepare('SELECT max(version) AS version FROM schema_migrations').get().version, 15);
+		assert.equal(reopened.database.prepare('SELECT max(version) AS version FROM schema_migrations').get().version, 18);
 		reopened.close();
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });

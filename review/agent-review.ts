@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { loadHostProfileOrFallback } from '../host/host-profile.ts';
 import { sha256, validateRunId } from '../policy/contracts.ts';
 import { SdlcError, asSdlcError } from '../policy/errors.ts';
+import { isSecretOrExcludedPath } from '../policy/secret-paths.ts';
 import { canonicalizeAuthorVendor } from './author-vendor.ts';
 import {
 	CriticReviewAdapter,
@@ -36,38 +37,10 @@ export interface TerminalReportInput {
 	findings: readonly CriticFinding[];
 }
 
-/** Host `policy.secretPaths` entry: `*suffix` matches a file-name suffix, anything else an exact path or directory prefix. */
-function matchesSecretPattern(normalized: string, pattern: string): boolean {
-	const clean = pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
-	if (!clean) return false;
-	if (clean.startsWith('*')) return normalized.endsWith(clean.slice(1));
-	return normalized === clean || normalized.startsWith(`${clean}/`);
-}
+export { isSecretOrExcludedPath };
 
 export function secretPathsFor(rootDir: string): readonly string[] {
 	return loadHostProfileOrFallback(rootDir).policy?.secretPaths ?? [];
-}
-
-export function isSecretOrExcludedPath(relPath: unknown, secretPaths: readonly string[] = []): boolean {
-	if (typeof relPath !== 'string') return true;
-	const normalized = relPath.split(path.sep).join('/').replace(/^\.\//, '');
-	if (
-		secretPaths.some((pattern) => matchesSecretPattern(normalized, pattern)) ||
-		normalized === '.env' ||
-		normalized.startsWith('.env') ||
-		normalized.includes('/.env')
-	) {
-		return true;
-	}
-	if (
-		normalized.endsWith('.key') ||
-		normalized.endsWith('.pem') ||
-		normalized.endsWith('.cert') ||
-		normalized.endsWith('.crt')
-	) {
-		return true;
-	}
-	return /(?:^|\/)(?:dist|build|\.cache|coverage|node_modules)(?:\/|$)/.test(normalized);
 }
 
 const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([

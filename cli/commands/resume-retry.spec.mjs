@@ -6,6 +6,7 @@ import test from 'node:test';
 import { runCli } from '../cli.ts';
 import { REPOSITORY_ROOT, createRuntimeDirectory, resolveRunPaths } from '../../persistence/run-paths.ts';
 import { RuntimeStore } from '../../persistence/runtime-store.ts';
+import { claimImplementationAttempt, repairTotals } from '../../persistence/implementation-attempts.ts';
 import { RoleRegistry } from '../../roles/role-registry.ts';
 import { ArtifactStore } from '../../persistence/artifacts.ts';
 import { SdlcWorkflowRuntime } from '../../workflow/graph.ts';
@@ -13,7 +14,10 @@ import { createEvent } from '../../policy/contracts.ts';
 import { FakeModelGovernor } from '../../testing/fake-model-governor.ts';
 import { slug, cleanupRun, checkpointState } from '../../testing/cli-test-support.ts';
 
-test('@ac AC-15 CLI retry resets only the failed task and its unfinished descendants', async () => {
+test('@ac AC-15 CLI retry resets only the failed task and its unfinished descendants', () => retryFixture(false));
+test('CLI retry preserves versioned task and semantic debits across generations', () => retryFixture(true));
+
+async function retryFixture(versioned) {
 	const testSlug = slug('resume-failed-multitask');
 	const runId = `${new Date().toISOString().slice(0, 10)}-${testSlug}`;
 	fs.mkdirSync(path.join(REPOSITORY_ROOT, 'docs/specs/runs', runId), { recursive: true });
@@ -44,38 +48,8 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 			registry,
 			governor,
 		});
-		const initial = runtime.initialize({ runId, goal: 'Test resume failed multi-task' });
-		const failedState = {
-			...initial,
-			state: 'FAILED',
-			taskPlanHash: 'a'.repeat(64),
-			taskPlanFrozen: true,
-			runtimeRevision: initial.runtimeRevision + 1,
-			worktreePath: worktreeDir,
-			blockedReason: 'TASK_EXECUTION_FAILED',
-			lastError: {
-				code: 'TASK_EXECUTION_FAILED',
-				message: 'implementer exhausted its step budget',
-				metadata: { taskId: 't-2', implementerStatus: 'step_limit_reached' },
-			},
-			updatedAt: new Date().toISOString(),
-		};
-		store.saveTransition(
-			initial.runtimeRevision,
-			failedState,
-			createEvent({
-				eventType: 'RUN_FAILED',
-				runId,
-				runtimeRevision: failedState.runtimeRevision,
-				state: failedState,
-				input: initial,
-				output: { reason: 'TASK_EXECUTION_FAILED' },
-				causalId: `${runId}:test-failed`,
-				payload: { reason: 'TASK_EXECUTION_FAILED' },
-			}),
-		);
-		await checkpointState(runtime, failedState);
-
+		const initial = runtime.initialize({ runId, goal: 'Test resume failed multi-task',
+			...(versioned ? { repairAccountingVersion: '1.0.0' } : {}) });
 		store.saveAuthorization({
 			schemaVersion: '1.0.0',
 			runId,
@@ -130,7 +104,7 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 					authoredPaths: ['services/billing/src/two.ts'],
 					sliceId: 'behavior',
 					dependsOn: ['t-1'],
-					status: 'failed',
+					status: versioned ? 'in_progress' : 'failed',
 					integrationOrder: 1,
 					worktreeSubdir: 'worktrees/t-2',
 					baseCommitSha,
@@ -164,6 +138,42 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 				},
 			],
 		});
+		const frozen = { ...initial, taskPlanHash: 'a'.repeat(64), taskPlanFrozen: true,
+			worktreePath: worktreeDir, approvedSpecHash: 'b'.repeat(64), approvedPlanPolicyHash: 'c'.repeat(64) };
+		let prior = initial;
+		if (versioned) {
+			const escalated = runtime.transition(initial, { to: 'ESCALATED', eventType: 'RUN_BLOCKED',
+				causalId: `${runId}:test-escalated`, updates: frozen, payload: {} });
+			assert.equal(claimImplementationAttempt(store, { runId, taskId: 't-1', attemptId: 'semantic:0',
+				runtimeRevision: escalated.runtimeRevision, inputTree: baseCommitSha, phase: 'semantic',
+				approvalDigest: 'd'.repeat(64) }, new Date()).debited, true);
+			prior = runtime.transition(escalated, { to: 'EXECUTING_IMPLEMENTATION', eventType: 'RESUME_FROM_ESCALATION',
+				causalId: `${runId}:test-executing`, updates: { semanticRepairsCount: 1 }, payload: {} });
+			for (let n = 0; n < 3; n++) {
+				const claim = claimImplementationAttempt(store, { runId, taskId: 't-2', attemptId: `source:${n}`,
+					runtimeRevision: prior.runtimeRevision, inputTree: baseCommitSha, phase: 'task' }, new Date());
+				assert.equal(claim.debited, n > 0);
+			}
+			store.updateTaskStatus(runId, 't-2', { status: 'failed' });
+		}
+		const failedState = {
+			...(versioned ? prior : frozen),
+			state: 'FAILED',
+			runtimeRevision: prior.runtimeRevision + 1,
+			blockedReason: 'TASK_EXECUTION_FAILED',
+			lastError: {
+				code: 'TASK_EXECUTION_FAILED',
+				message: 'implementer exhausted its step budget',
+				metadata: { taskId: 't-2', implementerStatus: 'step_limit_reached' },
+			},
+			updatedAt: new Date().toISOString(),
+		};
+		store.saveTransition(prior.runtimeRevision, failedState, createEvent({
+			eventType: 'RUN_FAILED', runId, runtimeRevision: failedState.runtimeRevision,
+			state: failedState, input: prior, output: { reason: 'TASK_EXECUTION_FAILED' },
+			causalId: `${runId}:test-failed`, payload: { reason: 'TASK_EXECUTION_FAILED' },
+		}));
+		await checkpointState(runtime, failedState);
 		store.close();
 		store = null;
 
@@ -194,12 +204,16 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 			haltedStore.close();
 		}
 
-		await runCli(['resume', '--run', runId, '--retry', '--json'], {
+		const retry = await runCli(['resume', '--run', runId, '--retry', '--json'], {
 			rootDir: REPOSITORY_ROOT,
 			governor,
 			gitCli: mockGit,
 			execCli: mockExec,
+			onBoundary: async name => {
+				if (versioned && name === 'resume-transition-recorded') throw new Error('simulated restart after retry');
+			},
 		});
+		if (versioned) assert.equal(retry.exitCode, 70);
 
 		const checkStore = new RuntimeStore(paths.databasePath);
 		try {
@@ -213,15 +227,25 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 			assert.equal(t1.status, 'completed');
 			assert.equal(t1.targetTreeSha, '2'.repeat(40));
 			assert.equal(t2.status, 'pending');
-			assert.equal(t2.repairCount, 0);
+			assert.equal(t2.repairCount, versioned ? 2 : 0);
 			assert.equal(t2.sliceId, 'behavior');
 			assert.deepEqual(t2.authoredPaths, ['services/billing/src/two.ts']);
 			assert.equal(t4.status, 'pending');
-			assert.equal(t4.repairCount, 0);
+			assert.equal(t4.repairCount, versioned ? 1 : 0);
 			assert.equal(t4.sliceId, 'activation');
 			assert.deepEqual(t4.pathPrefixes, ['services/billing/descendant']);
 			assert.equal(t3.status, 'pending');
 			assert.equal(t3.repairCount, 1);
+			if (versioned) {
+				assert.equal(run.semanticRepairsCount, 1);
+				assert.deepEqual(repairTotals(checkStore, runId), { attempts: 1, debits: 1 });
+				assert.deepEqual(repairTotals(checkStore, runId, 't-2'), { attempts: 3, debits: 2 });
+				checkStore.updateTaskStatus(runId, 't-2', { status: 'in_progress' });
+				assert.throws(() => claimImplementationAttempt(checkStore, {
+					runId, taskId: 't-2', attemptId: 'source:new-generation', runtimeRevision: run.runtimeRevision,
+					inputTree: baseCommitSha, phase: 'task',
+				}, new Date()), /repair budget exhausted/);
+			}
 		} finally {
 			checkStore.close();
 		}
@@ -229,4 +253,4 @@ test('@ac AC-15 CLI retry resets only the failed task and its unfinished descend
 		if (store) store.close();
 		cleanupRun(runId);
 	}
-});
+}

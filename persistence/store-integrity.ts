@@ -11,10 +11,10 @@ import {
 	sha256,
 	validateEvent,
 	validateGeneration,
-	validateRunAuthorization,
 	validateToolExecution,
 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { assertAuthorizationMatchesImplementationSelection, readImplementationSelection } from '../policy/implementation-selection.ts';
 import type { GenerationRecords } from './generation-records.ts';
 import type { PendingProjectionItem, ProjectionRecord, ProjectionRecords } from './projection-records.ts';
 import type { RunLedger, StoreContext } from './run-ledger.ts';
@@ -32,14 +32,6 @@ interface OperationSummaryRow {
 interface OutboxSummaryRow {
 	runtime_revision: number; projection_revision: number | null; reservation_json: string | null;
 	projection_event_json: string | null; status_json: string | null; intent_text: string | null; published_at: string | null;
-}
-
-interface AuthSummaryRow {
-	run_id: string; approved_spec_hash: string; approved_plan_policy_hash: string; repository_id: string;
-	preparation_policy_hash?: string | null;
-	base_commit_sha: string; allowed_packages_json: string; allowed_path_prefixes_json: string;
-	allowed_operations_json: string; max_semantic_repairs: number; model_usage_profile: string;
-	expires_at: string; approved_at: string; approval_method: string;
 }
 
 interface GenerationSummaryRow {
@@ -102,6 +94,7 @@ export function createStoreIntegrity(
 			}
 			return event;
 		});
+		const implementationSelection = readImplementationSelection(state, events);
 		const nonTransitionEventTypes = new Set<string>([
 			'PROJECTION_WRITTEN',
 			'GIT_BRANCH_CREATED',
@@ -112,6 +105,8 @@ export function createStoreIntegrity(
 			'TASK_FAILED',
 			'RECONCILIATION_STARTED',
 			'CANDIDATE_LEARNING_STAGED',
+			'IMPLEMENTATION_REGISTRATION_INTENDED',
+			'IMPLEMENTATION_REGISTRATION_COMPLETED',
 		]);
 		const transitions = events.filter(
 			(event) => event.stateHash !== null && !nonTransitionEventTypes.has(event.eventType),
@@ -122,7 +117,7 @@ export function createStoreIntegrity(
 		for (const [index, event] of transitions.entries()) {
 			const expectedInputHash =
 				index === 0
-					? sha256({ goalArtifact: event.payload.goalArtifact })
+					? sha256({ goalArtifact: event.payload.goalArtifact, implementationSelectionHash: state.implementationSelectionHash })
 					: transitions[index - 1].stateHash;
 			const expectedOutputHash =
 				index === 0
@@ -138,6 +133,7 @@ export function createStoreIntegrity(
 						canonicalJson({
 							goalArtifact: event.payload.goalArtifact,
 							draftArtifact: event.payload.draftArtifact,
+							implementationSelection: implementationSelection ?? undefined,
 						}))
 			) {
 				failReconcile('Transition event hash chain or payload integrity diverged');
@@ -369,32 +365,10 @@ export function createStoreIntegrity(
 		for (const row of operationRows) {
 			if (row.output_artifact) artifactHashes.add(row.output_artifact);
 		}
-		const rawAuthRow: unknown = ctx.database
-			.prepare('SELECT * FROM run_authorizations WHERE run_id = ?')
-			.get(runId);
-		const authRow = rawAuthRow as AuthSummaryRow | undefined;
-		let authorization: Readonly<RunAuthorizationRecord> | null = null;
-		if (authRow) {
-			authorization = validateRunAuthorization({
-				schemaVersion: RUNTIME_SCHEMA_VERSION,
-				runId: authRow.run_id,
-				approvedSpecHash: authRow.approved_spec_hash,
-				approvedPlanPolicyHash: authRow.approved_plan_policy_hash,
-				preparationPolicyHash: authRow.preparation_policy_hash ?? null,
-				repositoryId: authRow.repository_id,
-				baseCommitSha: authRow.base_commit_sha,
-				allowedPackages: JSON.parse(authRow.allowed_packages_json),
-				allowedPathPrefixes: JSON.parse(authRow.allowed_path_prefixes_json),
-				allowedOperations: JSON.parse(authRow.allowed_operations_json),
-				maxSemanticRepairs: authRow.max_semantic_repairs,
-				modelUsageProfile: authRow.model_usage_profile,
-				expiresAt: authRow.expires_at,
-				approvedAt: authRow.approved_at,
-				approvalMethod: authRow.approval_method,
-			});
-			if (state.approvedSpecHash && authorization.approvedSpecHash !== state.approvedSpecHash) {
-				failReconcile('Run authorization approvedSpecHash diverged from runtime state');
-			}
+		const authorization = generationRecords.getAuthorization(runId);
+		if (authorization) assertAuthorizationMatchesImplementationSelection(authorization, implementationSelection);
+		if (authorization && state.approvedSpecHash && authorization.approvedSpecHash !== state.approvedSpecHash) {
+			failReconcile('Run authorization approvedSpecHash diverged from runtime state');
 		}
 		const rawGenRows: unknown = ctx.database
 			.prepare('SELECT * FROM generations WHERE run_id = ? ORDER BY generation ASC')

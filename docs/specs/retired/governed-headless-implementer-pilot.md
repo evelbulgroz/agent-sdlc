@@ -1,6 +1,6 @@
 # Governed headless implementer pilot
 
-Status: ready for repository-local implementation planning and offline qualification. This cross-repository spec is not a `shell start` goal or authorization to spend or run. Companion specs: `fitness-app:docs/specs/ready/governed-headless-pilot-protocol.md` and `model-usage-govenor:docs/specs/ready/governed-codex-segments.md`. Split the implementation work into repository-local goals before handing any of it to the engine.
+Status: ready for repository-local implementation planning and offline qualification. This cross-repository spec is not a `shell start` goal or authorization to spend or run. Companion specs: `fitness-app:docs/specs/ready/governed-headless-pilot-protocol.md` and the retired governor pilot contract, `model-usage-govenor:docs/specs/retired/governed-codex-segments.md`. Split the implementation work into repository-local goals before handing any of it to the engine.
 
 ## Goal
 

@@ -61,6 +61,7 @@ export async function pruneRuns(
 		archived: sweep.archived,
 		kept: sweep.kept,
 		skipped: sweep.skipped,
+		deferred: sweep.deferred,
 		archivedCount: ledger.archived.length,
 		archivedRuns: ledger.archived,
 		freedTokens: ledger.freedTokens,
@@ -176,7 +177,8 @@ export function compareReliabilityCommand(
 	parsed: ParsedArguments,
 	options: { rootDir: string },
 ): Record<string, unknown> {
-	return compareReliabilityRoutes(reliabilityReport(parsed, options));
+	const selection = parsed.values.get('--run');
+	return compareReliabilityRoutes({ rootDir: options.rootDir, runIds: selection?.split(',') ?? null });
 }
 
 const IMPLEMENTATION_FILE_CEILING = 24_576;

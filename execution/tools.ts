@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { ALLOWED_TOOLS } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { implementationCompletionActionSchema } from './implementation-completion.ts';
 import { type CommandExecFn, type RunCommandContext, runCommandTool } from './tool-commands.ts';
 import {
 	type MutationToolParameters,
@@ -191,15 +192,7 @@ export function minimalActionSchema(): Record<string, unknown> {
 						command: SCHEMA_STR,
 						args: { type: 'array', items: SCHEMA_STR },
 					}),
-					{
-						type: 'object',
-						additionalProperties: false,
-						required: ['kind', 'summary'],
-						properties: {
-							kind: { type: 'string', enum: ['complete'] },
-							summary: SCHEMA_STR,
-						},
-					},
+					implementationCompletionActionSchema(),
 				],
 			},
 		},

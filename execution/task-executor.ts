@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
+import type { ImplementationAttemptClaimer } from '../persistence/implementation-attempts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveTaskWorktreeDir, resolveWorktreeDir } from '../workflow/worktrees.ts';
 import {
@@ -33,6 +34,7 @@ import { timedSpan } from '../persistence/run-spans.ts';
 import { finishTaskExecution } from './task-executor-helpers.ts';
 import { formatTaskFailureMessage } from './evidence-failure-message.ts';
 import { implementerSpecSummary, planEvidenceObligations } from './scored-evidence-files.ts';
+import { taskAttemptAdmission } from './task-attempt-admission.ts';
 export { DEFAULT_EXECUTOR_STEP_CEILING, calculateTaskStepCapacity, resolveRunMaxPhysicalCalls } from './task-capacity.ts';
 export type { StepCapacityOptions, DetailedStepCapacity } from './task-capacity.ts';
 
@@ -111,6 +113,7 @@ export interface TaskQualityHooks {
 export interface TaskExecutorOptions {
 	readonly governor: GovernorLike;
 	readonly runtimeStore: TaskExecutorRuntimeStore;
+	readonly claimImplementationAttempt?: ImplementationAttemptClaimer;
 	readonly artifactStore: ArtifactStoreLike;
 	readonly roleRegistry: RoleRegistryLike;
 	readonly runtime?: { readonly now?: () => Date } | null;
@@ -164,6 +167,7 @@ function readParentBlob(
 export class TaskExecutor {
 	readonly governor: GovernorLike;
 	readonly runtimeStore: TaskExecutorRuntimeStore;
+	private readonly claimImplementationAttempt?: ImplementationAttemptClaimer;
 	readonly artifactStore: ArtifactStoreLike;
 	readonly roleRegistry: RoleRegistryLike;
 	readonly runtime: { readonly now?: () => Date } | null;
@@ -181,6 +185,7 @@ export class TaskExecutor {
 	constructor(opts: TaskExecutorOptions) {
 		this.governor = opts.governor;
 		this.runtimeStore = opts.runtimeStore;
+		this.claimImplementationAttempt = opts.claimImplementationAttempt;
 		this.artifactStore = opts.artifactStore;
 		this.roleRegistry = opts.roleRegistry;
 		this.runtime = opts.runtime ?? null;
@@ -417,6 +422,8 @@ export class TaskExecutor {
 			minimalResult = await minimal.execute({
 				runId,
 				taskId: task.taskId,
+				admitSourceAttempt: taskAttemptAdmission({ ...p, claim: this.claimImplementationAttempt, rootDir: this.rootDir,
+					gitCli: this.gitCli, now: this.runtime?.now ?? (() => new Date()) }),
 				worktreeDir,
 				verificationCommands: withContractPreservationCommands(
 					resolveTaskVerificationSequence(task, packageJson),

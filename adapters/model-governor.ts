@@ -5,6 +5,7 @@ import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveLocalPolicyPath } from '../policy/local-policy-fingerprint.ts';
 import { ModelUsageLedger } from '@evelbulgroz/model-usage-govenor/ledger';
+import type { NormalizedOperationRequest } from '@evelbulgroz/model-usage-govenor/policy';
 
 const GOVERNOR_PORT_VERSION = '1.0.0';
 const DEFAULT_GOVERNOR_FILE = fileURLToPath(import.meta.resolve('@evelbulgroz/model-usage-govenor'));
@@ -157,7 +158,28 @@ export class RepositoryModelGovernor {
 		return new ModelUsageLedger({ stateRoot }).readEnvelope(runId);
 	}
 
-	async assertCanReserve(request: unknown): Promise<unknown> {
+	assertCanReserve(request: unknown): Promise<unknown> {
+		return this.assess(request, this.executeOptions);
+	}
+
+	async assessRegisteredImplementation(
+		request: NormalizedOperationRequest, authorizeAssessment: (candidate: NormalizedOperationRequest) => boolean,
+	): Promise<Readonly<{ fits: true }>> {
+		if (!request.implementationBindingRef || !request.implementationAttempt) {
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Registered assessment requires an exact implementation binding');
+		}
+		const result = await this.assess(request, {
+			...this.executeOptions, authorizeImplementationApi: undefined,
+			authorizeImplementationApiAssessment: authorizeAssessment,
+		});
+		if (!result || typeof result !== 'object' || !('schemaVersion' in result) || result.schemaVersion !== GOVERNOR_PORT_VERSION ||
+			!('fits' in result) || result.fits !== true) {
+			throw new SdlcError('GOVERNOR_UNAVAILABLE', 'Governor returned an incompatible reservation assessment');
+		}
+		return { fits: true };
+	}
+
+	private async assess(request: unknown, options: Record<string, unknown>): Promise<unknown> {
 		let assess = this.assessReservation;
 		if (typeof assess !== 'function') {
 			await this.assertAvailable();
@@ -173,7 +195,7 @@ export class RepositoryModelGovernor {
 			this.assessReservation = assess;
 		}
 		try {
-			return await assess(request, this.executeOptions);
+			return await assess(request, options);
 		} catch (error: unknown) {
 			if (error instanceof SdlcError) throw error;
 			throw mapGovernorError(error);

@@ -20,7 +20,8 @@ export {
 	readCanaryQualification,
 	resolveGitHead,
 } from './reliability/canary.ts';
-export { buildReliabilityReport, compareReliabilityRoutes } from './reliability/report.ts';
+export { buildReliabilityReport } from './reliability/report.ts';
+export { buildRouteReport as compareReliabilityRoutes } from './route-evidence/route-report.ts';
 export {
 	readArtifactJson,
 	readTerminalQaDivergences,

@@ -31,6 +31,7 @@ export interface QaCheckpointContext {
 	policy: QualityPolicy;
 	closure: ClosureRecord;
 	worktreeDir: string;
+	singleDispatchQualification?: { authorVendors: readonly string[] };
 }
 
 function scopedObligations(
@@ -68,7 +69,7 @@ export async function runCheckpointQaCritic({
 	snapshot: CriticGateSnapshot;
 	context: QaCheckpointContext;
 }): Promise<Readonly<CriticGateResult>> {
-	const { closure, plan, policy, worktreeDir } = context;
+	const { closure, plan, policy, worktreeDir, singleDispatchQualification } = context;
 	assertCriticAllowed({ phase: 'qa', snapshot, checkpointAware: true });
 	const binding = closure.binding;
 	const checkpointId = binding.checkpointId;
@@ -238,7 +239,7 @@ export async function runCheckpointQaCritic({
 			generation: snapshot.activeGeneration ?? candidateRevision,
 			phase: 'qa',
 			scope: dispatchAttemptKey,
-			authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
+			authorVendors: singleDispatchQualification?.authorVendors ?? resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
 				synthetic: runtime.governor?.synthetic === true,
 			}),
 			promptPolicy: loaded.promptPolicy,
@@ -247,6 +248,7 @@ export async function runCheckpointQaCritic({
 			touchedFiles: [],
 			testOutput: qaCriticTestOutput({ compactedText, checkpointKind, reused }),
 			requireUntruncatedInput: true,
+			requireAffirmativeVerdict: singleDispatchQualification !== undefined,
 			artifactHash,
 			attemptKey: dispatchAttemptKey,
 			groundingRootDir: worktreeDir,
@@ -256,7 +258,7 @@ export async function runCheckpointQaCritic({
 		settleUndispatchedQa(runtime, snapshot.runId, operationId, 'interrupted');
 		throw error;
 	}
-	if (result.hasP1 && policy.followUpDispatches > 0) {
+	if (!singleDispatchQualification && result.hasP1 && policy.followUpDispatches > 0) {
 		const request = makeQualityRetrievalRequest({
 			findings: result.findings,
 			obligations,

@@ -2,11 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
 	buildReliabilityReport,
-	compareReliabilityRoutes,
 } from './report.ts';
 import {
 	mutationAttempt,
-	routeStratum,
 	runSummary,
 	taskSummary,
 	verificationAttempt,
@@ -119,28 +117,6 @@ test('@ac AC-07 AC-08 recurrence deduplicates summaries and UNCLASSIFIED makes o
 			.status,
 		'PROVISIONAL',
 	);
-});
-
-test('@ac AC-10 AC-11 route comparison requires five comparable attempts and stays advisory', () => {
-	const insufficient = compareReliabilityRoutes({
-		strata: [
-			{
-				...routeStratum('route-a', 4, 4, 4),
-			},
-			routeStratum('route-b', 4, 3, 3),
-		],
-	});
-	assert.equal(insufficient.status, 'INSUFFICIENT_EVIDENCE');
-	assert.equal(insufficient.preferredRoute, null);
-
-	const sufficient = compareReliabilityRoutes({
-		strata: [
-			routeStratum('route-a', 5, 5, 5),
-			routeStratum('route-b', 5, 3, 3),
-		],
-	});
-	assert.equal(sufficient.status, 'OPERATOR_REVIEW_RECOMMENDED');
-	assert.equal(sufficient.preferredRoute, 'route-a');
 });
 
 test('mutationAttempt with no status override records an accepted attempt', () => {

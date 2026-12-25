@@ -217,14 +217,16 @@ test('v14 upgrade preserves exact legacy state and event hash projections while 
 		const before = fixture.store.database.prepare('SELECT state_hash,state_json FROM runs WHERE run_id=?').get(fixture.runId);
 		const events = fixture.store.database.prepare('SELECT event_json FROM events WHERE run_id=?').all(fixture.runId);
 		fixture.store.database.exec(`DROP TABLE quality_current_revisions; DROP TABLE quality_invalidations;
-			DROP TABLE quality_budgets; DROP TABLE quality_records; UPDATE schema_migrations SET version=14 WHERE version=15;`);
+			DROP TABLE quality_budgets; DROP TABLE quality_records; DROP TABLE implementation_candidate_revisions;
+			DROP TABLE implementation_attempts; DROP TABLE implementation_route_approvals;
+			UPDATE schema_migrations SET version=14 WHERE version=18;`);
 		fixture.store.close();
 		const upgraded = new RuntimeStore(path.join(fixture.runtimeDir, 'runtime.sqlite'));
 		try {
 			assert.deepEqual(upgraded.database.prepare('SELECT state_hash,state_json FROM runs WHERE run_id=?').get(fixture.runId), before);
 			assert.deepEqual(upgraded.database.prepare('SELECT event_json FROM events WHERE run_id=?').all(fixture.runId), events);
 			assert.deepEqual(upgraded.quality.listTaskRevisions(fixture.runId), []);
-			assert.equal(upgraded.database.prepare('SELECT max(version) AS version FROM schema_migrations').get().version, 15);
+			assert.equal(upgraded.database.prepare('SELECT max(version) AS version FROM schema_migrations').get().version, 18);
 		} finally { upgraded.close(); }
 	} finally { fixture.close(); }
 });

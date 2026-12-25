@@ -2,13 +2,16 @@
 // runCli installs the progress sink, and the exit-code rule. A missing rule
 // falls back to exitCodeForResult. Shell entries take an injected runCliFn
 // and do not import the CLI entry.
-
 import path from 'node:path';
+import { discardStatus, readRunDiscard } from '../../persistence/run-discard-record.ts';
+import { acquireRunMutation } from '../../persistence/run-mutation-lock.ts';
+import { RUN_ID_PATTERN } from '../../policy/contracts/primitives.ts';
 import { SdlcError } from '../../policy/errors.ts';
 import type { TraceAuditorGovernorLike } from '../../scripts/trace-skill-auditor.ts';
 import { type ParsedArguments, requiredValue, usage } from '../arguments.ts';
 import { exitCodeForResult } from '../exit-codes.ts';
 import type { OpenContextOptions } from '../run-context.ts';
+import type { ConfirmedPinnedStart } from '../pinned-start.ts';
 import {
 	type CliStreams,
 	type RunCliFn,
@@ -19,6 +22,7 @@ import {
 } from '../shell-driver.ts';
 import { authorizeRun } from './authorize.ts';
 import { executePostMortem } from './candidate-learning.ts';
+import { discardRun } from './discard.ts';
 import { assertStartHostProfile, hostCheck } from './host-check.ts';
 import { hostScaffold } from './host-scaffold.ts';
 import { runInit } from './run-init.ts';
@@ -51,6 +55,8 @@ export interface CommandDispatchOptions {
 	readonly rootDir: string;
 	readonly streams: CliStreams;
 	readonly governor?: OpenContextOptions['governor'];
+	readonly frozenRouteWorkspace?: OpenContextOptions['frozenRouteWorkspace'];
+	readonly confirmedPinnedStart?: ConfirmedPinnedStart;
 	readonly continueAfterAnswerRecord?: boolean;
 	readonly onBoundary?: OpenContextOptions['onBoundary'];
 	readonly gitCli?: OpenContextOptions['gitCli'];
@@ -77,6 +83,7 @@ export interface CommandEntry {
 function shellEngineOptions(options: CommandDispatchOptions): Record<string, unknown> {
 	return {
 		governor: options.governor,
+		frozenRouteWorkspace: options.frozenRouteWorkspace,
 		onBoundary: options.onBoundary,
 		gitCli: options.gitCli,
 		execCli: options.execCli,
@@ -120,6 +127,8 @@ async function shellStartCommand(
 		slug: parsed.values.get('--slug') ?? null,
 		responseFile: parsed.values.get('--response-file') ?? null,
 		executor: parsed.values.get('--executor') ?? null,
+		implementationRouteId: parsed.values.get('--implementation-route') ?? null,
+		allowPinnedStart: Boolean(options.frozenRouteWorkspace && options.governor),
 		skipCanary: parsed.booleans.has('--skip-canary'),
 		priorRun: parsed.values.get('--prior-run') ?? null,
 		priorTask: parsed.values.get('--prior-task') ?? null,
@@ -275,6 +284,10 @@ const COMMAND_TABLE: Readonly<Record<string, CommandEntry>> = {
 	'shell status': { handler: shellStatusCommand, progressSink: false },
 	'shell reply': { handler: shellReplyCommand, progressSink: false },
 	'shell watch': { handler: shellWatchCommand, progressSink: false },
+	'shell discard': {
+		handler: discardRun, progressSink: false,
+		exitCode: (result) => (result.discard as { completedAt?: string } | undefined)?.completedAt ? 0 : 3,
+	},
 };
 
 export function commandInstallsProgressSink(command: string): boolean {
@@ -300,5 +313,29 @@ export async function dispatchCommand(
 	options: CommandDispatchOptions,
 	runCliFn?: RunCliFn,
 ): Promise<Record<string, unknown>> {
-	return commandEntry(parsed.command).handler(parsed, options, runCliFn);
+	const handler = commandEntry(parsed.command).handler;
+	const runId = parsed.values.get('--run');
+	if (parsed.command.startsWith('shell ') && parsed.command !== 'shell discard') requireRunCliFn(runCliFn);
+	if (runId && RUN_ID_PATTERN.test(runId) && DISPOSITION_COMMANDS.has(parsed.command)) {
+		const discard = readRunDiscard(options.rootDir, runId);
+		if (discard) {
+			if (parsed.command === 'shell reply') throw discardedRunError(runId);
+			return discardStatus(discard);
+		}
+	}
+	if (!runId || !MUTATING_RUN_COMMANDS.has(parsed.command)) return handler(parsed, options, runCliFn);
+	const release = acquireRunMutation(options.rootDir, runId, parsed.command === 'cancel' ? 'cancellation' : 'execution');
+	try {
+		if (readRunDiscard(options.rootDir, runId)) throw discardedRunError(runId);
+		return await handler(parsed, options, runCliFn);
+	} finally {
+		release();
+	}
+}
+
+const MUTATING_RUN_COMMANDS = new Set(['resume', 'approve', 'answer', 'authorize', 'pr', 'cancel']);
+const DISPOSITION_COMMANDS = new Set(['status', 'shell status', 'shell watch', 'shell reply']);
+
+function discardedRunError(runId: string): SdlcError {
+	return new SdlcError('OPERATION_NOT_PERMITTED', `Run ${runId} was discarded and cannot continue`, { runId });
 }

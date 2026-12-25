@@ -2,11 +2,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withLockSync } from '@evelbulgroz/model-usage-govenor/atomic-file-state';
-import { loadRunLedger } from '@evelbulgroz/model-usage-govenor/ledger';
+import { type LedgerEnvelope, loadRunLedger } from '@evelbulgroz/model-usage-govenor/ledger';
+import { underRunMutation } from './run-mutation-lock.ts';
+import { assertRunQuiescent, pruneDeferReason } from './run-quiescence.ts';
+import { readRunDiscard } from './run-discard-record.ts';
+import { resolveGovernorLedger } from './run-governor-paths.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { checkRunLanded, resolveRunTargetRef } from '../workflow/landed-check.ts';
 import { type GitCliFn, cleanMergedRunWorktrees } from './run-cleanup.ts';
 import { compactRunDatabase } from './run-compaction.ts';
+import { summarizeGovernorSegments } from './governor-segment-totals.ts';
 import { REPOSITORY_ROOT, archiveRoot, liveRunRoot } from './run-paths.ts';
 import { buildUnlandedPatch } from './run-archive-patch.ts';
 import {
@@ -30,6 +35,7 @@ export interface RoleLedgerTotals {
 
 export interface SummarizedLedgerTotals {
 	byRole: Record<string, RoleLedgerTotals>;
+	segments?: ReturnType<typeof summarizeGovernorSegments>;
 }
 
 export interface ArchiveIndexRecord {
@@ -45,6 +51,7 @@ export interface ArchiveRunResult {
 export interface SweepRunsResult {
 	dryRun: boolean; locked: boolean;
 	cleaned: readonly string[]; archived: readonly string[]; kept: readonly string[]; skipped: readonly string[];
+	deferred: Readonly<Record<string, string>>;
 }
 
 export interface ArchiveSweepHooks {
@@ -66,6 +73,7 @@ interface RawChargeShape {
 }
 
 interface RawSummaryEnvelope {
+	implementation?: LedgerEnvelope['implementation'];
 	operations?: Record<string, { profile?: string; attribution?: { roleId?: string } }>;
 	attempts?: {
 		operationId: string;
@@ -118,14 +126,10 @@ export function summarizeLedgerTotals(envelope: unknown): SummarizedLedgerTotals
 			}
 		}
 	}
-	return { byRole };
-}
-
-function resolveLedgerSourcePath(rootDir: string, runId: string): string | null {
-	const liveLedger = path.join(rootDir, 'tools/.model-usage/runs', `${runId}.json`);
-	if (fs.existsSync(liveLedger)) return liveLedger;
-	const archivedLedger = path.join(rootDir, 'tools/.model-usage/archive', `${runId}.json`);
-	return fs.existsSync(archivedLedger) ? archivedLedger : null;
+	return {
+		byRole,
+		...(env.implementation ? { segments: summarizeGovernorSegments(env.implementation) } : {}),
+	};
 }
 
 function countFilesRecursive(dirPath: string): number {
@@ -180,6 +184,12 @@ function buildIndexRecord(
 }
 
 function finalizeLiveRunRemoval(runRecord: RecordedRun, { rootDir, gitCli }: { rootDir: string; gitCli: GitCliFn }): void {
+	const current = readRecordedRun(runRecord.runDir, runRecord.runId);
+	if (!current) throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} is not readable before cleanup`);
+	assertRunQuiescent(rootDir, current);
+	if (readRunDiscard(rootDir, runRecord.runId)?.completedAt === null) {
+		throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} has pending discard cleanup`);
+	}
 	if (hasRunWorktrees(runRecord.runDir)) {
 		const cleanup = cleanMergedRunWorktrees(runRecord.runId, { rootDir, runDir: runRecord.runDir, gitCli });
 		if (cleanup.skipped || hasRunWorktrees(runRecord.runDir)) {
@@ -189,7 +199,7 @@ function finalizeLiveRunRemoval(runRecord: RecordedRun, { rootDir, gitCli }: { r
 	fs.rmSync(runRecord.runDir, { recursive: true, force: true });
 }
 
-export function archiveRun(
+function archiveQuiescentRun(
 	runRecord: RecordedRun,
 	{
 		rootDir = REPOSITORY_ROOT,
@@ -201,14 +211,23 @@ export function archiveRun(
 		afterRenameBeforeCleanup,
 	}: ArchiveSweepHooks & { landed?: boolean | 'unknown'; targetTreeSha?: string | null } = {},
 ): Readonly<ArchiveRunResult> {
+	const current = readRecordedRun(runRecord.runDir, runRecord.runId);
+	if (!current) throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} is not readable before archive`);
+	assertRunQuiescent(rootDir, current);
+	runRecord = current;
+	const discard = readRunDiscard(rootDir, runRecord.runId);
+	if (discard?.completedAt === null || (discard && runRecord.hasWorktree)) {
+		throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} has pending discard cleanup`);
+	}
 	const archiveRootDir = archiveRoot(rootDir);
 	fs.mkdirSync(archiveRootDir, { recursive: true, mode: 0o700 });
 	const partialDir = path.join(archiveRootDir, `${runRecord.runId}.partial`);
 	const finalDir = path.join(archiveRootDir, runRecord.runId);
+	if (fs.existsSync(finalDir)) throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} already has an archive snapshot`);
 	if (fs.existsSync(partialDir)) fs.rmSync(partialDir, { recursive: true, force: true });
 
 	const needsUnlandedPatch =
-		LANDED_CHECK_STATES.has(runRecord.state) &&
+		!discard && LANDED_CHECK_STATES.has(runRecord.state) &&
 		landed === false &&
 		Boolean(runRecord.hasWorktree || runRecord.baseCommitSha || targetTreeSha);
 
@@ -224,6 +243,7 @@ export function archiveRun(
 		}
 
 		compactRunDatabase(runRecord.databasePath, path.join(partialDir, 'runtime.sqlite'), { beforeVerify });
+		if (discard) fs.writeFileSync(path.join(partialDir, 'discard.json'), JSON.stringify(discard), { mode: 0o600 });
 
 		const sourceArtifactsDir = path.join(runRecord.runDir, 'artifacts');
 		if (fs.existsSync(sourceArtifactsDir)) {
@@ -248,15 +268,15 @@ export function archiveRun(
 		}
 
 		let totals: SummarizedLedgerTotals | null = null;
-		const ledgerSourcePath = resolveLedgerSourcePath(rootDir, runRecord.runId);
+		const ledgerSourcePath = resolveGovernorLedger(rootDir, runRecord.runId);
 		if (ledgerSourcePath) {
-			totals = summarizeLedgerTotals(loadRunLedger(ledgerSourcePath));
-			fs.copyFileSync(ledgerSourcePath, path.join(partialDir, 'ledger.json'));
+			const snapshotPath = path.join(partialDir, 'ledger.json');
+			fs.copyFileSync(ledgerSourcePath, snapshotPath);
+			totals = summarizeLedgerTotals(loadRunLedger(snapshotPath, runRecord.runId));
 		}
 
 		const indexRecord = buildIndexRecord(runRecord, { now, landed, targetTreeSha, totals });
-		if (!fs.existsSync(finalDir)) fs.renameSync(partialDir, finalDir);
-		else fs.rmSync(partialDir, { recursive: true, force: true });
+		fs.renameSync(partialDir, finalDir);
 
 		appendIndexRecord(archiveRootDir, indexRecord);
 		if (typeof afterRenameBeforeCleanup === 'function') {
@@ -270,12 +290,29 @@ export function archiveRun(
 	}
 }
 
+export function archiveRun(
+	runRecord: RecordedRun,
+	options: NonNullable<Parameters<typeof archiveQuiescentRun>[1]> = {},
+): Readonly<ArchiveRunResult> {
+	return underRunMutation(options.rootDir ?? REPOSITORY_ROOT, runRecord.runId, () => archiveQuiescentRun(runRecord, options));
+}
+
 function cleanupPartialAndHalfArchived(rootDir: string, { now, gitCli }: { now: number | string; gitCli: GitCliFn }): void {
 	const archiveRootDir = archiveRoot(rootDir);
 	if (!fs.existsSync(archiveRootDir)) return;
 	for (const entry of fs.readdirSync(archiveRootDir, { withFileTypes: true })) {
 		if (entry.isDirectory() && entry.name.endsWith('.partial')) {
-			fs.rmSync(path.join(archiveRootDir, entry.name), { recursive: true, force: true });
+			const runId = entry.name.slice(0, -'.partial'.length);
+			const live = readRecordedRun(path.join(liveRunRoot(rootDir), runId), runId);
+			if (!live) continue;
+			try {
+				underRunMutation(rootDir, runId, () => {
+					assertRunQuiescent(rootDir, live);
+					if (readRunDiscard(rootDir, runId)?.completedAt !== null) {
+						fs.rmSync(path.join(archiveRootDir, entry.name), { recursive: true, force: true });
+					}
+				});
+			} catch { /* Leave evidence in place. */ }
 			continue;
 		}
 		if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -284,21 +321,26 @@ function cleanupPartialAndHalfArchived(rootDir: string, { now, gitCli }: { now: 
 		if (!fs.existsSync(liveDir)) continue;
 		const archivedRecord = readRecordedRun(path.join(archiveRootDir, runId), runId);
 		const liveRecord = readRecordedRun(liveDir, runId);
-		if (archivedRecord && liveRecord) {
-			const ledgerPath = path.join(archiveRootDir, runId, 'ledger.json');
-			let totals: SummarizedLedgerTotals | null = null;
-			if (fs.existsSync(ledgerPath)) {
-				try {
-					totals = summarizeLedgerTotals(loadRunLedger(ledgerPath));
-				} catch {
-					totals = null;
-				}
-			}
-			appendIndexRecord(
-				archiveRootDir,
-				buildIndexRecord(archivedRecord, { now, landed: false, targetTreeSha: null, totals }),
-			);
-			finalizeLiveRunRemoval(liveRecord, { rootDir, gitCli });
+		if (!archivedRecord || !liveRecord) continue;
+		try {
+			underRunMutation(rootDir, runId, () => {
+				const current = readRecordedRun(liveDir, runId);
+				if (!current) throw new SdlcError('STORE_BUSY', `Run ${runId} is not readable before finalization`);
+				assertRunQuiescent(rootDir, current);
+				if (current.runtimeRevision !== archivedRecord.runtimeRevision || current.stateHash !== archivedRecord.stateHash) return;
+				const discard = readRunDiscard(rootDir, runId);
+				if (discard?.completedAt === null || (discard && current.hasWorktree)) return;
+				if (discard) fs.writeFileSync(path.join(archiveRootDir, runId, 'discard.json'), JSON.stringify(discard), { mode: 0o600 });
+				const ledgerPath = path.join(archiveRootDir, runId, 'ledger.json');
+				const totals = fs.existsSync(ledgerPath) ? summarizeLedgerTotals(loadRunLedger(ledgerPath, runId)) : null;
+				appendIndexRecord(
+					archiveRootDir,
+					buildIndexRecord(archivedRecord, { now, landed: false, targetTreeSha: null, totals }),
+				);
+				finalizeLiveRunRemoval(current, { rootDir, gitCli });
+			});
+		} catch {
+			// Leave the live state in place when closure or the archive cannot be verified.
 		}
 	}
 }
@@ -317,6 +359,7 @@ function executeSweepBody({
 	const archived: string[] = [];
 	const kept: string[] = [];
 	const skipped: string[] = [];
+	const deferred: Record<string, string> = {};
 
 	for (const runRecord of listRecordedRuns(rootDir)) {
 		let targetTreeSha = runRecord.targetTreeSha;
@@ -339,16 +382,28 @@ function executeSweepBody({
 			landed,
 			hasWorktree: runRecord.hasWorktree,
 		});
-		if (decision.skipped) {
+		const reason = decision.action !== 'keep' ? pruneDeferReason(rootDir, runRecord) ??
+			(fs.existsSync(path.join(archiveRoot(rootDir), runRecord.runId)) ? 'archive-finalization-pending' : null) : null;
+		if (decision.skipped || reason) {
+			deferred[runRecord.runId] = reason ?? decision.reason;
 			skipped.push(runRecord.runId);
 			kept.push(runRecord.runId);
 		} else if (decision.action === 'clean-merged') {
 			if (dryRun) {
 				cleaned.push(runRecord.runId);
 			} else {
-				const cleanup = cleanMergedRunWorktrees(runRecord.runId, { rootDir, runDir: runRecord.runDir, gitCli });
-				if (cleanup.skipped) skipped.push(runRecord.runId);
-				else cleaned.push(runRecord.runId);
+				try {
+					const cleanup = underRunMutation(rootDir, runRecord.runId, () => {
+						const current = readRecordedRun(runRecord.runDir, runRecord.runId);
+						if (!current) throw new SdlcError('STORE_BUSY', `Run ${runRecord.runId} is not readable before cleanup`);
+						assertRunQuiescent(rootDir, current);
+						return cleanMergedRunWorktrees(runRecord.runId, { rootDir, runDir: runRecord.runDir, gitCli });
+					});
+					if (cleanup.skipped) skipped.push(runRecord.runId);
+					else cleaned.push(runRecord.runId);
+				} catch {
+					skipped.push(runRecord.runId);
+				}
 			}
 		} else if (decision.action === 'archive') {
 			if (dryRun) {
@@ -381,6 +436,7 @@ function executeSweepBody({
 		archived: Object.freeze(archived),
 		kept: Object.freeze(kept),
 		skipped: Object.freeze(skipped),
+		deferred: Object.freeze(deferred),
 	});
 }
 
@@ -421,6 +477,7 @@ export function sweepRuns({
 				archived: Object.freeze([]),
 				kept: Object.freeze([]),
 				skipped: Object.freeze(['sweep.lock']),
+				deferred: Object.freeze({}),
 			});
 		}
 		throw error;

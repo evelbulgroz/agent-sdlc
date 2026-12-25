@@ -5,8 +5,44 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createGenerationRecords } from './generation-records.ts';
+import { RuntimeStore } from './runtime-store.ts';
 import { createDefaultAuthorizationEnvelope, validateAuthorizationEnvelope } from '../policy/authorization.ts';
 import { makeFixture } from '../testing/test-support.mjs';
+
+test('stored route authority survives reopening and cannot be widened, removed, or added to a legacy approval', () => {
+	const fixture = makeFixture('approval-route-record', []);
+	try {
+		const { runId } = fixture;
+		fixture.runtime.initialize({ runId, goal: 'Persist a route approval' });
+		const legacy = createDefaultAuthorizationEnvelope({
+			runId, approvedSpecHash: 'a'.repeat(64), baseCommitSha: 'b'.repeat(40),
+			repositoryId: 'fixture/repo', allowedPackages: ['src'], allowedPathPrefixes: ['src'],
+		});
+		const approval = {
+			...legacy, schemaVersion: '2.0.0', implementationRouteId: 'fixture-route', implementationTransport: 'cli-segment',
+			implementationCostCeilingMicrousd: 25_000, implementationCredentialMode: 'dedicated-api-key',
+			implementationDataScope: { readablePaths: ['src/a.ts'], artifacts: [], checks: [] },
+		};
+		assert.throws(() => validateAuthorizationEnvelope(approval),
+			{ code: 'OPERATION_NOT_PERMITTED' });
+		fixture.store.saveAuthorization(approval);
+		const reopened = new RuntimeStore(fixture.store.databasePath);
+		try {
+			assert.deepEqual(reopened.getAuthorization(runId), approval);
+			reopened.saveAuthorization(approval);
+			for (const changed of [legacy, { ...approval, implementationCostCeilingMicrousd: 25_001 },
+				{ ...approval, implementationDataScope: { ...approval.implementationDataScope, readablePaths: ['src/a.ts', 'src/b.ts'] } }]) {
+				assert.throws(() => reopened.saveAuthorization(changed), { code: 'AUTHORIZATION_INVALID' });
+			}
+			assert.deepEqual(reopened.getAuthorization(runId), approval);
+		} finally { reopened.close(); }
+		const legacyRunId = `${runId}-legacy`;
+		fixture.runtime.initialize({ runId: legacyRunId, goal: 'Keep legacy route behavior' });
+		fixture.store.saveAuthorization({ ...legacy, runId: legacyRunId });
+		assert.throws(() => fixture.store.saveAuthorization({ ...approval, runId: legacyRunId }), { code: 'AUTHORIZATION_INVALID' });
+		assert.deepEqual(fixture.store.getAuthorization(legacyRunId), { ...legacy, runId: legacyRunId });
+	} finally { fixture.close(); }
+});
 
 test('workspace-bound authorization retains its frozen map and explicit target branch across storage', (t) => {
 	const fixture = makeFixture('workspace-authorization', []);

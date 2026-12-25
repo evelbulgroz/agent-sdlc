@@ -8,7 +8,8 @@ import {
 	validateEvent,
 	validateRuntimeState,
 } from '../policy/contracts.ts';
-import { SdlcError, asSdlcError } from '../policy/errors.ts';
+import { SdlcError } from '../policy/errors.ts';
+import { assertImplementationSelectionUnchanged, readImplementationSelection } from '../policy/implementation-selection.ts';
 import { type CheckpointRecords, createCheckpointRecords } from './checkpoint-records.ts';
 import { type DeliveryRecords, createDeliveryRecords } from './delivery-records.ts';
 import { type FrictionRecords, createFrictionRecords } from './friction-records.ts';
@@ -24,6 +25,7 @@ import { type ProjectionRecords, createProjectionRecords } from './projection-re
 import { type QualityRecords, createQualityRecords } from './quality-records.ts';
 import { type ReviewRecords, createReviewRecords } from './review-records.ts';
 import { type RunLedger, createRunLedger } from './run-ledger.ts';
+import { isStoreBusy, storeOpenError } from './store-errors.ts';
 import { type StoreIntegrity, createStoreIntegrity } from './store-integrity.ts';
 import { migrateRuntimeStore } from './store-migrations.ts';
 import { type TaskPlanRecords, createTaskPlanRecords } from './task-plan-records.ts';
@@ -36,13 +38,6 @@ export interface TransitionEffects {
 	recordModelOperation?: ModelOperationInput | null;
 	resolveInterruptId?: string | null;
 	cancelInterruptId?: string | null;
-}
-
-function errorMessageOf(error: unknown): string {
-	if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-		return error.message;
-	}
-	return '';
 }
 
 export class RuntimeStore {
@@ -83,7 +78,7 @@ export class RuntimeStore {
 			this.checkpoints = createCheckpointRecords(context);
 			this.delivery = createDeliveryRecords(context);
 			this.reviews = createReviewRecords(context);
-			this.generations = createGenerationRecords(context);
+			this.generations = createGenerationRecords(context, this.ledger);
 			this.taskPlans = createTaskPlanRecords(context);
 			this.interrupts = createInterruptRecords(context);
 			this.modelOps = createModelOperationRecords(context, this.ledger);
@@ -108,14 +103,7 @@ export class RuntimeStore {
 			} catch {
 				// Preserve the startup error.
 			}
-			const msg = errorMessageOf(error);
-			if (/\b(?:locked|busy)\b/i.test(msg)) {
-				throw new SdlcError('STORE_BUSY', 'Runtime database is busy', {}, { cause: error });
-			}
-			if (/malformed|not a database|disk image/i.test(msg)) {
-				throw new SdlcError('STORE_CORRUPT', 'Runtime database is corrupt', {}, { cause: error });
-			}
-			throw asSdlcError(error, 'INTERNAL_ERROR', 'Runtime database initialization failed');
+			throw storeOpenError(error);
 		}
 	}
 
@@ -138,7 +126,7 @@ export class RuntimeStore {
 			} catch {
 				// Preserve the original transaction error.
 			}
-			if (/\b(?:locked|busy)\b/i.test(errorMessageOf(error))) {
+			if (isStoreBusy(error)) {
 				throw new SdlcError('STORE_BUSY', 'Runtime database write timed out', {}, { cause: error });
 			}
 			throw error;
@@ -153,6 +141,7 @@ export class RuntimeStore {
 		if (state.runtimeRevision !== 0 || event.runtimeRevision !== 0) {
 			throw new SdlcError('INVALID_TRANSITION', 'Initial runtime revision must be zero');
 		}
+		readImplementationSelection(state, [event]);
 		this.transaction(() => {
 			this.ledger.insertRun(state);
 			this.insertEvent(event);
@@ -193,7 +182,12 @@ export class RuntimeStore {
 					actualRevision: current.runtimeRevision,
 				});
 			}
-			assertTransition(current.state, nextState.state);
+			if (nextState.repairAccountingVersion !== current.repairAccountingVersion) {
+				throw new SdlcError('INVALID_TRANSITION', 'The repair accounting contract cannot change during a run');
+			}
+			assertImplementationSelectionUnchanged(current, nextState);
+			assertTransition(current.state, nextState.state, Boolean(current.implementationSelectionHash &&
+				event.eventType === 'VERIFICATION_PREPARED' && event.payload.kind === 'pinned-preflight-handoff'));
 			const updated = this.ledger.updateRunRow(
 				nextState,
 				nextHash,

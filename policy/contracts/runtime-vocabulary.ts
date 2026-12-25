@@ -16,7 +16,7 @@ import {
 
 export { RUNTIME_SCHEMA_VERSION };
 
-export const STORE_SCHEMA_VERSION = 15;
+export const STORE_SCHEMA_VERSION = 18;
 
 export const RUNTIME_STATES = Object.freeze([
 	'INITIALIZING',
@@ -65,10 +65,9 @@ export const EVENT_TYPES = Object.freeze([
 	'SPEC_REJECTED',
 	'AUTHORIZATION_REQUESTED',
 	'RUN_AUTHORIZED',
-	'WORKTREE_PREPARED',
-	'WORKTREE_HYDRATED',
-	'TOOL_EXECUTION_REQUESTED',
-	'TOOL_EXECUTION_COMPLETED',
+	'WORKTREE_PREPARED', 'WORKTREE_HYDRATED',
+	'PINNED_WORKSPACE_PREPARED', 'PINNED_WORKSPACE_READY',
+	'TOOL_EXECUTION_REQUESTED', 'TOOL_EXECUTION_COMPLETED',
 	'IMPLEMENTATION_COMPLETED',
 	'SLICE_CHECKPOINT_CREATED',
 	'QUALITY_CORRECTION_COMPLETED',
@@ -91,8 +90,8 @@ export const EVENT_TYPES = Object.freeze([
 	'CRITIC_REVIEW_COMPLETED',
 	'CRITIC_REVIEW_FAILED',
 	'SPEC_CRITIC_COMPLETED',
-	'PLAN_CRITIC_COMPLETED',
-	'PLAN_FROZEN',
+	'PLAN_CRITIC_COMPLETED', 'PLAN_FROZEN',
+	'IMPLEMENTATION_REGISTRATION_INTENDED', 'IMPLEMENTATION_REGISTRATION_COMPLETED',
 	'QA_CRITIC_COMPLETED',
 	'TASK_PLAN_GENERATED',
 	'POLICY_GATE_EVALUATED',
@@ -118,7 +117,6 @@ export const EVENT_TYPES = Object.freeze([
 
 export const RuntimeStateNameSchema = z.enum(RUNTIME_STATES);
 export type RuntimeStateName = z.infer<typeof RuntimeStateNameSchema>;
-
 export const EventTypeSchema = z.enum(EVENT_TYPES);
 export type EventType = z.infer<typeof EventTypeSchema>;
 
@@ -131,7 +129,6 @@ export const RuntimeLastErrorSchema = z
 	})
 	.passthrough();
 export type RuntimeLastError = z.infer<typeof RuntimeLastErrorSchema>;
-
 export const RuntimeStateSchema = z.object({
 	schemaVersion: z.literal(RUNTIME_SCHEMA_VERSION),
 	runId: z.string(),
@@ -161,6 +158,8 @@ export const RuntimeStateSchema = z.object({
 	activeGeneration: z.number().int().min(0).nullable().optional(),
 	worktreePath: z.string().nullable().optional(),
 	semanticRepairsCount: z.number().int().min(0).optional(),
+	repairAccountingVersion: z.literal('1.0.0').optional(),
+	implementationSelectionHash: z.string().regex(HASH_PATTERN).optional(),
 	approvedPlanPolicyHash: z.string().nullable().optional(),
 	preparationSelectionHash: z.string().nullable().optional(),
 	preflightBindingArtifact: z.string().nullable().optional(),
@@ -176,7 +175,7 @@ export const RuntimeStateSchema = z.object({
 	...RuntimeQualityFieldsSchema.shape,
 	createdAt: z.string(),
 	updatedAt: z.string(),
-});
+}).refine(state => !state.implementationSelectionHash || !!(state.taskManifestHash && state.taskManifestArtifact && state.repairAccountingVersion));
 export type RuntimeState = z.infer<typeof RuntimeStateSchema>;
 
 export const RuntimeEventSchema = z.object({
@@ -222,9 +221,8 @@ export function validateRuntimeState(input: unknown): Readonly<RuntimeState> {
 		'interviewRound',
 		'activeGeneration',
 		'worktreePath',
-		'semanticRepairsCount',
-		'approvedPlanPolicyHash',
-		'preparationSelectionHash',
+		'semanticRepairsCount', 'repairAccountingVersion', 'implementationSelectionHash',
+		'approvedPlanPolicyHash', 'preparationSelectionHash',
 		'preflightBindingArtifact',
 		'targetTreeSha',
 		'authorVendor',
@@ -319,16 +317,18 @@ export function validateRuntimeState(input: unknown): Readonly<RuntimeState> {
 			failContract('worktreePath must be a non-empty string');
 		}
 	}
-	if (normalized.semanticRepairsCount !== undefined) {
-		if (!Number.isSafeInteger(normalized.semanticRepairsCount) || (normalized.semanticRepairsCount as number) < 0) {
-			failContract('semanticRepairsCount must be a non-negative integer');
-		}
+	if (normalized.semanticRepairsCount !== undefined &&
+		(!Number.isSafeInteger(normalized.semanticRepairsCount) || (normalized.semanticRepairsCount as number) < 0)) {
+		failContract('semanticRepairsCount must be a non-negative integer');
 	}
-	for (const key of ['approvedPlanPolicyHash', 'preparationSelectionHash'] as const) {
+	if (Object.hasOwn(normalized, 'repairAccountingVersion') && normalized.repairAccountingVersion !== '1.0.0')
+		failContract('Unsupported repair accounting version');
+	if (Object.hasOwn(normalized, 'implementationSelectionHash') &&
+		(typeof normalized.implementationSelectionHash !== 'string' || !HASH_PATTERN.test(normalized.implementationSelectionHash) ||
+			normalized.repairAccountingVersion !== '1.0.0' || !normalized.taskManifestHash || !normalized.taskManifestArtifact))
+		failContract('Implementation selection requires a digest, bound task manifest, and versioned repair accounting');
+	for (const key of ['approvedPlanPolicyHash', 'preparationSelectionHash', 'preflightBindingArtifact'] as const) {
 		if (normalized[key] !== undefined) contractOptionalHash(normalized[key], key);
-	}
-	if (normalized.preflightBindingArtifact !== undefined) {
-		contractOptionalHash(normalized.preflightBindingArtifact, 'preflightBindingArtifact');
 	}
 	if (normalized.targetTreeSha !== undefined && normalized.targetTreeSha !== null) {
 		if (typeof normalized.targetTreeSha !== 'string' || !GIT_SHA.test(normalized.targetTreeSha)) {

@@ -5,7 +5,7 @@ import { deletedPathsBetween, requireDeletionProof } from '../execution/referenc
 import { eligibleParentTasks, materializeClosureTree } from '../execution/eligible-closure.ts';
 import type { ExecutableTask } from '../execution/task-executor.ts';
 import type { QualityAnswer, TaskRevision } from '../policy/contracts/quality-schema.ts';
-import { type RuntimeState } from '../policy/contracts.ts';
+import { sha256, type RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { liveRunRoot } from '../persistence/run-paths.ts';
 import { createSyntheticCommit } from './worktrees.ts';
@@ -18,6 +18,7 @@ import { rebuildQualityCorrectionClosures } from './quality-correction-closures.
 import { qualityParentRevisionHash } from './quality-checkpoints.ts';
 import { blockFailedCorrection, correctionNeedsAdjudication, pendingCorrectionAdjudication } from './quality-correction-failure.ts';
 import { projectPreflightRepairTaskDelta } from '../execution/preflight-repair-reconcile.ts';
+import { projectedSemanticRepairs, semanticAttemptAdmission } from './semantic-repair-accounting.ts';
 
 export async function runApprovedQualityCorrection({
 	runtime, snapshot, answer, correctionId,
@@ -175,6 +176,15 @@ export async function runApprovedQualityCorrection({
 				const executor = new MinimalExecutor({ governor: runtime.governor, runtimeStore: runtime.runtimeStore,
 					artifactStore: runtime.artifactStore, roleRegistry: runtime.registry, execCli: runtime.execCli });
 				const result = await executor.execute({
+					routeEntry: 'quality-correction',
+					sourceAttemptId: snapshot.repairAccountingVersion
+						? attempt => `quality:${sha256([correctionId, taskId, executionRevision, attempt])}` : undefined,
+					admitSourceAttempt: snapshot.repairAccountingVersion ? attemptId => {
+						const input = captureTaskDelta({ task, worktreeDir, rootDir: runtime.rootDir,
+							gitCli: runtime.gitCli, rawPatchHash: true });
+						semanticAttemptAdmission(runtime, snapshot, { taskId, inputTree: input.targetTreeSha,
+							attemptId, approvalDigest: sha256(answer) });
+					} : undefined,
 					runId: snapshot.runId, taskId, worktreeDir,
 					specSummary: `Explicitly approved correction: ${answer.rationale}`,
 					acceptanceCriteria: [answer.rationale], agentsMd: '',
@@ -290,6 +300,7 @@ function correctionCompleted(runtime: WorkflowRuntimeLike, snapshot: Readonly<Ru
 			to: 'EXECUTING_IMPLEMENTATION', eventType: 'QUALITY_CORRECTION_COMPLETED',
 			causalId: `correction-completed-${correctionId}`,
 			updates: { pendingInterruptId: null, blockedReason: null, lastError: null,
+				...(snapshot.repairAccountingVersion ? { semanticRepairsCount: projectedSemanticRepairs(runtime.runtimeStore, snapshot) } : {}),
 				...(repairedCandidate ? { targetTreeSha: repairedCandidate,
 					integrationWorktreePath: path.join(liveRunRoot(runtime.rootDir), snapshot.runId,
 						'worktrees/preflight-quality-final') } : {}) },

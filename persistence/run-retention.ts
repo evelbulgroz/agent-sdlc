@@ -38,6 +38,8 @@ export interface RecordedRun {
 	runDir: string;
 	databasePath: string;
 	state: string;
+	runtimeRevision: number;
+	stateHash: string;
 	createdAt: string;
 	updatedAt: string;
 	approvedSpecHash: string | null;
@@ -161,12 +163,14 @@ export function readRecordedRun(runDir: string, runId: string): Readonly<Recorde
 		const row = safeGet<{
 			run_id: string;
 			state: string;
+			runtime_revision: number;
+			state_hash: string;
 			state_json: string;
 			created_at: string;
 			updated_at: string;
 		}>(
 			db,
-			'SELECT run_id, state, state_json, created_at, updated_at FROM runs WHERE run_id = ?',
+			'SELECT run_id, state, runtime_revision, state_hash, state_json, created_at, updated_at FROM runs WHERE run_id = ?',
 			runId,
 		);
 		if (!row) return null;
@@ -261,6 +265,8 @@ export function readRecordedRun(runDir: string, runId: string): Readonly<Recorde
 			runDir,
 			databasePath,
 			state: row.state,
+			runtimeRevision: row.runtime_revision,
+			stateHash: row.state_hash,
 			createdAt: row.created_at,
 			updatedAt: row.updated_at,
 			approvedSpecHash,

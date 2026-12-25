@@ -8,7 +8,7 @@ import {
 } from '../../cli/hitl.ts';
 import { loadHostProfileOrFallback } from '../../host/host-profile.ts';
 import { freezePreparationSelection } from '../../host/verification-preparation.ts';
-import { assertTaskPlanHash, hashTaskPlanProjection, type RuntimeState, type TaskManifest, validateTaskManifest } from '../../policy/contracts.ts';
+import { assertTaskPlanHash, hashTaskPlanProjection, type RuntimeState } from '../../policy/contracts.ts';
 import { SdlcError } from '../../policy/errors.ts';
 import { evaluatePolicyGate } from '../../policy/policy-gate.ts';
 import { retirementBlockersForStoredPlan } from '../../policy/retirement-paths.ts';
@@ -22,9 +22,13 @@ import {
 	type WorkflowRuntimeLike,
 	blockForGovernorError,
 	deferUnavailableCritic,
-	getAndValidateAuthorization,
+	readAuthorizationBaseCommit,
 } from '../node-helpers.ts';
-import { taskManifestHash } from '../specification.ts';
+import { readBoundTaskManifest } from '../bound-task-manifest.ts';
+import { getPlanningAuthorization, readPinnedAuthorizationCard } from '../pinned-authorization.ts';
+import { prefreezeDispatchEvidence } from '../prefreeze-route-authority.ts';
+
+export { readBoundTaskManifest };
 
 function assertFreezePacking(
 	runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>,
@@ -41,47 +45,13 @@ function assertFreezePacking(
 	});
 }
 
-export function readBoundTaskManifest(
-	runtime: WorkflowRuntimeLike,
-	snapshot: Readonly<RuntimeState>,
-): Readonly<TaskManifest> | null {
-	if (!snapshot.taskManifestArtifact) return null;
-	let manifest: Record<string, unknown>;
-	try {
-		manifest = runtime.artifactStore.readJson(snapshot.taskManifestArtifact);
-	} catch (error: unknown) {
-		const errRec = error && typeof error === 'object' ? (error as { code?: unknown }) : null;
-		if (errRec?.code === 'ARTIFACT_CORRUPT') {
-			throw new SdlcError(
-				'INVALID_CONTRACT',
-				'Persisted task manifest bytes do not match the approved manifest artifact',
-				{ taskManifestHash: snapshot.taskManifestHash },
-				{ cause: error },
-			);
-		}
-		throw error;
-	}
-	const actualHash = taskManifestHash(manifest);
-	if (actualHash !== snapshot.taskManifestHash) {
-		throw new SdlcError(
-			'INVALID_CONTRACT',
-			'Persisted task manifest does not match the approved task manifest hash',
-			{
-				expectedTaskManifestHash: snapshot.taskManifestHash,
-				actualTaskManifestHash: actualHash,
-			},
-		);
-	}
-	return validateTaskManifest(manifest);
-}
-
 export function createPlanTasksNode(runtime: WorkflowRuntimeLike) {
 	return async ({
 		snapshot,
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
-		const auth = getAndValidateAuthorization(runtime, snapshot);
+		const auth = getPlanningAuthorization(runtime, snapshot);
 		const draft = runtime.artifactStore.readJson(snapshot.draftArtifact);
 		const taskManifest = readBoundTaskManifest(runtime, snapshot);
 		const persistedPlan =
@@ -141,7 +111,7 @@ export function createEvaluatePolicyGateNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
-		const auth = getAndValidateAuthorization(runtime, snapshot);
+		const auth = getPlanningAuthorization(runtime, snapshot);
 		const plan = runtime.runtimeStore.getTaskPlan(snapshot.runId);
 		if (!plan) {
 			throw new SdlcError('TASK_PLAN_INVALID', `Task plan not found for run ${snapshot.runId}`);
@@ -201,6 +171,7 @@ export function createExecutePlanCriticNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (snapshot.implementationSelectionHash) getPlanningAuthorization(runtime, snapshot);
 		let current = snapshot;
 		const plan = runtime.runtimeStore.getTaskPlan(current.runId);
 		if (!plan) {
@@ -227,7 +198,8 @@ export function createExecutePlanCriticNode(runtime: WorkflowRuntimeLike) {
 						artifactHash: current.taskPlanHash,
 						attemptKey: planAttemptKey(current.approvedPlanPolicyHash ?? plan.planPolicyHash),
 					}
-				: await runPlanCritic({ runtime, snapshot: current, plan });
+				: await runPlanCritic({ runtime, snapshot: current, plan,
+					beforeDispatch: prefreezeDispatchEvidence(runtime.runtimeStore, current, 'plan-critic') });
 		} catch (error: unknown) {
 			const deferred = deferUnavailableCritic(runtime, current, 'plan', error);
 			if (!deferred) {
@@ -370,21 +342,13 @@ export function createApplyPlanCriticNode(runtime: WorkflowRuntimeLike) {
 			return { snapshot: next, humanResponse: null };
 		}
 		if (action === 'reauthorize') {
-			let baseCommitSha: string;
-			try {
-				const raw = runtime.gitCli('git', ['rev-parse', 'HEAD'], {
-					encoding: 'utf8',
-					stdio: ['ignore', 'pipe', 'pipe'],
-				});
-				baseCommitSha = (typeof raw === 'string' ? raw : raw.toString('utf8')).trim();
-			} catch {
-				baseCommitSha = '0000000000000000000000000000000000000000';
-			}
+			const baseCommitSha = readAuthorizationBaseCommit(runtime);
 			const authRequest = createAuthorizationInterrupt({
 				runId: snapshot.runId,
 				runtimeRevision: snapshot.runtimeRevision + 1,
 				approvedSpecHash: snapshot.approvedSpecHash ?? '',
 				baseCommitSha,
+				implementationRoute: readPinnedAuthorizationCard(runtime, snapshot, baseCommitSha),
 			});
 			const requestArtifact = runtime.artifactStore.writeJson(
 				'authorization-interrupt',
@@ -418,6 +382,7 @@ export function createApplyPlanCriticNode(runtime: WorkflowRuntimeLike) {
 			});
 			return { snapshot: next, humanResponse: null };
 		}
+		if (snapshot.implementationSelectionHash) getPlanningAuthorization(runtime, snapshot);
 		const plan = runtime.runtimeStore.getTaskPlan(snapshot.runId);
 		if (!plan) throw new SdlcError('TASK_PLAN_INVALID', `Task plan not found for run ${snapshot.runId}`);
 		assertTaskPlanHash(plan, snapshot.taskPlanHash);

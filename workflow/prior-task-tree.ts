@@ -58,6 +58,9 @@ export function omitCompletedAuthoredPaths(
 	const tasks = manifest.tasks.map((task) => {
 		const outside = (entry: string) => !completedPaths.some((completed) => covers(completed, entry));
 		const authoredPaths = task.authoredPaths.filter(outside);
+		if (task.implementation && authoredPaths.length !== task.authoredPaths.length) {
+			throw new SdlcError('INVALID_INPUT', `Prior-run overlay would change the declared edits for '${task.taskId}'`);
+		}
 		if (authoredPaths.length === 0) {
 			throw new SdlcError('INVALID_INPUT', `Replacement task '${task.taskId}' has no authored paths outside the completed task`);
 		}

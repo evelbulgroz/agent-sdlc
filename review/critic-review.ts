@@ -55,6 +55,8 @@ export interface ExecuteCriticReviewInput {
 	requestedLimits?: { maxPromptTokens?: number; [key: string]: unknown }; artifactHash?: string | null; attemptKey?: string | null;
 	groundingRootDir?: string | null;
 	requireUntruncatedInput?: boolean;
+	requireAffirmativeVerdict?: boolean;
+	beforeDispatch?: (operationId: string, profile: string) => void;
 }
 
 export interface CriticReviewExecutionResult {
@@ -352,6 +354,7 @@ export class CriticReviewAdapter {
 		let result: CriticGovernorResult;
 		try {
 			if (!this.governor) throw new Error('Governor is not configured');
+			input.beforeDispatch?.(operationId, request.profile);
 			result = await this.governor.execute(request);
 		} catch (error: unknown) {
 			const errObj = error && typeof error === 'object' ? (error as { code?: unknown; message?: unknown; metadata?: unknown }) : {};
@@ -407,7 +410,8 @@ export class CriticReviewAdapter {
 			coverageMatrix = processed.coverageMatrix;
 		}
 
-		const hasP1 = findings.some((f) => f.severity === 'P1');
+		const hasP1 = findings.some((f) => f.severity === 'P1') || (input.requireAffirmativeVerdict === true &&
+			(output.status !== 'PASS' || typedFindings.some(f => f.severity === 'P1')));
 		const status: 'PASS' | 'FAIL' = hasP1 ? 'FAIL' : 'PASS';
 		const operationIdResult = result.operationId ?? operationId;
 		const usageRecordIds = Object.freeze([...(result.usageRecordIds ?? [])]);

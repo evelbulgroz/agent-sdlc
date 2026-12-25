@@ -13,8 +13,12 @@ import {
 	validateQuestionBatch,
 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
+import type { SelectedAuthorizationState } from '../policy/pinned-authorization.ts';
 import { applyAnswers, applyPatch } from '../workflow/specification.ts';
+import { validatePinnedAuthorizationAction } from './authorization-interrupt.ts';
 import { validateQualityResponse } from './quality-answer.ts';
+
+export { createAuthorizationInterrupt } from './authorization-interrupt.ts';
 
 export interface InterruptEnvelope<TPayload extends Record<string, unknown>> {
 	readonly interruptId: string;
@@ -74,56 +78,6 @@ export function createApprovalInterrupt({
 	return Object.freeze({
 		interruptId, stateHash,
 		payload: Object.freeze({ ...payload, expectedResponse: { ...payload.expectedResponse, interruptId } }),
-	});
-}
-
-export function createAuthorizationInterrupt({
-	runId,
-	runtimeRevision,
-	approvedSpecHash,
-	baseCommitSha,
-	candidateEnvelope,
-}: {
-	runId: string;
-	runtimeRevision: number;
-	approvedSpecHash: string | null | undefined;
-	baseCommitSha: string;
-	candidateEnvelope?: unknown;
-}) {
-	const stateHash = sha256({
-		runId,
-		runtimeRevision,
-		approvedSpecHash,
-		baseCommitSha,
-		kind: 'authorization',
-	});
-	const payload = Object.freeze({
-		schemaVersion: RUNTIME_SCHEMA_VERSION,
-		kind: 'authorization' as const,
-		stateHash,
-		approvedSpecHash,
-		baseCommitSha,
-		candidateEnvelope,
-		expectedResponse: {
-			schemaVersion: RUNTIME_SCHEMA_VERSION,
-			interruptId: '<pending-interrupt-id>',
-			stateHash,
-			envelope: candidateEnvelope,
-		},
-	});
-	const interruptId = sha256({
-		runId,
-		kind: 'authorization',
-		runtimeRevision,
-		payload,
-	}).slice(0, 48);
-	return Object.freeze({
-		interruptId,
-		stateHash,
-		payload: Object.freeze({
-			...payload,
-			expectedResponse: { ...payload.expectedResponse, interruptId },
-		}),
 	});
 }
 
@@ -338,14 +292,16 @@ export function validatePendingResponse({
 	draft,
 	artifacts,
 	rootDir,
+	now = new Date(),
 }: {
-	state: { taskPlanHash?: string | null; draftHash?: string | null; qualityCheckpointBindingHash?: string | null };
+	state: Partial<SelectedAuthorizationState> & { taskPlanHash?: string | null; draftHash?: string | null; qualityCheckpointBindingHash?: string | null };
 	interrupt: InterruptRef;
 	request: Record<string, unknown>;
 	response: unknown;
 	draft?: unknown;
 	artifacts?: { readJson(hash: string): Record<string, unknown>; read?(hash: string): string };
 	rootDir?: string;
+	now?: Date;
 }): Readonly<{
 	response: Record<string, unknown>;
 	revisedDraft: Readonly<SpecDraft> | null;
@@ -367,6 +323,10 @@ export function validatePendingResponse({
 		return Object.freeze({ response: answer, revisedDraft });
 	}
 	if (interrupt.kind === 'authorization') {
+		if (state.implementationSelectionHash) {
+			assertCurrentResponse(response, interrupt);
+			return validatePinnedAuthorizationAction(response, request, state, rootDir, now);
+		}
 		const validatedAuth = validateAuthorizationAction(response, interrupt, {
 			baseCommitSha:
 				typeof request.baseCommitSha === 'string' ? request.baseCommitSha : undefined,

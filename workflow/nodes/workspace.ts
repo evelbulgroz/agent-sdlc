@@ -5,6 +5,9 @@ import { SdlcError } from '../../policy/errors.ts';
 import { createLocalBranch } from '../git-manager.ts';
 import { hydrateWorktree } from '../hydration.ts';
 import { checkpointHydrationBinding } from '../checkpoint-hydration.ts';
+import { guardWorkspaceRoute } from '../frozen-route-workspace.ts';
+import { assertUnpinnedWorkspace } from '../frozen-route-registration.ts';
+import { preparePinnedCodexWorkspace, readyPinnedCodexWorkspace } from '../pinned-codex-workflow.ts';
 import {
 	type GraphStateValues,
 	type WorkflowRuntimeLike,
@@ -22,6 +25,11 @@ export function createPrepareWorkspaceNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		const pinnedPreparation = guardWorkspaceRoute(runtime, snapshot, runtime.frozenRouteWorkspace);
+		if (pinnedPreparation) {
+			const ref = await pinnedPreparation;
+			return { snapshot: preparePinnedCodexWorkspace(runtime, snapshot, ref.digest) };
+		}
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		if (!auth.allowedOperations?.createDetachedWorktree) {
 			throw new SdlcError(
@@ -112,6 +120,10 @@ export function createHydrateWorkspaceNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (snapshot.implementationSelectionHash && runtime.frozenRouteWorkspace?.codexCandidateQualification) {
+			return { snapshot: readyPinnedCodexWorkspace(runtime, snapshot) };
+		}
+		assertUnpinnedWorkspace(runtime.runtimeStore, snapshot);
 		const auth = getAndValidateAuthorization(runtime, snapshot);
 		const worktreePath = snapshot.worktreePath;
 		if (!worktreePath) {

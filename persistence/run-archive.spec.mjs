@@ -6,9 +6,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { withLockSync } from '@evelbulgroz/model-usage-govenor/atomic-file-state';
+import { loadRunLedger } from '@evelbulgroz/model-usage-govenor/ledger';
+import { RepositoryModelGovernor } from '../adapters/model-governor.ts';
 import { createDetachedWorktree } from '../workflow/worktrees.ts';
 import { applyBaselineSchema } from './migrations/baseline-schema.ts';
-import { sweepRuns } from './run-archive.ts';
+import { buildAttempt, withSegmentFixture } from '../testing/governor-segment-fixture.mjs';
+import { summarizeLedgerTotals, sweepRuns } from './run-archive.ts';
 import { archiveRoot, liveRunRoot } from './run-paths.ts';
 
 const FIXED_NOW = '2026-11-10T00:00:00Z';
@@ -122,24 +125,6 @@ function createRunFixture(
 	return runDir;
 }
 
-function buildAttempt({ id, attId, resId, opId, profile, prompt, completion, cost, usageSource, tokenDetails }) {
-	const charge = {
-		promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion,
-		physicalCalls: 1, costMicrousd: cost, premiumRequestUnits: 1,
-	};
-	return {
-		id, usageRecordId: `usage-${attId}`, reservationId: resId, attemptId: attId, operationId: opId,
-		routeId: 'openai-gpt-5', provider: 'openai', model: 'gpt-5', canonicalVendor: 'openai',
-		routeClass: 'standard', consumer: 'agent-sdlc', profile, retryIndex: 0, failoverIndex: 0,
-		startedAt: '2026-11-02T00:00:00.000Z', completedAt: '2026-11-02T00:00:01.000Z', durationMs: 100,
-		outcome: 'succeeded', reservationCharge: charge, estimator: { name: 'char-div-4', version: '1.0.0' },
-		executionProvenFalse: false, charge, usageSource, pricingVersion: '1.0.0',
-		runLimitSnapshot: { maxTotalTokens: 100000, maxPhysicalCalls: 50, maxCostMicrousd: 500000, maxPremiumRequestUnits: 50 },
-		remainingRunBudget: { totalTokens: 99000, physicalCalls: 47, costMicrousd: 498500, premiumRequestUnits: 47 },
-		...(tokenDetails ? { tokenDetails } : {}),
-	};
-}
-
 function buildValidLedgerEnvelope(runId) {
 	const inputHash = 'a'.repeat(64);
 	const route = { routeId: 'openai-gpt-5', provider: 'openai', model: 'gpt-5', canonicalVendor: 'openai' };
@@ -163,6 +148,38 @@ function buildValidLedgerEnvelope(runId) {
 		],
 	};
 }
+
+test('preserves mixed API and CLI accounting through archive index recovery and critic lookup', t => {
+	const { rootDir } = initRepo();
+	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+	const runId = '2026-11-02-mixed-archive';
+	const api = buildValidLedgerEnvelope(runId);
+	const ledger = withSegmentFixture(api, {
+		settled: { usage: { kind: 'complete', estimateMicrousd: 45, inputTokens: 25, outputTokens: 2 }, closed: true, dispatched: true },
+		hold: { usage: { kind: 'missing' }, closed: true, dispatched: true },
+	});
+	const runDir = createRunFixture(rootDir, { runId, state: 'FAILED', ledgerEnvelope: ledger });
+	const stateRoot = path.join(rootDir, 'tools/.model-usage');
+	const governor = new RepositoryModelGovernor({ executeOptions: { stateRoot } });
+	const totals = summarizeLedgerTotals(governor.getRunUsageLedger(runId));
+	assert.deepEqual(governor.getRunOperations(runId), api.operations);
+	assert.deepEqual(totals.byRole, summarizeLedgerTotals(loadRunLedger(api, runId)).byRole);
+	assert.equal(totals.segments.financialHoldMicrousd, 100);
+	assert.equal(totals.segments.settledEstimateMicrousd, 45);
+	assert.equal(totals.segments.physicalCalls, null);
+
+	const archive = archiveRoot(rootDir);
+	const index = path.join(archive, 'index.jsonl');
+	sweepRuns({ rootDir, now: FIXED_NOW, afterRenameBeforeCleanup() { throw new Error('simulated interruption'); } });
+	assert.equal(fs.existsSync(runDir), true);
+	assert.deepEqual(JSON.parse(fs.readFileSync(index, 'utf8')).totals, totals);
+	assert.deepEqual(summarizeLedgerTotals(loadRunLedger(path.join(archive, runId, 'ledger.json'), runId)), totals);
+	fs.unlinkSync(index);
+	sweepRuns({ rootDir, now: FIXED_NOW });
+	assert.equal(fs.existsSync(runDir), false);
+	assert.deepEqual(JSON.parse(fs.readFileSync(index, 'utf8')).totals, totals);
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateRoot, 'runs', `${runId}.json`), 'utf8')), ledger);
+});
 
 // @ac AC-04
 test('AC-04: archiveRun compacts database, copies artifacts and ledger, writes unlanded.patch, and appends index.jsonl', async (t) => {

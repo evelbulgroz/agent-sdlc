@@ -226,6 +226,7 @@ function planManifestTasks({
 			sliceId: task.sliceId,
 			targetPackage: task.targetPackage,
 			authoredPaths: task.authoredPaths,
+			...(task.implementation ? { implementation: task.implementation } : {}),
 			...(task.removedPaths && task.removedPaths.length > 0
 				? { removedPaths: task.removedPaths }
 				: {}),

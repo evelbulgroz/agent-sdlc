@@ -19,9 +19,12 @@ import { stateDirRelative } from '../persistence/run-paths.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { HostInvocationRecord, ResponseQuestionSlot, ResponseSlot } from '../policy/contracts.ts';
+import { resolveImplementationRouteCapability } from '../host/implementation-route-capability.ts';
+import { sha256, type HostInvocationRecord, type ResponseQuestionSlot, type ResponseSlot } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
-import { parseSpecification } from '../workflow/specification.ts';
+import { parseSpecification, parseTaskManifest } from '../workflow/specification.ts';
+import { pinnedStartInputs } from './pinned-start.ts';
+import { fillPinnedAuthorizationResponse } from './authorization-interrupt.ts';
 import { mergeCorrectionReply } from './correction-reply.ts';
 import { mergeQualityReply } from './quality-reply.ts';
 import { mergePreflightRepairReply } from './preflight-repair-reply.ts';
@@ -162,10 +165,11 @@ function readJsonFile(filename: string, maxBytes: number, label: string): Record
 function computeBriefHash(draft: {
 	owningContext?: string | null;
 	acceptanceCriteria?: readonly string[];
-}): string {
+}, pinnedInputDigest?: string): string {
 	const canonical = JSON.stringify({
 		owningContext: draft.owningContext ?? null,
 		acceptanceCriteria: draft.acceptanceCriteria ?? [],
+		...(pinnedInputDigest ? { implementationCapabilityHash: pinnedInputDigest } : {}),
 	});
 	return crypto.createHash('sha256').update(canonical).digest('hex');
 }
@@ -179,16 +183,19 @@ function computeBriefHash(draft: {
  */
 export async function shellStart({
 	goalFile, taskPlanFile = null, obligationsFile = null, slug = null, responseFile = null,
-	executor = null, skipCanary = false, priorRun = null, priorTask = null,
-	rootDir, streams, runCliFn, engineOptions = {},
+	executor = null, implementationRouteId = null, skipCanary = false, priorRun = null, priorTask = null,
+	rootDir, streams, runCliFn, engineOptions = {}, allowPinnedStart = false,
 }: {
 	goalFile?: string | null; taskPlanFile?: string | null; obligationsFile?: string | null;
 	slug?: string | null; responseFile?: string | null; executor?: string | null; skipCanary?: boolean;
+	implementationRouteId?: string | null;
+	allowPinnedStart?: boolean;
 	priorRun?: string | null; priorTask?: string | null;
 	rootDir: string; streams?: CliStreams; runCliFn?: RunCliFn; engineOptions?: Record<string, unknown>;
 }): Promise<Record<string, unknown>> {
 	const engineCaller = requireRunCliFn(runCliFn);
 	priorTaskFlags(priorRun, priorTask);
+	const route = implementationRouteId === null ? null : resolveImplementationRouteCapability(rootDir, implementationRouteId);
 	if (!goalFile || typeof goalFile !== 'string') {
 		throw new SdlcError('INVALID_INPUT', 'shell start requires --goal-file');
 	}
@@ -208,15 +215,24 @@ export async function shellStart({
 
 	const goalText = readBoundedFile(absoluteGoalFile, MAX_GOAL_FILE_BYTES, 'goal file');
 	const draft = parseSpecification(goalText);
-	const briefHash = computeBriefHash(draft);
+	const pinned = route && allowPinnedStart ? pinnedStartInputs(route, goalText,
+		taskPlanFile ? parseTaskManifest(readBoundedFile(path.resolve(rootDir, taskPlanFile), MAX_GOAL_FILE_BYTES, 'task plan file')) : null) : null;
+	const briefHash = computeBriefHash(draft, pinned ? sha256(pinned) : route ? sha256(route) : undefined);
 
 	if (!responseFile) {
+		const implementationRoute = route ? {
+			routeId: route.routeId, transport: route.transport, profile: route.profile,
+			maxCostCeilingMicrousd: route.maxCostCeilingMicrousd, dataScope: route.dataScope,
+		} : null;
 		return {
 			ready: true,
 			owningContext: draft.owningContext,
 			acceptanceCriteria: draft.acceptanceCriteria,
 			briefHash,
-			continuation: { action: 'answer', reason: 'BRIEF_CONFIRMATION_REQUIRED' },
+			...(implementationRoute ? { implementationRoute } : {}),
+			continuation: implementationRoute && !pinned
+				? { action: 'stop', reason: 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED' }
+				: { action: 'answer', reason: 'BRIEF_CONFIRMATION_REQUIRED' },
 		};
 	}
 
@@ -239,12 +255,14 @@ export async function shellStart({
 	if (taskPlanFile) startArgs.push('--task-plan-file', taskPlanFile);
 	if (obligationsFile) startArgs.push('--obligations-file', obligationsFile);
 	if (typeof executor === 'string' && executor.length > 0) startArgs.push('--executor', executor);
+	if (route) startArgs.push('--implementation-route', route.routeId);
 	if (skipCanary) startArgs.push('--skip-canary');
 	if (priorRun && priorTask) {
 		startArgs.push('--prior-run', priorRun, '--prior-task', priorTask);
 	}
 	startArgs.push('--json');
-	return invokeEngine(engineCaller, startArgs, { rootDir, streams, engineOptions });
+	return invokeEngine(engineCaller, startArgs, { rootDir, streams,
+		engineOptions: pinned ? { ...engineOptions, confirmedPinnedStart: pinned } : engineOptions });
 }
 
 /** `shell status`: read-only projection of the latest continuation card. */
@@ -299,7 +317,7 @@ function fillQuestionSlots(
 
 function fillActionSlot(
 	responseDocument: Record<string, unknown>,
-	responseSlots: Exclude<ResponseSlot, readonly ResponseQuestionSlot[]>,
+	responseSlots: Extract<ResponseSlot, { field: 'action' }>,
 	payload: Record<string, unknown>,
 ): Record<string, unknown> {
 	const choices = Array.isArray(responseSlots.choices) ? responseSlots.choices : [];
@@ -339,7 +357,9 @@ function fillResponseDocument(
 	}
 	return isQuestionSlotArray(card.responseSlots)
 		? fillQuestionSlots(card.responseDocument, card.responseSlots, payload)
-		: fillActionSlot(card.responseDocument, card.responseSlots, payload);
+		: card.responseSlots.field === 'envelope'
+			? fillPinnedAuthorizationResponse(card.responseDocument, payload)
+			: fillActionSlot(card.responseDocument, card.responseSlots, payload);
 }
 
 function writeTempResponseFile(

@@ -26,8 +26,10 @@ import { commandBindingHash } from '../host/command-evidence.ts';
 import { createLocalEvidenceSpawn } from '../cli/local-evidence-spawn.ts';
 
 export function taskQualityFixture(
-	t: TestContext, { withConsumer = false, overlappingConsumer = false, recordedReport = false }: {
-		withConsumer?: boolean; overlappingConsumer?: boolean; recordedReport?: boolean;
+	t: TestContext, { withConsumer = false, overlappingConsumer = false, recordedReport = false, versionedRepairs = false,
+		prepareBase }: {
+		withConsumer?: boolean; overlappingConsumer?: boolean; recordedReport?: boolean; versionedRepairs?: boolean;
+		prepareBase?: (rootDir: string) => void;
 	} = {},
 ) {
 	const fixtureParent = path.resolve('tools/.agent-sdlc/test-fixtures');
@@ -51,6 +53,7 @@ export function taskQualityFixture(
 	fs.mkdirSync(path.join(rootDir, 'src'));
 	fs.writeFileSync(path.join(rootDir, 'src/a.ts'), 'export const value = 1;\n');
 	if (recordedReport) fs.writeFileSync(path.join(rootDir, 'src/a.spec.mjs'), 'export const spec = 1;\n');
+	prepareBase?.(rootDir);
 	git(['add', '.']);
 	git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture']);
 	const base = git(['rev-parse', 'HEAD']), tree = git(['rev-parse', 'HEAD^{tree}']);
@@ -61,7 +64,7 @@ export function taskQualityFixture(
 	const artifacts = new ArtifactStore({ artifactsDir: path.join(runtimeDir, 'artifacts'), runtimeStore: store });
 	const frozenPolicy = { ...policy, execution: { maxInvocations: 100, maxTotalDurationMs: 100000 },
 		review: { ...policy.review, maxLogicalDispatches: 16, maxInputTokens: 100_000 } };
-	initialize({ store, runId, runtimeDir, artifacts, close() {} }, frozenPolicy);
+	initialize({ store, runId, runtimeDir, artifacts, close() {} }, frozenPolicy, versionedRepairs);
 	const executable = { path: fs.realpathSync(process.execPath),
 		sha256: crypto.createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex') };
 	const adapterArgv = [executable.path, 'run.mjs'];

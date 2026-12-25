@@ -166,63 +166,6 @@ export function buildReliabilityReport({
 	};
 }
 
-export function compareReliabilityRoutes(
-	report: { strata: readonly ReliabilityStratum[] },
-	{ minimumSample = 5 }: { minimumSample?: number } = {},
-): Record<string, unknown> {
-	const groups = new Map<string, ReliabilityStratum[]>();
-	for (const stratum of report.strata) {
-		if (stratum.routeId === 'unknown') continue;
-		const key = canonicalJson({
-			complexityBand: stratum.complexityBand,
-			targetPackage: stratum.targetPackage,
-			deliveryLayers: stratum.deliveryLayers,
-			highRisk: stratum.highRisk,
-			modelId: stratum.modelId,
-			failover: stratum.failover,
-		});
-		const entries = groups.get(key) ?? [];
-		entries.push(stratum);
-		groups.set(key, entries);
-	}
-	const comparable = [...groups.entries()]
-		.map(([key, entries]) => ({ key: JSON.parse(key) as unknown, entries }))
-		.filter(({ entries }) => entries.length >= 2);
-	const eligible = comparable.filter(({ entries }) =>
-		entries.every((entry) => entry.terminalAttempts >= minimumSample),
-	);
-	if (eligible.length === 0) {
-		return {
-			schemaVersion: RELIABILITY_SCHEMA_VERSION,
-			status: 'INSUFFICIENT_EVIDENCE',
-			preferredRoute: null,
-			minimumSample,
-			comparable,
-		};
-	}
-	const comparisons = eligible.map(({ key, entries }) => {
-		const ranked = [...entries].sort(
-			(left, right) =>
-				routeScore(right) - routeScore(left) ||
-				left.routeId.localeCompare(right.routeId),
-		);
-		const difference = routeScore(ranked[0]) - routeScore(ranked[1]);
-		return { stratum: key, routes: ranked, scoreDifference: difference };
-	});
-	const recommended = comparisons.find(
-		(comparison) => comparison.scoreDifference >= 0.1,
-	);
-	return {
-		schemaVersion: RELIABILITY_SCHEMA_VERSION,
-		status: recommended
-			? 'OPERATOR_REVIEW_RECOMMENDED'
-			: 'NO_MATERIAL_DIFFERENCE',
-		preferredRoute: recommended?.routes[0]?.routeId ?? null,
-		minimumSample,
-		comparisons,
-	};
-}
-
 function aggregateStrata(
 	tasks: ReadonlyArray<SanitizedTaskSummary & { runId: string }>,
 ): ReliabilityStratum[] {
@@ -425,17 +368,4 @@ function distribution(values: ReadonlyArray<number | null>): DistributionMetric 
 	if (known.length === 0) return { count: 0, total: null, mean: null };
 	const total = known.reduce((sumValue, value) => sumValue + value, 0);
 	return { count: known.length, total, mean: Math.round(total / known.length) };
-}
-
-function routeScore(stratum: ReliabilityStratum): number {
-	const completion =
-		stratum.completion.denominator === 0
-			? 0
-			: stratum.completion.numerator / stratum.completion.denominator;
-	const firstPass =
-		stratum.firstPassVerification.denominator === 0
-			? 0
-			: stratum.firstPassVerification.numerator /
-				stratum.firstPassVerification.denominator;
-	return completion * 0.6 + firstPass * 0.4;
 }

@@ -20,9 +20,10 @@ import {
 } from './minimal-verification.ts';
 import { confirmVerification } from './verification-retry.ts';
 import type { CommandExecFn } from './tool-commands.ts';
-import { timedExec, timedSpan } from '../persistence/run-spans.ts';
+import { timedExec } from '../persistence/run-spans.ts';
 import { executeTool, minimalActionSchema } from './tools.ts';
 import { withLastSummary } from './last-summary.ts';
+import { buildImplementationRequest, dispatchImplementationOperation } from './implementation-operation.ts';
 import { repairFeedback, terminalEvidenceFailure } from './evidence-failure-message.ts';
 import {
 	capResidue,
@@ -147,6 +148,8 @@ export class MinimalExecutor {
 		auditState: AuditState = { auditedDigest: null, challenged: false },
 	): Promise<AttemptOutcome> {
 		const started = this.clock();
+		const engineAttemptId = input.sourceAttemptId?.(attempt) ?? crypto.randomUUID();
+		let sourceAttemptClaimed = false;
 		const attemptStart = toolCalls.length;
 		const schema = minimalActionSchema();
 		let feedback = initialFeedback;
@@ -169,10 +172,14 @@ export class MinimalExecutor {
 			const request = this.buildRequest(input, loaded, prompt, blocks, schema, attempt, toolCalls.length, feedback);
 			let result: GovernorExecuteResult;
 			try {
-				if (typeof this.governor?.assertCanReserve === 'function') {
-					await this.governor.assertCanReserve(request);
-				}
-				result = await timedSpan(this.runtimeStore, 'implementer', `${input.taskId} attempt ${attempt} step ${toolCalls.length}`, () => this.governor.execute(request));
+				result = await dispatchImplementationOperation(this.runtimeStore, this.governor, request, {
+					id: engineAttemptId, step: toolCalls.length, entry: input.routeEntry,
+					beforeDispatch: () => {
+						if (sourceAttemptClaimed) return;
+						input.admitSourceAttempt?.(engineAttemptId, attempt);
+						sourceAttemptClaimed = true;
+					},
+				});
 			} catch (error) {
 				const errCode =
 					error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
@@ -357,40 +364,7 @@ export class MinimalExecutor {
 		step: number,
 		feedback: string,
 	) {
-		const role = loaded.role;
-		const cacheTail = Boolean(feedback) && blocks.length > 1;
-		const preferredRouteIds = (process.env.AGENT_SDLC_PREFERRED_ROUTES ?? '').split(',').map((routeId) => routeId.trim()).filter(Boolean);
-		const failoverCap = Number.parseInt(process.env.AGENT_SDLC_MAX_ROUTE_FAILOVERS ?? '', 10);
-		const requestedLimits =
-			Number.isSafeInteger(failoverCap) && failoverCap >= 0
-				? { ...role.requestedLimits, maxFailovers: Math.min(role.requestedLimits.maxFailovers ?? failoverCap, failoverCap) }
-				: role.requestedLimits;
-		return {
-			schemaVersion: '1.0.0',
-			operationId: `minimal:${input.taskId}:${attempt}:${step}:${crypto.randomUUID()}`,
-			runId: input.runId,
-			consumer: 'agent-sdlc',
-			profile: role.modelProfile,
-			attribution: {
-				taskId: input.taskId,
-				nodeId: 'minimal-executor',
-				roleId: 'implementer',
-				generation: 0,
-				nodeAttempt: attempt,
-				phase: 'implementation',
-			},
-			prompt,
-			...(blocks.length > 1 ? { promptBlocks: blocks } : {}),
-			...(cacheTail ? { promptCacheBreakpoint: blocks.length - 2 } : {}),
-			structuredOutputSchema: schema,
-			routingConstraints: {
-				requiredCapabilities: ['structured-output'],
-				strategy: role.routingStrategy ?? 'balanced',
-				...(role.minQualityTier != null ? { minQualityTier: role.minQualityTier } : {}),
-				...(preferredRouteIds.length > 0 ? { preferredRouteIds } : {}),
-			},
-			requestedLimits,
-		};
+		return buildImplementationRequest(input, loaded, prompt, blocks, schema, attempt, step, feedback);
 	}
 
 	async dispatchTool(

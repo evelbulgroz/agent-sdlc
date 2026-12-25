@@ -13,9 +13,12 @@ import { qualityParentRevisionHash } from './quality-checkpoints.ts';
 import { activatePreflightQualityRepair } from './preflight-quality-repair-activate.ts';
 import { stagePreflightQualityRepair } from './preflight-quality-repair-stage.ts';
 import { runApprovedQualityCorrection } from './quality-correction-runner.ts';
+import { consumePreflightRepairDecision } from './preflight-repair-decision.ts';
+import { preflightRepairBudget, preflightSemanticAttempt, semanticAttemptAdmission } from './semantic-repair-accounting.ts';
+import { repairTotals } from '../persistence/implementation-attempts.ts';
 
-function fixture(t, { recordDecision = true } = {}) {
-	const f = taskQualityFixture(t, { withConsumer: true });
+function fixture(t, { recordDecision = true, versionedRepairs = false } = {}) {
+	const f = taskQualityFixture(t, { withConsumer: true, versionedRepairs });
 	f.store.saveAuthorization(f.auth);
 	const q = f.store.quality;
 	for (const task of f.plan.tasks) {
@@ -38,7 +41,7 @@ function fixture(t, { recordDecision = true } = {}) {
 		failedArgv: diagnostic.failedArgv, diagnostic, failureArtifactHash, tasks: f.store.getTaskPlan(f.runId).tasks,
 		allowedPackages: f.auth.allowedPackages, allowedPathPrefixes: f.auth.allowedPathPrefixes,
 		protectedPaths: [], highRiskPaths: [], allowedOperations: f.auth.allowedOperations,
-		runRemaining: f.auth.maxSemanticRepairs, taskRemaining: 2 });
+		runRemaining: f.auth.maxSemanticRepairs, taskRemaining: versionedRepairs ? 1 : 2 });
 	assert.ok(card);
 	const pending = f.runtime.transition(f.store.getRun(f.runId), {
 		to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: 'fixture-offer',
@@ -48,6 +51,11 @@ function fixture(t, { recordDecision = true } = {}) {
 			lastError: { code: 'PREFLIGHT_SEMANTIC_REPAIR_PENDING', message: 'approval required',
 				metadata: { preflightRepairCard: card, failurePacketArtifact: failureArtifactHash } } }, payload: {},
 	});
+	if (versionedRepairs) {
+		const approved = consumePreflightRepairDecision({ runtime: f.runtime, snapshot: pending,
+			response: { action: 'approve-preflight-repair', bindingHash: card.bindingHash } });
+		return { f, card, pending, approved };
+	}
 	f.store.updateTaskStatus(f.runId, card.binding.taskId, { repairCount: 1 });
 	const approved = f.runtime.transition(pending, {
 		to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: 'fixture-decision',
@@ -60,6 +68,23 @@ function fixture(t, { recordDecision = true } = {}) {
 	});
 	return { f, card, pending, approved };
 }
+
+test('versioned checkpoint repair debits only at edit admission, even after invalidating the selected revision', t => {
+	const { f, card, approved } = fixture(t, { versionedRepairs: true });
+	const staged = stagePreflightQualityRepair({ runtime: f.runtime, snapshot: approved });
+	const activated = activatePreflightQualityRepair({ runtime: f.runtime, snapshot: staged });
+	const task = f.store.getTask(f.runId, card.binding.taskId);
+	assert.equal(task.status, 'pending');
+	assert.deepEqual(repairTotals(f.store, f.runId), { attempts: 0, debits: 0 });
+	const budget = () => preflightRepairBudget(f.store, activated, f.auth.maxSemanticRepairs, task, 'executed', card);
+	assert.equal(budget().valid, false);
+	const attempt = preflightSemanticAttempt(card);
+	semanticAttemptAdmission(f.runtime, activated, attempt);
+	assert.equal(budget().valid, true);
+	assert.throws(() => semanticAttemptAdmission(f.runtime, activated, attempt), /cannot be dispatched again/);
+	assert.deepEqual(repairTotals(f.store, f.runId), { attempts: 1, debits: 1 });
+	assert.deepEqual(repairTotals(f.store, f.runId, task.taskId), { attempts: 0, debits: 0 });
+});
 
 test('checkpoint repair stages an immutable approved basis without changing revisions or spending again', t => {
 	const { f, card, pending, approved } = fixture(t);

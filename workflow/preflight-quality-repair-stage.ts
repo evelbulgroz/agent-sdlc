@@ -47,7 +47,9 @@ export function stagePreflightQualityRepair({
 		const auth = getAndValidateAuthorization(runtime, current);
 		const plan = runtime.runtimeStore.getTaskPlan(current.runId);
 		const task = plan?.tasks.find(entry => entry.taskId === card.binding.taskId);
-		if (!plan || !task || task.repairCount < 1 || (current.semanticRepairsCount ?? 0) < 1) return invalid();
+		if (!plan || !task) return invalid();
+		const budget = preflightRepairBudget(runtime.runtimeStore, current, auth.maxSemanticRepairs, task, 'approved');
+		if (!budget.valid) return invalid();
 		const profile = loadHostProfileOrFallback(runtime.rootDir);
 		const expected = makePreflightRepairCard({
 			runId: current.runId, runtimeRevision: card.binding.runtimeRevision,
@@ -56,8 +58,8 @@ export function stagePreflightQualityRepair({
 			tasks: plan.tasks, allowedPackages: auth.allowedPackages, allowedPathPrefixes: auth.allowedPathPrefixes,
 			protectedPaths: [...(profile.policy?.protectedBaselinePaths ?? []), ...(profile.policy?.secretPaths ?? [])],
 			highRiskPaths: profile.policy?.highRiskPaths ?? [], allowedOperations: auth.allowedOperations,
-			runRemaining: auth.maxSemanticRepairs - (current.semanticRepairsCount ?? 0) + 1,
-			taskRemaining: (task.maxAutonomousRepairs ?? 2) - task.repairCount + 1,
+			runRemaining: budget.runRemaining,
+			taskRemaining: budget.taskRemaining,
 		});
 		if (!expected || expected.bindingHash !== card.bindingHash) return invalid();
 		runtime.artifactStore.readJson(card.binding.failureArtifactHash);
@@ -83,3 +85,4 @@ export function stagePreflightQualityRepair({
 		});
 	});
 }
+import { preflightRepairBudget } from './semantic-repair-accounting.ts';

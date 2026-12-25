@@ -63,6 +63,7 @@ export async function resumeRun(
 	{
 		rootDir,
 		governor: injectedGovernor,
+		frozenRouteWorkspace,
 		onBoundary,
 		gitCli,
 		execCli,
@@ -73,6 +74,7 @@ export async function resumeRun(
 	}: {
 		rootDir: string;
 		governor?: OpenContextOptions['governor'];
+		frozenRouteWorkspace?: OpenContextOptions['frozenRouteWorkspace'];
 		onBoundary?: OpenContextOptions['onBoundary'];
 		gitCli?: OpenContextOptions['gitCli'];
 		execCli?: OpenContextOptions['execCli'];
@@ -84,13 +86,11 @@ export async function resumeRun(
 ): Promise<Record<string, unknown>> {
 	const runId = requiredValue(parsed, '--run');
 	const governor = injectedGovernor ?? new RepositoryModelGovernor({ rootDir, localPolicyPath });
-	if (typeof governor.assertAvailable === 'function') {
-		await governor.assertAvailable();
-	}
 	const context = openContext({
 		rootDir,
 		runId,
 		governor,
+		frozenRouteWorkspace: injectedGovernor ? frozenRouteWorkspace : undefined,
 		onBoundary,
 		gitCli,
 		execCli,
@@ -99,6 +99,12 @@ export async function resumeRun(
 		localPolicyPath,
 	});
 	try {
+		if (context.store.getRun(runId).implementationSelectionHash && (!frozenRouteWorkspace || !injectedGovernor)) {
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned resume requires the trusted runtime connection', {
+				reason: 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED',
+			});
+		}
+		if (typeof governor.assertAvailable === 'function') await governor.assertAvailable();
 		await context.projection.reconcile();
 		let state = context.store.getRun(runId);
 		if (state.lastError?.metadata?.qualityRecoveryAllowed === false ||
@@ -218,7 +224,7 @@ export async function resumeRun(
 					rawResponse = { action: raw };
 				}
 			}
-			const responseObj = {
+			const responseObj = pending.kind === 'authorization' && state.implementationSelectionHash ? rawResponse : {
 				interruptId: pending.interruptId,
 				...(pending.kind === 'quality_review' ? {} : { stateHash: pending.stateHash }),
 				...(pending.kind === 'quality_review'
@@ -235,6 +241,7 @@ export async function resumeRun(
 				response: responseObj,
 				draft,
 				artifacts: context.artifacts,
+				now: context.runtime.now(),
 			});
 			if (pending.kind === 'quality_review') {
 				preflightQualityAnswer(context.runtime, state, QualityAnswerSchema.parse(validated.response));
@@ -335,7 +342,7 @@ export async function resumeRun(
 						runtimeRevision: state.runtimeRevision + 1,
 						blockedReason: null,
 						lastError: null,
-						semanticRepairsCount: 0,
+						...(state.repairAccountingVersion ? {} : { semanticRepairsCount: 0 }),
 						updatedAt: new Date().toISOString(),
 					};
 
@@ -362,7 +369,7 @@ export async function resumeRun(
 							if (t.status !== 'completed' && retryTaskIds.has(t.taskId)) {
 								context.store.updateTaskStatus(runId, t.taskId, {
 									status: 'pending',
-									repairCount: 0,
+									...(state.repairAccountingVersion ? {} : { repairCount: 0 }),
 									failurePacketArtifact: null,
 								});
 								const taskWorktreeDir = t.worktreeSubdir

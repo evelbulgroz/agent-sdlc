@@ -71,6 +71,8 @@ export function applyVerifiedPreflightRepair({
 	}
 	const task = plan.tasks.find((item) => item.taskId === card.binding.taskId);
 	if (!task) return invalid('Approved repair owner is missing');
+	const budget = preflightRepairBudget(runtime.runtimeStore, current, auth.maxSemanticRepairs, task, 'executed', card);
+	if (!budget.valid) return invalid('Approved repair debit is missing or stale');
 	const profile = loadHostProfileOrFallback(runtime.rootDir);
 	const expected = makePreflightRepairCard({
 		runId: current.runId, runtimeRevision: card.binding.runtimeRevision, candidateTreeSha: card.binding.candidateTreeSha,
@@ -79,8 +81,8 @@ export function applyVerifiedPreflightRepair({
 		allowedPackages: auth.allowedPackages, allowedPathPrefixes: auth.allowedPathPrefixes,
 		protectedPaths: [...(profile.policy?.protectedBaselinePaths ?? []), ...(profile.policy?.secretPaths ?? [])],
 		highRiskPaths: profile.policy?.highRiskPaths ?? [], allowedOperations: auth.allowedOperations,
-		runRemaining: auth.maxSemanticRepairs - (current.semanticRepairsCount ?? 0) + 1,
-		taskRemaining: (task.maxAutonomousRepairs ?? 2) - task.repairCount + 1,
+		runRemaining: budget.runRemaining,
+		taskRemaining: budget.taskRemaining,
 	});
 	if (!expected || expected.bindingHash !== card.bindingHash) return invalid('Repair authorization or owner changed');
 	runtime.artifactStore.readJson(card.binding.failureArtifactHash);
@@ -148,3 +150,4 @@ export function applyVerifiedPreflightRepair({
 		});
 	});
 }
+import { preflightRepairBudget } from './semantic-repair-accounting.ts';

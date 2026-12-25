@@ -6,6 +6,7 @@ import {
 	failContract,
 	isTestFilePath,
 } from './primitives.ts';
+import { implementationEditsMatch, TaskImplementationDeclarationSchema } from './implementation-declaration.ts';
 
 const TASK_MANIFEST_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -85,21 +86,23 @@ export const ManifestTaskSchema = z.object({
 	generatorCommand: z.array(z.string()).readonly().nullable(),
 	acceptanceCriteria: z.array(z.string()).readonly().optional(),
 	retirement: z.boolean().optional(),
+	implementation: TaskImplementationDeclarationSchema.optional(),
 });
 export type ManifestTask = z.infer<typeof ManifestTaskSchema>;
 
 export const TaskManifestSchema = z.object({
-	schemaVersion: z.literal(TASK_MANIFEST_SCHEMA_VERSION),
+	schemaVersion: z.enum([TASK_MANIFEST_SCHEMA_VERSION, '2.0.0']),
 	slices: z.array(ManifestSliceSchema).readonly(),
 	tasks: z.array(ManifestTaskSchema).readonly(),
-});
+}).refine(manifest => manifest.tasks.every(task => task.implementation
+	? manifest.schemaVersion === '2.0.0' && implementationEditsMatch(task.implementation, task.authoredPaths)
+	: manifest.schemaVersion === '1.0.0'), 'Task implementation declarations must match the manifest version and authoredPaths');
 export type TaskManifest = z.infer<typeof TaskManifestSchema>;
 
 export function validateTaskManifest(input: unknown): Readonly<TaskManifest> {
 	assertClosedContract(input, ['schemaVersion', 'slices', 'tasks'], 'taskManifest');
-	if (input.schemaVersion !== TASK_MANIFEST_SCHEMA_VERSION) {
-		failContract(`taskManifest.schemaVersion must be ${TASK_MANIFEST_SCHEMA_VERSION}`);
-	}
+	const version = input.schemaVersion;
+	if (version !== TASK_MANIFEST_SCHEMA_VERSION && version !== '2.0.0') failContract('Unsupported taskManifest.schemaVersion');
 	if (!Array.isArray(input.slices) || input.slices.length === 0 || input.slices.length > 64) {
 		failContract('taskManifest.slices must be a non-empty array with at most 64 items');
 	}
@@ -108,7 +111,7 @@ export function validateTaskManifest(input: unknown): Readonly<TaskManifest> {
 	}
 
 	const slices = input.slices.map((slice, index) => validateManifestSlice(slice, index));
-	const tasks = input.tasks.map((task, index) => validateManifestTask(task, index));
+	const tasks = input.tasks.map((task, index) => validateManifestTask(task, index, version === '2.0.0'));
 	assertUniqueManifestIds(slices, 'sliceId', 'taskManifest.slices');
 	assertUniqueManifestIds(tasks, 'taskId', 'taskManifest.tasks');
 
@@ -129,7 +132,7 @@ export function validateTaskManifest(input: unknown): Readonly<TaskManifest> {
 	}
 
 	return Object.freeze({
-		schemaVersion: TASK_MANIFEST_SCHEMA_VERSION,
+		schemaVersion: version,
 		slices: Object.freeze(slices),
 		tasks: Object.freeze(tasks),
 	});
@@ -226,7 +229,7 @@ function validateManifestSlice(input: unknown, index: number): Readonly<Manifest
 	});
 }
 
-function validateManifestTask(input: unknown, index: number): Readonly<ManifestTask> {
+function validateManifestTask(input: unknown, index: number, versioned: boolean): Readonly<ManifestTask> {
 	const name = `taskManifest.tasks[${index}]`;
 	assertClosedContract(
 		input,
@@ -242,9 +245,8 @@ function validateManifestTask(input: unknown, index: number): Readonly<ManifestT
 			'deliveryLayers',
 			'dependencyMutations',
 			'shadowPaths',
-			'verificationCommand',
-			'generatorCommand',
-			'retirement',
+			'verificationCommand', 'generatorCommand', 'retirement',
+			...(versioned ? ['implementation'] : []),
 		],
 		name,
 	);
@@ -253,6 +255,12 @@ function validateManifestTask(input: unknown, index: number): Readonly<ManifestT
 		failContract(`${name}.retirement must be a boolean`);
 	}
 	const authoredPaths = repositoryPathArray(input.authoredPaths, `${name}.authoredPaths`, false);
+	const declaration = versioned ? TaskImplementationDeclarationSchema.safeParse(input.implementation) : undefined;
+	if (declaration && !declaration.success) failContract(`${name}.implementation is not a valid exact edit/check declaration`);
+	const implementation = declaration?.data;
+	if (implementation && !implementationEditsMatch(implementation, authoredPaths)) {
+		failContract(`${name}.implementation edits must match authoredPaths exactly`);
+	}
 	const pathPrefixes = repositoryPathArray(input.pathPrefixes, `${name}.pathPrefixes`, false);
 	const generatedOutputs = repositoryPathArray(input.generatedOutputs, `${name}.generatedOutputs`);
 	const removedPaths = validateRemovedPaths(input, name, pathPrefixes, authoredPaths, generatedOutputs);
@@ -273,6 +281,7 @@ function validateManifestTask(input: unknown, index: number): Readonly<ManifestT
 		sliceId: manifestId(input.sliceId, `${name}.sliceId`),
 		targetPackage: contractNonEmptyString(input.targetPackage, `${name}.targetPackage`, 512),
 		authoredPaths: Object.freeze(authoredPaths),
+		...(implementation ? { implementation } : {}),
 		pathPrefixes: Object.freeze(pathPrefixes),
 		...(removedPaths ? { removedPaths: Object.freeze(removedPaths) } : {}),
 		generatedOutputs: Object.freeze(generatedOutputs),

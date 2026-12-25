@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { SdlcError } from '../errors.ts';
 import { TASK_MANIFEST_DELIVERY_LAYERS, TASK_MANIFEST_SLICE_KINDS } from './planning-schema.ts';
 import { sha256, validateRunId } from './primitives.ts';
+import { implementationEditsMatch, TaskImplementationDeclarationSchema } from './implementation-declaration.ts';
 import {
 	QualityPlanFieldsSchema,
 	validateQualityPlan,
@@ -37,6 +38,7 @@ export const DagTaskSchema = z.object({
 	failureMetadata: z.record(z.string(), z.unknown()).nullable().optional(),
 	sliceId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
 	authoredPaths: z.array(z.string().min(1)).optional(),
+	implementation: TaskImplementationDeclarationSchema.optional(),
 	removedPaths: z.array(z.string().min(1)).max(8).optional(),
 	generatedOutputs: z.array(z.string().min(1)).optional(),
 	deliveryLayers: z.array(z.enum(TASK_MANIFEST_DELIVERY_LAYERS)).optional(),
@@ -142,6 +144,11 @@ export const TaskPlanV2Schema = z.strictObject({
 	}
 	if (plan.tasks.some((task) => !sliceIds.has(task.sliceId))) {
 		ctx.addIssue({ code: 'custom', path: ['tasks'], message: 'every task must reference a declared slice' });
+	}
+	for (const [index, task] of plan.tasks.entries()) {
+		if (task.implementation && !implementationEditsMatch(task.implementation, task.authoredPaths)) {
+			ctx.addIssue({ code: 'custom', path: ['tasks', index, 'implementation'], message: 'implementation edits must match authoredPaths exactly' });
+		}
 	}
 	validateTaskPlanV2Graph(plan, ctx);
 	if (plan.integrationOrder.length !== taskIds.size || new Set(plan.integrationOrder).size !== taskIds.size ||

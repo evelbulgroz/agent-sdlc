@@ -15,6 +15,45 @@ Authoritative SQLite run store (`runtime.sqlite`), content-addressed artifact st
   owns answer-consumption CAS and whole-correction publication; `quality-budget.ts`,
   `quality-invocations.ts`, and `quality-storage.ts` are bounded collaborators.
 
+## Implementation route approval records
+
+SQLite schema 17 stores version `2.0.0` route approval fields alongside the
+existing authorization row in the same transaction. The exact route, transport,
+credential mode, cost ceiling, and scope survive reopen. A run cannot acquire a
+pin by replacing an existing unpinned approval or change a stored selection.
+Once a registration intent exists, changing the approval requires a new run.
+Legacy authorization records are not rewritten.
+
+An engine that supports at most SQLite schema 16 cannot open an upgraded
+database. Stop or exclude those workers before opening shared run directories
+with schema 17. To roll back, disable pinned execution on compatible binaries;
+do not remove the migration or route records. This is separate from the
+governor ledger format. The record format does not enable pinned shell dispatch.
+
+## Implementation candidate revisions
+
+SQLite schema 18 adds an append-only journal per claimed task attempt. The
+initial tree comes from the attempt's input; each edit compares the expected
+sequence and tree and records the new tree and exact blob preimage/postimage.
+The journal is authoritative. Local refs under `refs/agent-sdlc/candidates/`
+retain its trees through Git GC. A failed transaction can leave an orphan ref,
+but that ref cannot publish a revision. Missing or inconsistent refs fence
+recovery; reopening does not recreate a missing anchor for a published tree.
+Automatic cleanup of these refs is not enabled. Keep the refs local.
+
+The private task segment lease in the run lifecycle directory binds the initial
+candidate, endpoint identity, and recovery locator before launch. Revocation
+is durable before the engine tries to acquire the writer lock. Drain requires
+that lock and a verified final candidate; a local drain receipt is not proof of
+provider-process closure. Retention and discard also require matching governor
+closure evidence. The offline bridge opens an authenticated IPv4 loopback
+listener and binds its URL digest to the lease. The one-time token is kept in
+memory. Only the exact live lease can connect; a replacement process can
+revoke and drain but cannot reconnect. Ordinary Codex launch is not enabled.
+
+Schema 17 and older readers cannot open schema 18. Stop or exclude them before
+opening shared run directories with a schema 18 binary.
+
 ## Quality Record API
 
 Schema 15's additive quality tables are installed on both new and existing

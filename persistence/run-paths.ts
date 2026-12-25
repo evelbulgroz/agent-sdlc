@@ -104,7 +104,10 @@ export function archivedRunRelativePath(runId: string, rootDir = REPOSITORY_ROOT
 	return path.posix.join(stateDirRelative(rootDir), '.archive', runId);
 }
 
-export function listRunDatabases(rootDir = REPOSITORY_ROOT): Readonly<RunDatabaseEntry>[] {
+export function listRunDatabases(
+	rootDir = REPOSITORY_ROOT,
+	{ includeOverlaps = false }: { includeOverlaps?: boolean } = {},
+): Readonly<RunDatabaseEntry>[] {
 	const results: Readonly<RunDatabaseEntry>[] = [];
 	const seen = new Set<string>();
 	const roots = [
@@ -132,7 +135,7 @@ export function listRunDatabases(rootDir = REPOSITORY_ROOT): Readonly<RunDatabas
 			)
 			.sort((left, right) => left.name.localeCompare(right.name));
 		for (const entry of entries) {
-			if (seen.has(entry.name)) continue;
+			if (!includeOverlaps && seen.has(entry.name)) continue;
 			const runDir = path.join(dir, entry.name);
 			const databasePath = path.join(runDir, 'runtime.sqlite');
 			try {

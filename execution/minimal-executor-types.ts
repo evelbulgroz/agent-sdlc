@@ -49,6 +49,9 @@ export interface GovernorLike {
 }
 
 export interface MinimalExecutorInput extends MinimalPromptInput {
+	readonly routeEntry?: 'preflight-repair' | 'quality-correction';
+	readonly admitSourceAttempt?: (attemptId: string, attempt: number) => void;
+	readonly sourceAttemptId?: (attempt: number) => string;
 	readonly maxSourceEditIterations?: number;
 	readonly verifyCheckpointEvidence?: () => Promise<void>;
 	readonly runId: string;

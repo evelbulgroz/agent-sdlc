@@ -10,7 +10,9 @@ import {
 	validateToolExecution,
 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
-import type { StoreContext } from './run-ledger.ts';
+import { assertAuthorizationMatchesImplementationSelection, readImplementationSelection } from '../policy/implementation-selection.ts';
+import { decodeImplementationApproval, implementationApprovalFields } from '../policy/contracts/run-authorization-schema.ts';
+import { createRunLedger, type RunLedger, type StoreContext } from './run-ledger.ts';
 import { createQualityStorage } from './quality-storage.ts';
 
 interface RunAuthorizationRow {
@@ -29,6 +31,7 @@ interface RunAuthorizationRow {
 	expires_at: string;
 	approved_at: string;
 	approval_method: string;
+	route_approval_json: string | null;
 }
 
 interface GenerationRow {
@@ -116,12 +119,28 @@ function mapToolExecutionRow(row: ToolExecutionRow): Readonly<ToolExecutionRecor
 	});
 }
 
-export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
+export function createGenerationRecords(ctx: StoreContext,
+	ledger: Pick<RunLedger, 'getRun' | 'listEvents'> = createRunLedger(ctx),
+): GenerationRecords {
 	const qualityStorage = createQualityStorage(ctx);
 	function saveAuthorization(authorizationInput: unknown): Readonly<RunAuthorizationRecord> {
 		ctx.assertOpen();
 		const auth = validateRunAuthorization(authorizationInput);
 		return ctx.transaction(() => {
+			const state = ledger.getRun(auth.runId);
+			if (state.implementationSelectionHash) {
+				assertAuthorizationMatchesImplementationSelection(auth, readImplementationSelection(state, ledger.listEvents(auth.runId)));
+			}
+			const route = implementationApprovalFields(auth);
+			const previous = getAuthorization(auth.runId);
+			if (previous && canonicalJson(implementationApprovalFields(previous)) !== canonicalJson(route)) {
+				throw new SdlcError('AUTHORIZATION_INVALID', 'Implementation route approval cannot change for an existing run');
+			}
+			if (route?.implementationRouteId && previous && canonicalJson(previous) !== canonicalJson(auth) &&
+				ctx.database.prepare(`SELECT 1 FROM events WHERE run_id = ? AND
+					event_type = 'IMPLEMENTATION_REGISTRATION_INTENDED' LIMIT 1`).get(auth.runId)) {
+				throw new SdlcError('AUTHORIZATION_INVALID', 'A staged implementation registration requires a new run to change approval');
+			}
 			const qualityKey = auth.approvedPlanPolicyHash;
 			if (auth.candidateWorkspace) {
 				qualityStorage.put(auth.runId, 'authorization-workspace', qualityKey, {
@@ -179,6 +198,10 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 					auth.approvalMethod,
 					new Date().toISOString(),
 				);
+			if (route && !previous) {
+				ctx.database.prepare('INSERT INTO implementation_route_approvals (run_id, approval_json) VALUES (?, ?)')
+					.run(auth.runId, canonicalJson(route));
+			}
 			return auth;
 		});
 	}
@@ -186,7 +209,8 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 	function getAuthorization(runId: string): Readonly<RunAuthorizationRecord> | null {
 		ctx.assertOpen();
 		const raw: unknown = ctx.database
-			.prepare('SELECT * FROM run_authorizations WHERE run_id = ?')
+			.prepare(`SELECT auth.*, route.approval_json AS route_approval_json FROM run_authorizations auth
+				LEFT JOIN implementation_route_approvals route USING (run_id) WHERE auth.run_id = ?`)
 			.get(runId);
 		const row = raw as RunAuthorizationRow | undefined;
 		if (!row) return null;
@@ -198,7 +222,8 @@ export function createGenerationRecords(ctx: StoreContext): GenerationRecords {
 		}>(
 			runId, 'authorization-workspace', row.approved_plan_policy_hash);
 		return validateRunAuthorization({
-			schemaVersion: RUNTIME_SCHEMA_VERSION,
+			...(row.route_approval_json === null ? { schemaVersion: RUNTIME_SCHEMA_VERSION }
+				: decodeImplementationApproval(JSON.parse(row.route_approval_json))),
 			runId: row.run_id,
 			approvedSpecHash: row.approved_spec_hash,
 			taskManifestHash: row.task_manifest_hash ?? null,

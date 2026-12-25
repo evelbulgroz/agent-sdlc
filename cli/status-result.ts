@@ -6,6 +6,7 @@ import {
 	coverageAdvisoryFromSource,
 } from '../execution/coverage-advisory.ts';
 import type { ArtifactStore } from '../persistence/artifacts.ts';
+import { repairTotals } from '../persistence/implementation-attempts.ts';
 import type { RunPaths } from '../persistence/run-paths.ts';
 import type { RuntimeStore } from '../persistence/runtime-store.ts';
 import type { RuntimeState } from '../policy/contracts.ts';
@@ -229,7 +230,8 @@ export function assembleStatusResult(projection: StatusProjectionLike) {
 			: {}),
 		...(candidateLearnings ? { candidateLearnings } : {}),
 		activeGeneration: gen?.generation ?? null,
-		semanticRepairsCount: state.semanticRepairsCount ?? 0,
+		semanticRepairsCount: state.repairAccountingVersion
+			? repairTotals(projection.runtimeStore, state.runId).debits : state.semanticRepairsCount ?? 0,
 		patchSummary,
 		verificationEvidenceHash,
 		frictionAdvisory,

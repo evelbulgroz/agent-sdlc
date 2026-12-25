@@ -12,6 +12,7 @@ Outbound infrastructure ports connecting `@evelbulgroz/agent-sdlc` to the reposi
 1. **Exclusive Governor Bridge (`model-governor.ts`):**
    - 100% of model-backed role, implementer, critic, and trace-attribution calls route through `RepositoryModelGovernor` $\to$ `packages/model-usage/governor.ts`.
    - Pre-flight reservation checks call `assessReservation` (`assertCanReserve`); missing methods fail closed with `GOVERNOR_UNAVAILABLE` and budget denials map to `GOVERNOR_BUDGET_DENIED` retaining `dimension`, `limit`, `requested`, `remaining`, `taskId`, and `operationId`.
+   - Registered first-attempt checks use `assessRegisteredImplementation`, which passes only request-scoped assessment authority. Governors without that callback deny the check instead of borrowing execution authority. An assessment does not reserve budget or open the pinned workspace gate.
    - Proven non-execution failures (`executionProvenFalse: true`) reconcile reservations to zero token/cost charge so permitted route failovers can proceed.
 
 2. **Opt-In Draft Pull Requests Only (`github-pr.ts`):**

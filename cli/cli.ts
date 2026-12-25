@@ -28,6 +28,8 @@ export { snapshotWorktreeTree } from './commands/resume-escalation.ts';
 export { maybePromptLearningDebt } from './commands/skills.ts';
 
 export interface RunCliOptions {
+	readonly frozenRouteWorkspace?: CommandDispatchOptions['frozenRouteWorkspace'];
+	readonly confirmedPinnedStart?: CommandDispatchOptions['confirmedPinnedStart'];
 	readonly rootDir?: string;
 	readonly streams?: CliStreams;
 	readonly governor?: WorkflowModelGovernor | null;
@@ -70,6 +72,8 @@ export async function runCli(
 					rootDir,
 					streams,
 					governor: options.governor,
+					frozenRouteWorkspace: options.frozenRouteWorkspace,
+					confirmedPinnedStart: options.confirmedPinnedStart,
 					continueAfterAnswerRecord: options.continueAfterAnswerRecord ?? true,
 					onBoundary: options.onBoundary,
 					gitCli: options.gitCli,

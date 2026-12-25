@@ -164,6 +164,22 @@ test('shell start forwards both prior flags on the confirmed start argv', async 
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('start refuses to reuse a run ID with an authoritative governor ledger', async (t) => {
+	const root = makeRoot();
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	writeGoalFile(root);
+	const slug = 'ledger-collision';
+	const runId = `${new Date().toISOString().slice(0, 10)}-${slug}`;
+	const ledger = path.join(root, 'tools/.model-usage/runs', `${runId}.json`);
+	fs.mkdirSync(path.dirname(ledger), { recursive: true });
+	const bytes = '{"schemaVersion":"1.3.0","implementation":';
+	fs.writeFileSync(ledger, bytes);
+	const parsed = parseArguments(['start', '--slug', slug, '--goal-file', 'goal.md']);
+	await assert.rejects(() => startRun(parsed, { rootDir: root, streams: SILENT_STREAMS }), { code: 'RUN_ALREADY_EXISTS' });
+	assert.equal(fs.readFileSync(ledger, 'utf8'), bytes);
+	assert.deepEqual(fs.readdirSync(path.join(root, 'docs/specs/runs')), []);
+});
+
 test('a retryable prior run is rejected before the replacement directory exists', async (t) => {
 	const root = makeRoot();
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));

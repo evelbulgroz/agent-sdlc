@@ -27,7 +27,7 @@ export function makeFixture(label: string) {
 		close() { store.close(); fs.rmSync(runtimeDir, { recursive: true, force: true }); } };
 }
 export type QualityFixture = ReturnType<typeof makeFixture>;
-export function initialize(fixture: QualityFixture, frozen: QualityPolicy = policy) {
+export function initialize(fixture: QualityFixture, frozen: QualityPolicy = policy, versionedRepairs = false) {
 	const state = {
 		schemaVersion: '1.0.0', runId: fixture.runId, threadId: 'thread-a', runtimeRevision: 0,
 		state: 'INITIALIZING', goalArtifact: H, draftArtifact: null, draftHash: null,
@@ -37,6 +37,7 @@ export function initialize(fixture: QualityFixture, frozen: QualityPolicy = poli
 		workflowHash: H, roleHash: H, promptPolicyHash: H, capabilitySetHash: H, evaluatorSetHash: H,
 		completenessHash: null, activeModelOperationId: null, activeProposalArtifact: null,
 		interviewRound: 0, specApprovalAttempt: 0, specCriticRepairPending: false, taskPlanFrozen: false,
+		...(versionedRepairs ? { repairAccountingVersion: '1.0.0' } : {}),
 		createdAt: TIME, updatedAt: TIME,
 	};
 	fixture.store.initializeRun(state, createEvent({ eventType: 'RUN_INITIALIZED', runId: fixture.runId,

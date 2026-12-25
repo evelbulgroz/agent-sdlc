@@ -30,6 +30,10 @@
     "./auto-prune": {
       "types": "./dist/cli/auto-prune.d.ts",
       "default": "./dist/cli/auto-prune.js"
+    },
+    "./native-codex": {
+      "types": "./dist/cli/native-codex.d.ts",
+      "default": "./dist/cli/native-codex.js"
     }
   },
   "scripts": {
@@ -44,12 +48,12 @@
     "test:unit": "node --test --test-concurrency=1 '**/*.spec.mjs'"
   },
   "dependencies": {
-    "@evelbulgroz/model-usage-govenor": "1.2.1",
+    "@evelbulgroz/model-usage-govenor": "1.4.0-rc.3",
     "@langchain/langgraph": "1.4.13",
     "@langchain/langgraph-checkpoint": "1.1.5",
     "@swc/core": "^1.11.11",
-    "zod": "4.5.4",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "zod": "4.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.18.0"

@@ -43,13 +43,13 @@ export function buildVerifiedPreflightRepairOffer({
 			allowedPackages: auth.allowedPackages, allowedPathPrefixes: auth.allowedPathPrefixes,
 			protectedPaths: [...(profile.policy?.protectedBaselinePaths ?? []), ...(profile.policy?.secretPaths ?? [])],
 			highRiskPaths: profile.policy?.highRiskPaths ?? [], allowedOperations: auth.allowedOperations,
-			runRemaining: auth.maxSemanticRepairs - (snapshot.semanticRepairsCount ?? 0),
+			runRemaining: preflightRepairBudget(runtime.runtimeStore, snapshot, auth.maxSemanticRepairs).runRemaining,
 		};
 		const provisional = makePreflightRepairCard({ ...common, taskRemaining: 1 });
 		const task = plan.tasks.find((entry) => entry.taskId === provisional?.binding.taskId);
 		if (!task) return null;
 		return makePreflightRepairCard({
-			...common, taskRemaining: (task.maxAutonomousRepairs ?? 2) - task.repairCount,
+			...common, taskRemaining: preflightRepairBudget(runtime.runtimeStore, snapshot, auth.maxSemanticRepairs, task).taskRemaining,
 		});
 	} catch {
 		return null;
@@ -76,3 +76,4 @@ export async function offerPreflightRepair(
 	});
 	return next;
 }
+import { preflightRepairBudget } from './semantic-repair-accounting.ts';

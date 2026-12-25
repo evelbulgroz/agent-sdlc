@@ -7,7 +7,62 @@ import { humanResult } from './human-result.ts';
 import { exitCodeForResult } from './exit-codes.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { shellStart } from './shell-driver.ts';
-import { makeTempDir, writeGoalFile, SILENT_STREAMS, throwingGovernor, spyOnRunCli } from '../testing/shell-driver-support.ts';
+import {
+	implementationRouteFixture, makeTempDir, writeGoalFile, SILENT_STREAMS, throwingGovernor, spyOnRunCli, writeSyntheticHostProfile,
+} from '../testing/shell-driver-support.ts';
+
+test('shell previews a host-opted pin, refuses stale confirmation, and never starts unpinned instead', async t => {
+	const rootDir = makeTempDir('implementation-route-preview');
+	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+	const goalFile = writeGoalFile(rootDir);
+	const route = implementationRouteFixture();
+	const configure = routes => writeSyntheticHostProfile(rootDir, {
+		schemaVersion: '1.7.0', workspace: { repositoryScopes: ['tools'] },
+		implementationRoutes: { schemaVersion: '1.0.0', routes },
+	});
+	const seen = [];
+	const options = {
+		rootDir, streams: SILENT_STREAMS, governor: throwingGovernor(),
+		env: { AGENT_SDLC_PREFERRED_ROUTES: 'different-ambient-route', AGENT_SDLC_EXECUTOR: 'minimal' },
+		runCliFn: (args, innerOptions) => { seen.push(args); return runCli(args, innerOptions); },
+	};
+	const argv = ['shell', 'start', '--goal-file', goalFile, '--json'];
+	const pinnedArgs = [...argv, '--implementation-route', route.routeId, '--executor', 'minimal'];
+	const missing = await runCli(pinnedArgs, options);
+	assert.equal(missing.result.error.metadata.reason, 'IMPLEMENTATION_ROUTE_NOT_CONFIGURED');
+	assert.deepEqual(seen, []);
+
+	configure([route]);
+	const unpinned = await runCli(argv, options);
+	assert.equal(unpinned.result.ok, true, unpinned.human);
+	assert.equal(unpinned.result.continuation.reason, 'BRIEF_CONFIRMATION_REQUIRED');
+	assert.equal(unpinned.result.implementationRoute, undefined);
+	const brief = await runCli(pinnedArgs, options);
+	assert.equal(brief.exitCode, 3);
+	assert.equal(brief.result.continuation.reason, 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED');
+	assert.deepEqual(brief.result.implementationRoute, {
+		routeId: route.routeId, transport: route.transport, profile: route.profile,
+		maxCostCeilingMicrousd: 25_000, dataScope: route.dataScope,
+	});
+	assert.match(brief.human, /approved-route .*Pinned dispatch is not enabled/);
+	assert.notEqual(unpinned.result.briefHash, brief.result.briefHash);
+	assert.deepEqual(seen.map(args => args[0]), ['check-spec', 'check-spec']);
+	const responseFile = path.join(rootDir, 'confirm.json');
+	fs.writeFileSync(responseFile, JSON.stringify({ confirm: true, briefHash: brief.result.briefHash }));
+
+	const switched = await runCli([...argv, '--response-file', responseFile], options);
+	assert.match(switched.result.error.message, /confirmation is missing or stale/);
+	configure([{ ...route, runtimeDigest: 'b'.repeat(64) }]);
+	const stale = await runCli([...pinnedArgs, '--response-file', responseFile], options);
+	assert.match(stale.result.error.message, /confirmation is missing or stale/);
+	assert.ok(seen.every(args => args[0] === 'check-spec'));
+	configure([route]);
+	const refused = await runCli([...pinnedArgs, '--response-file', responseFile], options);
+	assert.equal(refused.result.error.metadata.reason, 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED');
+	assert.deepEqual(seen.at(-1), ['start', '--goal-file', goalFile, '--executor', 'minimal',
+		'--implementation-route', route.routeId, '--json']);
+	assert.equal(fs.existsSync(path.join(rootDir, 'tools/.agent-sdlc')), false);
+});
 
 test('@ac AC-03: An unready draft does not start a run', async () => {
 	const dir = makeTempDir('ac03');

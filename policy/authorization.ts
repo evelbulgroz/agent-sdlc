@@ -145,6 +145,17 @@ export interface ValidateAuthorizationOptions {
 
 export function validateAuthorizationEnvelope(
 	envelope: unknown,
+	options: ValidateAuthorizationOptions = {},
+): RunAuthorization {
+	const validated = validateRunAuthorization(envelope);
+	if (validated.schemaVersion === '2.0.0' && validated.implementationRouteId !== null) {
+		throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned implementation approval requires a qualified route selection');
+	}
+	return validateAuthorizationScope(validated, options);
+}
+
+export function validateAuthorizationScope(
+	validated: Readonly<RunAuthorization>,
 	{
 		currentRunId,
 		currentBaseCommitSha,
@@ -155,8 +166,6 @@ export function validateAuthorizationEnvelope(
 		now = new Date(),
 	}: ValidateAuthorizationOptions = {},
 ): RunAuthorization {
-	const validated = validateRunAuthorization(envelope);
-
 	if (currentRunId && validated.runId !== currentRunId) {
 		throw new SdlcError(
 			'AUTHORIZATION_INVALID',

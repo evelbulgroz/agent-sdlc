@@ -150,3 +150,15 @@ export function writeSyntheticHostProfile(rootDir: string, overrides: Record<str
 	return profile;
 }
 
+export function implementationRouteFixture() {
+	return {
+		routeId: 'approved-route', profile: 'fixture-implementer', transport: 'cli-segment',
+		runtimeDigest: 'a'.repeat(64), credential: { mode: 'dedicated-api-key', slot: 'fixture-key-slot' },
+		maxCostCeilingMicrousd: 25_000,
+		dataScope: {
+			readablePaths: ['src/a.ts', 'src/b.ts'], artifactKinds: ['approved-spec'],
+			checks: [{ checkId: 'unit', maxOutputBytes: 512 }],
+		},
+	};
+}
+

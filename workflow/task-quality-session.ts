@@ -14,6 +14,7 @@ import { materializeSliceCheckpoint } from './checkpoint-materialization.ts';
 import { createTaskSourceObserver, executeCheckpointObligations, qualityParentRevisionHash, qualityTaskBinding, sourcePreparationHash } from './quality-checkpoints.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from './node-helpers.ts';
 import { timedSpan } from '../persistence/run-spans.ts';
+import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 
 export function createTaskQualitySession(
 	runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, plan: TaskPlan,
@@ -34,11 +35,7 @@ export function createTaskQualitySession(
 		preparationSelectionHash: snapshot.preparationSelectionHash ?? null,
 		adapters: plan.adapterBindings,
 	});
-	quality.initializeBudget({
-		schemaVersion: '1.0.0', runId: snapshot.runId, qualityPolicyHash: plan.qualityPolicyHash, revision: 0,
-		counters: { executionInvocations: 0, executionDurationMs: 0, logicalDispatches: 0,
-			physicalCalls: 0, inputTokens: 0, outputTokens: 0 }, reservations: [],
-	}, policy);
+	initializeTaskQualityBudget(quality, snapshot.runId, qualityPolicyHash, policy);
 	const closurePlan: ClosurePlan = { ...plan, slices: plan.slices };
 	const closureStatus = (sliceId: string): string | null => {
 		const currentRevisions = new Map((staging ? [...staging.revisions.values()] : quality.listCurrentTaskRevisions(snapshot.runId))

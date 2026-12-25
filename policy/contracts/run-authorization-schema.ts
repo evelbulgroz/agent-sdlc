@@ -11,6 +11,8 @@ import {
 	validateRunId,
 } from './primitives.ts';
 import { RUNTIME_SCHEMA_VERSION } from './runtime-vocabulary.ts';
+import { ExactImplementationPathSchema, ImplementationRouteIdSchema } from './implementation-declaration.ts';
+export { ImplementationRouteIdSchema };
 import {
 	AuthorizedQualityPlanSchema,
 	validateAuthorizedQualityPlan,
@@ -42,8 +44,37 @@ const CandidateWorkspaceSchema = z.array(z.strictObject({
 	}
 });
 
-export const RunAuthorizationRecordSchema = z.object({
-	schemaVersion: z.literal(RUNTIME_SCHEMA_VERSION),
+const sortedUnique = (keys: readonly string[]) => keys.every((key, index) => index === 0 || keys[index - 1] < key);
+export const ImplementationTransportSchema = z.enum(['api-call', 'cli-segment']);
+export const ImplementationCredentialModeSchema = z.literal('dedicated-api-key');
+export const ImplementationArtifactKindSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+export const ImplementationReadablePathsSchema = z.array(ExactImplementationPathSchema).max(1024).refine(sortedUnique).readonly();
+export const ImplementationChecksSchema = z.array(z.strictObject({
+	checkId: ImplementationRouteIdSchema, maxOutputBytes: z.number().int().positive(),
+}).readonly()).max(1024).refine(items => sortedUnique(items.map(item => item.checkId))).readonly();
+const dataScope = z.strictObject({
+	readablePaths: ImplementationReadablePathsSchema,
+	artifacts: z.array(z.strictObject({
+		kind: ImplementationArtifactKindSchema, digest: z.string().regex(HASH_PATTERN),
+	}).readonly()).max(1024).refine(items => sortedUnique(items.map(item => `${item.kind}:${item.digest}`))).readonly(),
+	checks: ImplementationChecksSchema,
+}).readonly();
+const pinnedApproval = z.strictObject({
+	schemaVersion: z.literal('2.0.0'),
+	implementationRouteId: ImplementationRouteIdSchema,
+	implementationTransport: ImplementationTransportSchema,
+	implementationCostCeilingMicrousd: z.number().int().positive(),
+	implementationDataScope: dataScope,
+	implementationCredentialMode: ImplementationCredentialModeSchema,
+});
+const unpinnedApproval = z.strictObject({
+	schemaVersion: z.literal('2.0.0'),
+	implementationRouteId: z.null(),
+});
+const implementationApprovalSchema = z.union([pinnedApproval, unpinnedApproval]);
+const routeKeys = Object.keys(pinnedApproval.shape).filter(key => key !== 'schemaVersion');
+
+const commonAuthorization = z.strictObject({
 	runId: z.string(),
 	approvedSpecHash: z.string(),
 	taskManifestHash: z.string().nullable(),
@@ -65,8 +96,40 @@ export const RunAuthorizationRecordSchema = z.object({
 	approvedAt: z.string(),
 	approvalMethod: z.string(),
 });
+export const RunAuthorizationRecordSchema = z.union([
+	commonAuthorization.extend({ schemaVersion: z.literal(RUNTIME_SCHEMA_VERSION) }),
+	commonAuthorization.extend(pinnedApproval.shape),
+	commonAuthorization.extend(unpinnedApproval.shape),
+]);
 export type RunAuthorizationRecord = z.infer<typeof RunAuthorizationRecordSchema>;
 export type RunAuthorization = RunAuthorizationRecord;
+type ImplementationApproval = z.infer<typeof implementationApprovalSchema>;
+
+export function implementationApprovalFields(auth: Readonly<RunAuthorizationRecord>): ImplementationApproval | null {
+	if (auth.schemaVersion !== '2.0.0') return null;
+	return implementationApprovalSchema.parse(Object.fromEntries(
+		Object.entries(auth).filter(([key]) => key === 'schemaVersion' || routeKeys.includes(key)),
+	));
+}
+
+export function decodeImplementationApproval(input: unknown): ImplementationApproval {
+	const result = implementationApprovalSchema.safeParse(input);
+	if (!result.success) failContract('Invalid route selection or data scope in runAuthorization');
+	return result.data;
+}
+
+function authorizationVersion(input: Record<string, unknown>): ImplementationApproval | { schemaVersion: typeof RUNTIME_SCHEMA_VERSION } {
+	if (input.schemaVersion === '2.0.0') {
+		return decodeImplementationApproval(Object.fromEntries(
+			Object.entries(input).filter(([key]) => key === 'schemaVersion' || routeKeys.includes(key)),
+		));
+	}
+	if (input.schemaVersion !== RUNTIME_SCHEMA_VERSION) failContract('Unsupported runAuthorization schemaVersion');
+	if (routeKeys.some(key => Object.hasOwn(input, key))) {
+		failContract('Legacy runAuthorization cannot contain implementation route fields');
+	}
+	return { schemaVersion: RUNTIME_SCHEMA_VERSION };
+}
 
 export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizationRecord> {
 	const keys = [
@@ -90,11 +153,10 @@ export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizat
 		'approvedAt',
 		'approvalMethod',
 		'targetBranch',
+		...routeKeys,
 	];
 	assertClosedContract(input, keys, 'runAuthorization');
-	if (input.schemaVersion !== RUNTIME_SCHEMA_VERSION) {
-		failContract('Unsupported runAuthorization schemaVersion');
-	}
+	const version = authorizationVersion(input);
 	const runId = validateRunId(input.runId);
 	if (typeof input.approvedSpecHash !== 'string' || !HASH_PATTERN.test(input.approvedSpecHash)) {
 		failContract('runAuthorization.approvedSpecHash is invalid');
@@ -218,7 +280,7 @@ export function validateRunAuthorization(input: unknown): Readonly<RunAuthorizat
 	const approvalMethod = contractNonEmptyString(input.approvalMethod, 'runAuthorization.approvalMethod');
 	const opsUnknown: unknown = allowedOpsRecord;
 	return Object.freeze({
-		schemaVersion: RUNTIME_SCHEMA_VERSION,
+		...version,
 		runId,
 		approvedSpecHash: input.approvedSpecHash,
 		taskManifestHash,

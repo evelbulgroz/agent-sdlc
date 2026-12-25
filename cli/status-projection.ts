@@ -25,7 +25,7 @@ import {
 } from '../policy/reversible-decisions.ts';
 import type { GitCliFn } from '../workflow/git-manager.ts';
 import { approvedInputHash, renderSpecification } from '../workflow/specification.ts';
-import { type ContinuationInputs, computeContinuation } from './continuation.ts';
+import { type ContinuationInputs, computeContinuation, pinnedQaPending } from './continuation.ts';
 import {
 	type StoredStatusDocument,
 	publishChangedContinuationCard as publishContinuationCard,
@@ -371,6 +371,7 @@ export class StatusProjection {
 			authorization: this.runtimeStore.getAuthorization(state.runId),
 			pendingInterrupt: pending && !qualityAnswerRecorded ? { ...pending, request: request ?? {} } : null,
 			qualityAnswerRecorded,
+			pinnedQaPending: pinnedQaPending(this.runtimeStore, state),
 			qualityRecoveryHalted: qualityAnswerRecorded && pending
 				? this.runtimeStore.quality.isAnswerRecoveryHalted(state.runId, pending.interruptId) : false,
 			continuationAttempts: state.blockedReason

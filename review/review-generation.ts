@@ -14,7 +14,7 @@ export type GenerationGitCliFn = (
 
 export interface ReviewGenerationStoreLike {
 	saveGeneration?(record: Readonly<GenerationRecord>): unknown;
-	getRun(runId: string): { runtimeRevision: number };
+	getRun(runId: string): { runtimeRevision: number; repairAccountingVersion?: '1.0.0' };
 	getLatestGeneration(runId: string): Readonly<GenerationRecord> | null;
 	recordReviewOutcome?(runId: string, generation: number, outcome: { reportHash: string; findingCount: number; hasP1: boolean }): { runtimeRevision: number };
 	getAuthorization(runId: string): { maxSemanticRepairs?: number; allowedPathPrefixes?: readonly string[] } | null;
@@ -23,7 +23,8 @@ export interface ReviewGenerationStoreLike {
 }
 
 export type SemanticRepairResponse =
-	| { kind: 'interrupt'; reason: 'HIGH_RISK_PATH_REPAIR_PROHIBITED' | 'ORACLE_PATH_REPAIR_PROHIBITED' | 'REPAIR_BUDGET_EXHAUSTED' }
+	| { kind: 'interrupt'; reason: 'HIGH_RISK_PATH_REPAIR_PROHIBITED' | 'ORACLE_PATH_REPAIR_PROHIBITED' |
+		'REPAIR_BUDGET_EXHAUSTED' | 'OPERATOR_REPAIR_APPROVAL_REQUIRED' }
 	| { kind: 'accepted'; generation: number; targetTreeSha: string | null; retryCount: number; runtimeRevision: number };
 
 export type HighRiskPathOptions =
@@ -437,6 +438,9 @@ export class ReviewGenerationAdapter {
 		}
 		if (allRelevantPaths.some(isOraclePath)) {
 			return { kind: 'interrupt', reason: 'ORACLE_PATH_REPAIR_PROHIBITED' };
+		}
+		if (run.repairAccountingVersion) {
+			return { kind: 'interrupt', reason: 'OPERATOR_REPAIR_APPROVAL_REQUIRED' };
 		}
 
 		const currentRepairs = this.runtimeStore.getSemanticRepairsCount?.(runId) ?? 0;

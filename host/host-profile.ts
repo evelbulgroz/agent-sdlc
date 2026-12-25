@@ -15,6 +15,7 @@ import { EngineConfigSchema } from './engine-config-schema.ts';
 import { ContractProducerRulesSchema, PolicyConfigSchema } from './policy-config-schema.ts';
 import { preparationContainmentPaths, VerificationPreparationSchema } from './verification-preparation-schema.ts';
 import { AdapterRegistrationSchema } from '../policy/contracts/quality-schema.ts';
+import { isSecretOrExcludedPath } from '../policy/secret-paths.ts';
 import { evidenceRegistrationFiles } from './command-evidence.ts';
 import { AcceptanceEvidenceSchema, acceptanceContainmentPaths, acceptanceVersionIssue } from './acceptance-evidence-schema.ts';
 import { ProductEvidenceSchema, productEvidenceContainmentPaths } from './product-evidence-schema.ts';
@@ -23,6 +24,7 @@ import {
 	HOST_PROFILE_SCHEMA_VERSION, LEGACY_HOST_PROFILE_SCHEMA_VERSION, PREVIOUS_HOST_PROFILE_SCHEMA_VERSION,
 } from './profile-version-gates.ts';
 import { GraduationsConfigSchema } from './graduations-config.ts';
+import { ImplementationRoutesSchema } from './implementation-route-schema.ts';
 import { invalidHostProfile, validateContainedRelativePath, validateRegexPattern } from './profile-validation.ts';
 
 export {
@@ -129,7 +131,7 @@ const BaseProfileFields = {
 	learnings: LearningsConfigSchema.optional(), telemetry: TelemetryConfigSchema.optional(), commandPolicy: CommandPolicySchema.optional(),
 	engine: EngineConfigSchema.optional(), verificationPreparation: VerificationPreparationSchema.optional(),
 	evidenceAdapters: z.array(AdapterRegistrationSchema).optional(), acceptanceEvidence: AcceptanceEvidenceSchema.optional(),
-	productEvidence: ProductEvidenceSchema.optional(),
+	productEvidence: ProductEvidenceSchema.optional(), implementationRoutes: ImplementationRoutesSchema.optional(),
 	qualificationFixture: z.strictObject({ spec: NonEmptyTokenSchema }).optional(),
 };
 
@@ -258,6 +260,13 @@ export function loadHostProfile(rootDir: string = REPOSITORY_ROOT): Readonly<Hos
 	for (const [p, f] of acceptanceContainmentPaths(profile.acceptanceEvidence)) checkRel(p, f);
 	for (const [p, f] of productEvidenceContainmentPaths(profile.productEvidence)) checkRel(p, f);
 	checkRel(profile.qualificationFixture?.spec, 'qualificationFixture.spec');
+	for (const [index, route] of (profile.implementationRoutes?.routes ?? []).entries()) {
+		const field = `implementationRoutes.routes[${index}].dataScope.readablePaths`;
+		checkRelList(route.dataScope.readablePaths, field);
+		if (route.dataScope.readablePaths.some(file => isSecretOrExcludedPath(file, profile.policy?.secretPaths))) {
+			invalidHostProfile(`${field} includes a secret or excluded path`, { fieldName: field });
+		}
+	}
 
 	if (profile.prompts) {
 		checkRel(profile.prompts.roleAddendaDir, 'prompts.roleAddendaDir');
@@ -347,8 +356,9 @@ export function hasHostProfile(rootDir: string): boolean {
 export function loadHostProfileOrFallback(rootDir: string = REPOSITORY_ROOT): Readonly<HostProfile> {
 	if (hasHostProfile(rootDir)) return loadHostProfile(rootDir);
 	if (rootDir !== REPOSITORY_ROOT && hasHostProfile(REPOSITORY_ROOT)) {
+		const { implementationRoutes: _localCapability, ...fallback } = loadHostProfile(REPOSITORY_ROOT);
 		return deepFreezeProfile({
-			...loadHostProfile(REPOSITORY_ROOT),
+			...fallback,
 			verify: { argv: [...DEFAULT_VERIFY_ARGV] },
 		});
 	}

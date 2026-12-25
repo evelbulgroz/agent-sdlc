@@ -226,6 +226,7 @@ export function routeAfterVerifier({ snapshot }: GraphStateValues): string {
 }
 
 export function routeAfterQaCritic({ snapshot }: GraphStateValues): string {
+	if (snapshot.implementationSelectionHash && snapshot.state === 'VERIFYING_PREFLIGHT') return 'execute_verifier';
 	if (snapshot.pendingInterruptId && snapshot.blockedReason === 'QUALITY_REVIEW_BLOCKED') return 'ask_quality_answer';
 	if (snapshot.state === 'EXECUTING_IMPLEMENTATION') return 'execute_tasks';
 	if (snapshot.state === 'COMMITTING_CHANGES') return 'create_local_commit';
@@ -394,6 +395,7 @@ export function wireWorkflowEdges<T extends WorkflowGraphBuilder>(graph: T): T {
 			end: END,
 		})
 		.addConditionalEdges('execute_qa_critic', routeAfterQaCritic, {
+			execute_verifier: 'execute_verifier',
 			ask_quality_answer: 'ask_quality_answer',
 			execute_tasks: 'execute_tasks',
 			create_local_commit: 'create_local_commit',

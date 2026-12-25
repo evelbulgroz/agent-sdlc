@@ -1,11 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RepositoryModelGovernor } from '../../adapters/model-governor.ts';
+import { resolveImplementationRouteCapability } from '../../host/implementation-route-capability.ts';
 import { archiveCompletedLedgerRuns } from '../../persistence/ledger-archive.ts';
+import { acquireRunMutation } from '../../persistence/run-mutation-lock.ts';
+import { resolveGovernorLedger } from '../../persistence/run-governor-paths.ts';
+import { readRunDiscard } from '../../persistence/run-discard-record.ts';
 import { createRuntimeDirectory, liveRunRoot, runsRootDir } from '../../persistence/run-paths.ts';
 import { SdlcError } from '../../policy/errors.ts';
 import { sha256 } from '../../policy/contracts/primitives.ts';
 import { assertSpecPromptFits } from '../spec-prompt-start.ts';
+import { assertPinnedStartConfirmation, pinnedStartInputs, type ConfirmedPinnedStart } from '../pinned-start.ts';
 import {
 	evaluateCanaryEligibility,
 	evaluateCurrentCanaryGate,
@@ -67,6 +72,8 @@ export async function startRun(
 		rootDir,
 		streams,
 		governor: injectedGovernor,
+		frozenRouteWorkspace,
+		confirmedPinnedStart,
 		onBoundary,
 		gitCli,
 		execCli,
@@ -77,6 +84,8 @@ export async function startRun(
 		rootDir: string;
 		streams?: CliStreams;
 		governor?: OpenContextOptions['governor'];
+		frozenRouteWorkspace?: OpenContextOptions['frozenRouteWorkspace'];
+		confirmedPinnedStart?: ConfirmedPinnedStart;
 		onBoundary?: OpenContextOptions['onBoundary'];
 		gitCli?: OpenContextOptions['gitCli'];
 		execCli?: OpenContextOptions['execCli'];
@@ -86,6 +95,16 @@ export async function startRun(
 	},
 ): Promise<Record<string, unknown>> {
 	const executor = resolveExecutorSelection(parsed, env);
+	const routeId = parsed.values.get('--implementation-route');
+	const route = routeId === undefined ? null : resolveImplementationRouteCapability(rootDir, routeId);
+	if (route && (!frozenRouteWorkspace || !injectedGovernor)) {
+		throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned implementation dispatch is not enabled', {
+			reason: 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED', routeId: route.routeId,
+		});
+	}
+	if (!route && confirmedPinnedStart) {
+		throw new SdlcError('STALE_RESPONSE', 'A confirmed pinned start cannot become an unpinned run');
+	}
 	const priorPair = priorTaskFlags(parsed.values.get('--prior-run'), parsed.values.get('--prior-task'));
 	const priorCheckout = priorPair
 		? loadPriorTaskCheckout({ rootDir, ...priorPair, ...(gitCli ? { gitCli } : {}) })
@@ -105,6 +124,8 @@ export async function startRun(
 		rootDir,
 		maxBytes: loaded.workflow.limits.maxGoalBytes,
 	}), priorCheckout?.authoredPaths ?? []);
+	const pinned = route ? pinnedStartInputs(route, goal, taskManifest) : null;
+	if (pinned) assertPinnedStartConfirmation(pinned, confirmedPinnedStart);
 	if (taskManifest && (!completeness.complete || !acceptanceCriteriaQuality.complete)) {
 		throw new SdlcError(
 			'TASK_PLAN_INVALID',
@@ -154,11 +175,12 @@ export async function startRun(
 	let createdRunDir = false;
 	let createdRuntimeDir = false;
 	let canonicalInitializationCommitted = false;
+	const release = acquireRunMutation(rootDir, runId);
 	try {
-		if (fs.existsSync(runDir)) {
+		if (fs.existsSync(runDir) || resolveGovernorLedger(rootDir, runId) || readRunDiscard(rootDir, runId)) {
 			throw new SdlcError(
 				'RUN_ALREADY_EXISTS',
-				`Run directory already exists for slug '${slug}'`,
+				`Run directory or governor ledger already exists for slug '${slug}'`,
 				{ slug },
 			);
 		}
@@ -178,10 +200,6 @@ export async function startRun(
 			'utf8',
 		);
 		if (priorCheckout) writePriorTaskHandoff(rootDir, runId, priorCheckout);
-		const staleLedgerPath = path.join(rootDir, 'tools/.model-usage/runs', `${runId}.json`);
-		if (fs.existsSync(staleLedgerPath)) {
-			fs.unlinkSync(staleLedgerPath);
-		}
 		// Auto-archive completed/stale model-usage runs to maintain instance token headroom
 		const autoArchive = archiveCompletedLedgerRuns(rootDir, { currentRunId: runId });
 		if (autoArchive.archived.length > 0) {
@@ -193,6 +211,7 @@ export async function startRun(
 			rootDir,
 			runId,
 			governor,
+			frozenRouteWorkspace: pinned ? frozenRouteWorkspace : undefined,
 			registry,
 			onBoundary,
 			gitCli,
@@ -213,10 +232,22 @@ export async function startRun(
 					authorVendor,
 					taskManifest,
 					expectedTaskManifestHash:
-						taskManifest === null ? null : taskManifestHash(taskManifest),
+						pinned?.taskManifestHash ?? (taskManifest === null ? null : taskManifestHash(taskManifest)),
+					...(pinned ? { implementationSelection: {
+						routeId: pinned.routeId, capabilityDigest: pinned.capabilityDigest,
+					} } : {}),
 					...(executor ? { executor } : {}),
 				});
 				canonicalInitializationCommitted = true;
+				context.store.recordDiagnostic({
+					diagnosticId: `route-intent:${runId}`, runId, taskId: 'task-0', kind: 'route.intent',
+					payload: {
+						schemaVersion: '1.0.0', pinMode: pinned ? 'pinned' : 'unpinned',
+						...(route ? { routeId: route.routeId, transport: route.transport } : {}),
+						obligationsDigest: obligationsDocument ? sha256(obligationsDocument) : null,
+						obligationsPresent: Boolean(obligationsDocument),
+					},
+				});
 				if (obligationsDocument) writeProductObligations(rootDir, runId, obligationsDocument);
 			} catch (error: unknown) {
 				canonicalInitializationCommitted = context.store.hasRun(runId);
@@ -240,5 +271,7 @@ export async function startRun(
 			fs.rmSync(runDir, { recursive: true, force: true });
 		}
 		throw error;
+	} finally {
+		release();
 	}
 }

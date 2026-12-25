@@ -181,6 +181,9 @@ export const LEGACY_SCHEMA_V3_DOWNGRADE = `
 			DROP TABLE IF EXISTS git_commits;
 			DROP TABLE IF EXISTS critic_reviews;
 			DROP TABLE IF EXISTS optional_role_executions;
+			DROP TABLE IF EXISTS implementation_candidate_revisions;
+			DROP TABLE IF EXISTS implementation_attempts;
+			DROP TABLE IF EXISTS implementation_route_approvals;
 			DELETE FROM schema_migrations WHERE version >= 4;
 			INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, '2026-09-03T00:00:00.000Z');
 		`;
@@ -415,6 +418,9 @@ export const LEGACY_SCHEMA_V5 = `
 export const LEGACY_LEARNING_TABLES_V7 = `
 			DROP TABLE learning_outbox;
 			DROP TABLE candidate_learnings;
+			DROP TABLE IF EXISTS implementation_candidate_revisions;
+			DROP TABLE IF EXISTS implementation_attempts;
+			DROP TABLE IF EXISTS implementation_route_approvals;
 			UPDATE schema_migrations SET version = 7;
 			CREATE TABLE candidate_learnings (
 				candidate_id TEXT PRIMARY KEY,
@@ -445,5 +451,8 @@ export const LEGACY_LEARNING_TABLES_V7 = `
 
 export const LEGACY_SCHEMA_V8_WITHOUT_FRICTION = `
 			DROP TABLE IF EXISTS prompt_friction_findings;
+			DROP TABLE IF EXISTS implementation_candidate_revisions;
+			DROP TABLE IF EXISTS implementation_attempts;
+			DROP TABLE IF EXISTS implementation_route_approvals;
 			UPDATE schema_migrations SET version = 8;
 		`;

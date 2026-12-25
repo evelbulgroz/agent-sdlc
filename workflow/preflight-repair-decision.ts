@@ -5,6 +5,7 @@ import { assertTaskPlanHash, sha256, type RuntimeState } from '../policy/contrac
 import { SdlcError } from '../policy/errors.ts';
 import { getAndValidateAuthorization, getRunCheckpointQualityPolicy, resolvePreflightWorktree,
 	type WorkflowRuntimeLike } from './node-helpers.ts';
+import { preflightRepairBudget } from './semantic-repair-accounting.ts';
 
 function invalid(): never {
 	throw new SdlcError('INVALID_INPUT', 'Preflight repair decision is stale, consumed, or outside authorization');
@@ -20,7 +21,7 @@ export function preflightRepairDecisionConsumed(
 }
 
 /**
- * Persist the decision and budget before execution. A consumed approval is never replayed after interruption.
+ * Persist the approval before execution. A consumed approval is never replayed after interruption.
  */
 export function consumePreflightRepairDecision({
 	runtime, snapshot, response,
@@ -51,6 +52,7 @@ export function consumePreflightRepairDecision({
 		assertTaskPlanHash(plan, current.taskPlanHash);
 		const task = plan.tasks.find((item) => item.taskId === card.binding.taskId);
 		if (!task) return invalid();
+		const budget = preflightRepairBudget(runtime.runtimeStore, current, auth.maxSemanticRepairs, task);
 		const profile = loadHostProfileOrFallback(runtime.rootDir);
 		const expected = makePreflightRepairCard({
 			runId: current.runId, runtimeRevision: current.runtimeRevision,
@@ -59,8 +61,8 @@ export function consumePreflightRepairDecision({
 			tasks: plan.tasks, allowedPackages: auth.allowedPackages, allowedPathPrefixes: auth.allowedPathPrefixes,
 			protectedPaths: [...(profile.policy?.protectedBaselinePaths ?? []), ...(profile.policy?.secretPaths ?? [])],
 			highRiskPaths: profile.policy?.highRiskPaths ?? [], allowedOperations: auth.allowedOperations,
-			runRemaining: auth.maxSemanticRepairs - (current.semanticRepairsCount ?? 0),
-			taskRemaining: (task.maxAutonomousRepairs ?? 2) - task.repairCount,
+			runRemaining: budget.runRemaining,
+			taskRemaining: budget.taskRemaining,
 		});
 		if (!expected || expected.bindingHash !== card.bindingHash) return invalid();
 		runtime.artifactStore.readJson(card.binding.failureArtifactHash);
@@ -69,13 +71,16 @@ export function consumePreflightRepairDecision({
 				worktreeDir: resolvePreflightWorktree(current), baseCommitSha: auth.baseCommitSha,
 				targetTreeSha: card.binding.candidateTreeSha,
 			});
-			runtime.runtimeStore.updateTaskStatus(current.runId, task.taskId, { repairCount: task.repairCount + 1 });
+			if (!current.repairAccountingVersion) {
+				runtime.runtimeStore.updateTaskStatus(current.runId, task.taskId, { repairCount: task.repairCount + 1 });
+			}
 		}
 		return runtime.transition(current, {
 			to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: `preflight-repair-decision-${card.bindingHash}`,
 			updates: {
 				blockedReason: 'PREFLIGHT_SEMANTIC_REPAIR_CONSUMED',
-				...(action === 'approve-preflight-repair' ? { semanticRepairsCount: (current.semanticRepairsCount ?? 0) + 1 } : {}),
+				...(action === 'approve-preflight-repair' && !current.repairAccountingVersion
+					? { semanticRepairsCount: (current.semanticRepairsCount ?? 0) + 1 } : {}),
 				lastError: {
 					code: 'PREFLIGHT_SEMANTIC_REPAIR_CONSUMED',
 					message: action === 'stop' ? 'Operator stopped preflight repair' : 'Preflight repair approval consumed',
@@ -114,7 +119,9 @@ export function claimPreflightRepairExecution({
 		if (!plan) return invalid();
 		assertTaskPlanHash(plan, current.taskPlanHash);
 		const task = plan.tasks.find((item) => item.taskId === card.binding.taskId);
-		if (!task || task.repairCount < 1 || (current.semanticRepairsCount ?? 0) < 1) return invalid();
+		if (!task) return invalid();
+		const budget = preflightRepairBudget(runtime.runtimeStore, current, auth.maxSemanticRepairs, task, 'approved');
+		if (!budget.valid) return invalid();
 		const profile = loadHostProfileOrFallback(runtime.rootDir);
 		const expected = makePreflightRepairCard({
 			runId: current.runId, runtimeRevision: card.binding.runtimeRevision,
@@ -123,8 +130,8 @@ export function claimPreflightRepairExecution({
 			tasks: plan.tasks, allowedPackages: auth.allowedPackages, allowedPathPrefixes: auth.allowedPathPrefixes,
 			protectedPaths: [...(profile.policy?.protectedBaselinePaths ?? []), ...(profile.policy?.secretPaths ?? [])],
 			highRiskPaths: profile.policy?.highRiskPaths ?? [], allowedOperations: auth.allowedOperations,
-			runRemaining: auth.maxSemanticRepairs - (current.semanticRepairsCount ?? 0) + 1,
-			taskRemaining: (task.maxAutonomousRepairs ?? 2) - task.repairCount + 1,
+			runRemaining: budget.runRemaining,
+			taskRemaining: budget.taskRemaining,
 		});
 		if (!expected || expected.bindingHash !== card.bindingHash) return invalid();
 		runtime.artifactStore.readJson(card.binding.failureArtifactHash);

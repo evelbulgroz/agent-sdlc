@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { executeEvidence } from '../host/evidence-port.ts';
+import { assertEvidenceDirectory } from '../host/evidence-files.ts';
 import { createEvidenceSourceObserver } from '../host/evidence-source.ts';
 import { createEvidenceRecordStore } from '../host/evidence-store.ts';
-import type { EvidenceInvocationContext } from '../host/evidence-types.ts';
+import type { CommandRunner, EvidenceInvocationContext } from '../host/evidence-types.ts';
 import { liveRunRoot } from '../persistence/run-paths.ts';
 import type { TaskQualityHooks, ExecutableTask } from '../execution/task-executor.ts';
 import { eligibleParentTasks, type ClosurePlan } from '../execution/eligible-closure.ts';
@@ -14,6 +15,7 @@ import type { CandidateBinding, Obligation, AdapterRegistration, TaskRevision, Q
 import type { TaskPlan, RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from './node-helpers.ts';
+import { getSelectedApproval } from './pinned-authorization.ts';
 
 type QualityPlan = TaskPlan & {
 	qualityPolicy: QualityPolicy; qualityPolicyHash: string;
@@ -28,15 +30,16 @@ function requireQualityPlan(plan: TaskPlan): QualityPlan {
 }
 
 export async function executeCheckpointObligations({
-	runtime, snapshot, plan: rawPlan, binding, worktreeDir, registryId, obligations, observeSource, toolResult,
+	runtime, snapshot, plan: rawPlan, binding, worktreeDir, registryId, obligations, observeSource, toolResult, isolatedCommand,
 }: {
 	runtime: WorkflowRuntimeLike; snapshot: Readonly<RuntimeState>; plan: TaskPlan;
 	binding: CandidateBinding; worktreeDir: string; registryId: string; obligations: Obligation[];
 	observeSource: EvidenceInvocationContext['observeSource'];
 	toolResult?: { reportPath?: string } | null;
+	isolatedCommand?: { run: CommandRunner; targetPackage: string; artifactRoot: string };
 }): Promise<string[]> {
 	const plan = requireQualityPlan(rawPlan);
-	const auth = getAndValidateAuthorization(runtime, snapshot);
+	const auth = isolatedCommand ? getSelectedApproval(runtime, snapshot) : getAndValidateAuthorization(runtime, snapshot);
 	const receiptHashes: string[] = [];
 	const groups = new Map<string, Obligation[]>();
 	for (const obligation of obligations) {
@@ -49,8 +52,11 @@ export async function executeCheckpointObligations({
 		const adapter = plan.adapterBindings.find(entry => sha256(entry) === first.adapterBindingHash);
 		if (!adapter) throw new SdlcError('INVALID_CONTRACT', 'Missing bound evidence adapter');
 		const operationId = `evidence-${sha256({ binding, group }).slice(0, 48)}`;
-		const artifactDirectory = path.join(liveRunRoot(runtime.rootDir), snapshot.runId, 'evidence-operations', operationId);
-		fs.mkdirSync(artifactDirectory, { recursive: true });
+		const artifactRoot = isolatedCommand?.artifactRoot ?? path.join(liveRunRoot(runtime.rootDir), snapshot.runId, 'evidence-operations');
+		if (isolatedCommand) assertEvidenceDirectory(artifactRoot);
+		const artifactDirectory = path.join(artifactRoot, operationId);
+		fs.mkdirSync(artifactDirectory, { recursive: true, ...(isolatedCommand ? { mode: 0o700 } : {}) });
+		if (isolatedCommand) assertEvidenceDirectory(artifactDirectory);
 		const request = {
 			schemaVersion: '1.0.0' as const, operationId, binding,
 			adapterBindingHash: first.adapterBindingHash, profileId: first.profileId,
@@ -61,7 +67,7 @@ export async function executeCheckpointObligations({
 		if (!ledger) throw new SdlcError('INVALID_CONTRACT', 'Evidence invocation has no persisted budget');
 		const remainingDurationMs = plan.qualityPolicy.execution.maxTotalDurationMs - ledger.counters.executionDurationMs;
 		if (remainingDurationMs <= 0) throw new SdlcError('BUDGET_EXHAUSTED', 'Evidence execution duration exhausted');
-		const targetPackage = auth.allowedPackages[0];
+		const targetPackage = isolatedCommand?.targetPackage ?? auth.allowedPackages[0];
 		if (!targetPackage) throw new SdlcError('AUTHORIZATION_INVALID', 'Evidence requires an authorized package');
 		const result = await executeEvidence(request, adapter, {
 			worktreeDir, artifactDirectory, worktreeRegistryId: registryId,
@@ -73,7 +79,8 @@ export async function executeCheckpointObligations({
 			...(toolResult?.reportPath ? { priorReportPath: toolResult.reportPath } : {}),
 		}, runtime.evidenceSpawn ?? spawn, createEvidenceRecordStore(runtime.runtimeStore, request), {
 			now: runtime.now,
-			onDiagnostics: (diagnostics) => {
+			...(isolatedCommand ? { runCommand: isolatedCommand.run } : {}),
+			onDiagnostics: isolatedCommand ? undefined : (diagnostics) => {
 				// Not the ledger diagnostics table: it stamps every record as a FALSE_ECONOMY_DETECTED event.
 				fs.appendFileSync(path.join(artifactDirectory, 'engine-diagnostics.jsonl'),
 					`${JSON.stringify({ operationId, checkpointId: binding.checkpointId, diagnostics })}\n`);

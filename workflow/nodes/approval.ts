@@ -9,6 +9,7 @@ import { SPEC_CRITIC_CAP, latestPhaseReview } from '../../review/critic-budget.t
 import { runSpecCritic } from '../../review/critic-gate.ts';
 import type { SpecDocumentPackingInput } from '../../review/critic-input-packing.ts';
 import { evaluateAcceptanceCriteriaQuality } from '../acceptance-criteria.ts';
+import { prefreezeDispatchEvidence } from '../prefreeze-route-authority.ts';
 import {
 	type GraphStateValues,
 	type WorkflowRuntimeLike,
@@ -56,6 +57,7 @@ export function createExecuteSpecCriticNode(runtime: WorkflowRuntimeLike) {
 				runtime,
 				snapshot: current,
 				draft,
+				beforeDispatch: prefreezeDispatchEvidence(runtime.runtimeStore, current, 'spec-critic'),
 			});
 		} catch (error: unknown) {
 			const deferred = deferUnavailableCritic(runtime, current, 'spec', error);

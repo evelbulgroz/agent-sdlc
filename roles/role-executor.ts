@@ -69,6 +69,7 @@ export interface RoleExecutorExecuteOptions {
 	maxQuestions: number;
 	criticFindings?: readonly unknown[];
 	phase?: string;
+	beforeDispatch?: (operationId: string, profile: string) => void;
 }
 
 export class RoleExecutor {
@@ -105,6 +106,7 @@ export class RoleExecutor {
 		maxQuestions,
 		criticFindings = [],
 		phase = 'synthesis',
+		beforeDispatch,
 	}: RoleExecutorExecuteOptions) {
 		const operationId = `${runId}:role:${roleHash.slice(0, 16)}:g${generation}`;
 		const existing = this.runtimeStore.getModelOperation(operationId);
@@ -180,6 +182,7 @@ export class RoleExecutor {
 			roleId: role.roleId,
 		});
 		try {
+			beforeDispatch?.(operationId, request.profile);
 			const result = await this.governor.execute(request);
 			const outObj =
 				result.output && typeof result.output === 'object'

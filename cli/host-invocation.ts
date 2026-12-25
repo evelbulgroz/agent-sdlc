@@ -17,6 +17,7 @@ import { HOST_CORRECTION_CHOICES, HOST_PREFLIGHT_REPAIR_CHOICES, HOST_QUALITY_AC
 import { SdlcError } from '../policy/errors.ts';
 import { exitCodeForContinuation } from './exit-codes.ts';
 import {
+	type ContinuationInputs,
 	type ContinuationStateLike,
 	computeContinuation,
 	isInfrastructureContinuation,
@@ -364,6 +365,7 @@ export function projectHostInvocation(
 		qualityAnswerRecorded = false,
 		qualityRecoveryHalted = false,
 		highRiskPaths = null,
+		pinnedQaPending = null,
 	}: {
 		authorization?: { baseCommitSha?: string | null; allowedPathPrefixes?: readonly string[] | null; [key: string]: unknown } | null;
 		pendingInterrupt?: HostInvocationInterruptInput | null;
@@ -371,6 +373,7 @@ export function projectHostInvocation(
 		qualityAnswerRecorded?: boolean;
 		qualityRecoveryHalted?: boolean;
 		highRiskPaths?: readonly string[] | null;
+		pinnedQaPending?: ContinuationInputs['pinnedQaPending'];
 	} = {},
 ): Readonly<HostInvocationRecord> {
 	const continuation = computeContinuation(state, {
@@ -380,6 +383,7 @@ export function projectHostInvocation(
 		qualityAnswerRecorded,
 		qualityRecoveryHalted,
 		highRiskPaths,
+		pinnedQaPending,
 	});
 	const exitCode = exitCodeForContinuation(continuation, state) ?? 3;
 	const interrupt = interruptView(pendingInterrupt);
@@ -416,6 +420,15 @@ export function projectHostInvocation(
 			retryAllowed,
 			responseDocument: null,
 			responseSlots: null,
+		});
+	}
+	if (interrupt?.kind === 'authorization' && state?.implementationSelectionHash) {
+		return finishCard({
+			executable: true, packetConsumed: true, exitCode,
+			argv: baseArgv(runId, 'resume', ['--response-file', '{response-file}']),
+			retryAllowed: false,
+			responseDocument: { schemaVersion: '1.0.0', interruptId: interrupt.interruptId, stateHash: interrupt.stateHash, envelope: null },
+			responseSlots: { field: 'envelope' },
 		});
 	}
 	if (interrupt?.kind === 'questions') return questionCard(runId, interrupt, exitCode);

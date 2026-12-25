@@ -16,6 +16,7 @@ export interface HumanResultInput extends Record<string, unknown> {
 	} | null;
 	owningContext?: string | null;
 	briefHash?: string;
+	implementationRoute?: { routeId: string; transport: string; maxCostCeilingMicrousd: number };
 	acceptanceCriteria?: readonly string[];
 	completeness?: {
 		complete?: boolean;
@@ -26,8 +27,9 @@ export interface HumanResultInput extends Record<string, unknown> {
 	passed?: number;
 	total?: number;
 	providerOperations?: number;
-	evidence?: { runs?: number; tasks?: number };
-	preferredRoute?: string | null;
+	evidence?: { runs?: number; tasks?: number; attempts?: number; gaps?: readonly unknown[] };
+	match?: { status: string } | null;
+	scope?: string;
 	violations?: ReadonlyArray<{ dimension: string; actual: unknown; maximum: unknown }>;
 	runId?: string;
 	inconclusiveCause?: string | null;
@@ -249,13 +251,19 @@ export function humanResult(
 			const remedies = occupiedRemedies(result);
 			return remedies.length > 0 ? [summary, ...remedies].join('\n') : summary;
 		}
+		const route = result.implementationRoute;
 		return [
 			`shell start: brief ready (owningContext=${result.owningContext ?? 'unknown'})`,
 			`briefHash: ${result.briefHash}`,
 			'acceptanceCriteria:',
 			...(result.acceptanceCriteria ?? []).map((criterion) => `- ${criterion}`),
-			'Resubmit shell start with --response-file {"confirm":true,"briefHash":"<briefHash>"} to start the run.',
-		].join('\n');
+			route
+				? `Implementation route: ${route.routeId} (${route.transport}), host ceiling ${route.maxCostCeilingMicrousd} micro-USD. Pinned dispatch is not enabled.`
+				: '',
+			!route || result.continuation?.action === 'answer'
+				? 'Resubmit shell start with --response-file {"confirm":true,"briefHash":"<briefHash>"} to start the run.'
+				: '',
+		].filter(Boolean).join('\n');
 	}
 	if (command === 'check-spec') {
 		const lines = [`check-spec: ready=${result.ready}`];
@@ -290,7 +298,13 @@ export function humanResult(
 		return `reliability report: ${result.status} (${result.evidence?.runs} runs, ${result.evidence?.tasks} tasks)`;
 	}
 	if (command === 'reliability routes') {
-		return `reliability routes: ${result.status}${result.preferredRoute ? ` preferred=${result.preferredRoute}` : ''}`;
+		const { runs, tasks, attempts, gaps } = result.evidence ?? {};
+		const counts = `${runs ?? 0} runs, ${tasks ?? 0} tasks, ${attempts ?? 0} observations, ${gaps?.length ?? 0} evidence gaps`;
+		return [
+			`reliability routes: ${result.status} (${counts})`,
+			result.scope,
+			result.match ? `Selected-run match: ${result.match.status}` : null,
+		].filter(Boolean).join('\n');
 	}
 	if (command === 'canary check') {
 		const lines = [`canary check: ${result.status}`];

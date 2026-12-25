@@ -97,6 +97,10 @@ test('@ac AC-01 @case AC-01.2 package.json declares package-local scripts, build
 			types: './dist/cli/auto-prune.d.ts',
 			default: './dist/cli/auto-prune.js',
 		},
+		'./native-codex': {
+			types: './dist/cli/native-codex.d.ts',
+			default: './dist/cli/native-codex.js',
+		},
 	});
 	assert.equal(pkg.scripts?.sdlc, 'node ./cli/cli.ts');
 	assert.equal(pkg.scripts?.review, 'node ./review/agent-review.ts');
@@ -108,7 +112,7 @@ test('@ac AC-01 @case AC-01.2 package.json declares package-local scripts, build
 	assert.equal(pkg.scripts?.['test:unit'].includes('cd ../..'), false);
 	assert.equal(typeof pkg.scripts?.build, 'string');
 	assert.equal(pkg.scripts?.test, undefined);
-	assert.equal(pkg.dependencies?.['@evelbulgroz/model-usage-govenor'], '1.2.1');
+	assert.equal(pkg.dependencies?.['@evelbulgroz/model-usage-govenor'], '1.4.0-rc.3');
 	assert.equal(pkg.dependencies?.['@langchain/langgraph'], '1.4.13');
 	assert.equal(pkg.dependencies?.['@langchain/langgraph-checkpoint'], '1.1.5');
 	assert.equal(pkg.dependencies?.zod, '4.5.4');
@@ -157,6 +161,24 @@ test('@ac AC-03 @case AC-03.2 dist/cli/cli.js help and dist/review/agent-review.
 		);
 		assert.equal(cliRes.status, 0, `${cliRes.stdout ?? ''}\n${cliRes.stderr ?? ''}`);
 		assert.match(cliRes.stdout, /Usage:/);
+
+		const nativeRes = spawnSync(process.execPath, ['--input-type=module', '-e', `
+			import assert from 'node:assert/strict';
+			import { createNativeCodexCli } from '@evelbulgroz/agent-sdlc/native-codex';
+			const rootDir = process.cwd();
+			const options = {
+				rootDir, policyPath: rootDir + '/policy.json', stateRoot: rootDir + '/ledger',
+				expectedPolicyDigest: 'a'.repeat(64), signal: new AbortController().signal,
+				codex: { version: '0.178.0', credentialEnv: 'CODEX_PACKAGE_TEST_KEY', binary: rootDir + '/codex',
+					companion: rootDir + '/companion', ca: rootDir + '/ca', artifactRoot: rootDir, delegatedRoot: rootDir },
+			};
+			assert.throws(() => createNativeCodexCli(options), { code: 'INVALID_INPUT' });
+			const cli = createNativeCodexCli({ ...options, ledgerWrites: 'readers-upgraded' });
+			const outcome = await cli(['help']);
+			assert.equal(outcome.exitCode, 0);
+			assert.match(outcome.human, /Usage:/);
+		`], { cwd: tempHost, encoding: 'utf8', timeout: 30_000 });
+		assert.equal(nativeRes.status, 0, `${nativeRes.stdout ?? ''}\n${nativeRes.stderr ?? ''}`);
 
 		const reviewRes = spawnSync(
 			process.execPath,

@@ -52,6 +52,8 @@ export interface ReviewerRequestLike {
 	[key: string]: unknown;
 }
 
+export type ReviewerAttemptGuard = (request: ReviewerRequestLike, cached: boolean) => Record<string, unknown>;
+
 function isReviewOutputError(error: unknown): boolean {
 	if (!error || typeof error !== 'object' || !('code' in error)) return false;
 	return typeof error.code === 'string' && ['INVALID_CONTRACT', 'MODEL_OUTPUT_INVALID'].includes(error.code);
@@ -76,6 +78,7 @@ export async function executeReviewerWithRetry<TEvaluated = Record<string, unkno
 	runtimeStore,
 	artifactStore,
 	request,
+	guardAttempt,
 	runId,
 	generation,
 }: {
@@ -84,6 +87,7 @@ export async function executeReviewerWithRetry<TEvaluated = Record<string, unkno
 	runtimeStore: ReviewerRuntimeStoreLike;
 	artifactStore: ReviewerArtifactStoreLike;
 	request: ReviewerRequestLike;
+	guardAttempt?: ReviewerAttemptGuard;
 	runId: string;
 	generation: number;
 }): Promise<{ evaluated: TEvaluated; outputArtifact: string }> {
@@ -94,7 +98,15 @@ export async function executeReviewerWithRetry<TEvaluated = Record<string, unkno
 				? request.operationId
 				: `${request.operationId}:contract-retry-${attempt}`;
 		const existing = runtimeStore.getModelOperation(operationId);
+		const attemptRequest = {
+			...request,
+			operationId,
+			attribution: { ...request.attribution, nodeAttempt: attempt + 1 },
+			prompt: attempt === 0 ? request.prompt : retryPrompt(request.prompt,
+				guardAttempt ? 'The response did not satisfy the required review contract.' : previousError),
+		};
 		if (existing?.status === 'succeeded' && existing.outputArtifact) {
+			guardAttempt?.(attemptRequest, true);
 			const cached: unknown = artifactStore.readJson(existing.outputArtifact);
 			return {
 				evaluated: cached as TEvaluated,
@@ -112,18 +124,7 @@ export async function executeReviewerWithRetry<TEvaluated = Record<string, unkno
 			}
 			throw existingError;
 		}
-		const attemptRequest = {
-			...request,
-			operationId,
-			attribution: {
-				...request.attribution,
-				nodeAttempt: attempt + 1,
-			},
-			prompt:
-				attempt === 0
-					? request.prompt
-					: retryPrompt(request.prompt, previousError),
-		};
+		const governedRequest = guardAttempt ? guardAttempt(attemptRequest, false) : attemptRequest;
 		runtimeStore.recordModelOperation({
 			operationId,
 			runId,
@@ -133,7 +134,7 @@ export async function executeReviewerWithRetry<TEvaluated = Record<string, unkno
 			roleId: request.attribution.roleId,
 		});
 		try {
-			const result = await governor.execute(attemptRequest);
+			const result = await governor.execute(governedRequest);
 			const evaluated = evaluator.evaluate(result.output, {
 				runId,
 				generation,

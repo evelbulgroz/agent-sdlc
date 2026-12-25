@@ -20,11 +20,12 @@ import {
 	type CorrectionOwnerTask,
 } from '../cli/correction-reply.ts';
 import { integrationFailureFromState } from '../cli/status-integration-failure.ts';
-import type { RuntimeState } from '../policy/contracts.ts';
+import { sha256, type RuntimeState } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { isOraclePath } from '../review/review-generation.ts';
 import { readStaticImportGraph } from '../policy/static-import-graph.ts';
 import { createSyntheticCommit } from './worktrees.ts';
+import { projectedSemanticRepairs, semanticAttemptAdmission } from './semantic-repair-accounting.ts';
 import {
 	getAndValidateAuthorization,
 	type WorkflowRuntimeLike,
@@ -112,9 +113,9 @@ export function applyPreflightTaskRevision({
 		allowedPathPrefixes: auth.allowedPathPrefixes,
 	});
 	if (!owner?.targetTreeSha) throw new SdlcError('INVALID_CONTRACT', 'Correction owner has no task tree');
-	const repairs = snapshot.semanticRepairsCount ?? 0;
-	const worktreeDir = path.join(os.tmpdir(), `preflight-correction-${snapshot.runId}-${snapshot.runtimeRevision}`);
-	fs.rmSync(worktreeDir, { recursive: true, force: true });
+	const worktreePrefix = path.join(os.tmpdir(), `preflight-correction-${snapshot.runId}-${snapshot.runtimeRevision}`);
+	const worktreeDir = snapshot.repairAccountingVersion ? fs.mkdtempSync(`${worktreePrefix}-`) : worktreePrefix;
+	if (!snapshot.repairAccountingVersion) fs.rmSync(worktreeDir, { recursive: true, force: true });
 	try {
 		const checkout = createSyntheticCommit({
 			parentTreeSha: owner.targetTreeSha,
@@ -124,6 +125,10 @@ export function applyPreflightTaskRevision({
 			gitCli: runtime.gitCli,
 		});
 		runtime.gitCli('git', ['worktree', 'add', '--detach', worktreeDir, checkout], { cwd: runtime.rootDir });
+		semanticAttemptAdmission(runtime, snapshot, {
+			taskId: owner.taskId, attemptId: `deterministic:${snapshot.runtimeRevision}`, inputTree: owner.targetTreeSha,
+			approvalDigest: sha256({ offer, accepted }),
+		});
 		for (const file of accepted.paths) {
 			if (accepted.methods.some((method) => method.file === file)) continue;
 			fs.rmSync(path.join(worktreeDir, file), { force: true });
@@ -175,7 +180,7 @@ export function applyPreflightTaskRevision({
 			causalId: `integration-correction-${snapshot.runtimeRevision}`,
 			updates: {
 				blockedReason: null,
-				semanticRepairsCount: repairs,
+				semanticRepairsCount: projectedSemanticRepairs(runtime.runtimeStore, snapshot),
 				lastError: {
 					code: 'INTEGRATION_CORRECTION_APPLIED',
 					message: 'Operator correction stored on the owning task',

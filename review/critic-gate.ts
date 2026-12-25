@@ -109,10 +109,12 @@ export async function runSpecCritic({
 	runtime,
 	snapshot,
 	draft,
+	beforeDispatch,
 }: {
 	runtime: CriticGateRuntimeLike;
 	snapshot: CriticGateSnapshot;
 	draft: SpecDocumentPackingInput & { goal?: string; acceptanceCriteria?: readonly string[] };
+	beforeDispatch?: (operationId: string, profile: string) => void;
 }): Promise<Readonly<CriticGateResult>> {
 	assertCriticAllowed({ phase: 'spec', snapshot });
 	const artifactHash = snapshot.draftHash;
@@ -176,6 +178,7 @@ export async function runSpecCritic({
 		specSummary: draft.goal,
 		acceptanceCriteria: draft.acceptanceCriteria ?? [],
 		documentText: packSpecDocument(draft),
+		beforeDispatch,
 		artifactHash,
 		attemptKey,
 	});
@@ -204,10 +207,12 @@ export async function runPlanCritic({
 	runtime,
 	snapshot,
 	plan,
+	beforeDispatch,
 }: {
 	runtime: CriticGateRuntimeLike;
 	snapshot: CriticGateSnapshot;
 	plan: PlanDocumentPackingInput;
+	beforeDispatch?: (operationId: string, profile: string) => void;
 }): Promise<Readonly<CriticGateResult>> {
 	assertCriticAllowed({ phase: 'plan', snapshot });
 	if (!snapshot.taskPlanHash) {
@@ -271,6 +276,7 @@ export async function runPlanCritic({
 		promptPolicy: loaded.promptPolicy,
 		requestedLimits: loaded.role?.requestedLimits,
 		documentText: packPlanDocument(plan),
+		beforeDispatch,
 		artifactHash,
 		attemptKey,
 	});

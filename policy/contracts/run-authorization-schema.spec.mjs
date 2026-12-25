@@ -5,8 +5,8 @@ import { adapterBindingHash } from './quality-schema.ts';
 import { commandRegistrationFixture } from '../../testing/command-registration-fixture.ts';
 import { CANDIDATE_MAX_BYTES, CANDIDATE_MAX_LINES, PACKET_MAX_BYTES, PACKET_MAX_LINES } from '../review-input-budget.ts';
 
-test('run authorization contracts validate permissions, path boundaries, and immutability', () => {
-	const validAuth = {
+function legacyAuthorization() {
+	return {
 		schemaVersion: '1.0.0',
 		runId: '2026-09-04-auth-test',
 		approvedSpecHash: 'a'.repeat(64),
@@ -29,7 +29,10 @@ test('run authorization contracts validate permissions, path boundaries, and imm
 		approvedAt: new Date().toISOString(),
 		approvalMethod: 'cli_prompt',
 	};
+}
 
+test('run authorization contracts validate permissions, path boundaries, and immutability', () => {
+	const validAuth = legacyAuthorization();
 	const parsed = validateRunAuthorization(validAuth);
 	assert.equal(parsed.runId, '2026-09-04-auth-test');
 	assert.equal(parsed.maxSemanticRepairs, 2);
@@ -207,7 +210,44 @@ test('run authorization contracts validate permissions, path boundaries, and imm
 
 	// Unsupported schema version
 	assert.throws(
-		() => validateRunAuthorization({ ...validAuth, schemaVersion: '2.0.0' }),
+		() => validateRunAuthorization({ ...validAuth, schemaVersion: '3.0.0' }),
 		/Unsupported runAuthorization schemaVersion/,
 	);
+});
+
+test('implementation approval binds an exact route, cost, credential mode, and closed canonical scope', () => {
+	const legacy = legacyAuthorization();
+	const fields = {
+		schemaVersion: '2.0.0', implementationRouteId: 'approved-route', implementationTransport: 'api-call',
+		implementationCostCeilingMicrousd: 25_000, implementationCredentialMode: 'dedicated-api-key',
+		implementationDataScope: {
+			readablePaths: ['src/a.ts', 'src/b.ts'],
+			artifacts: [{ kind: 'approved-spec', digest: 'd'.repeat(64) }],
+			checks: [{ checkId: 'unit', maxOutputBytes: 512 }],
+		},
+	};
+	const pin = { ...legacy, ...fields };
+	const parsed = validateRunAuthorization(pin);
+	assert.deepEqual(parsed.implementationDataScope, fields.implementationDataScope);
+	assert.equal(parsed.implementationCostCeilingMicrousd, 25_000);
+	assert.throws(() => parsed.implementationDataScope.checks[0].maxOutputBytes++, TypeError);
+	assert.throws(() => validateRunAuthorization({ ...pin, schemaVersion: '1.0.0' }), /Legacy.*route fields/);
+	assert.equal(validateRunAuthorization({ ...legacy, schemaVersion: '2.0.0', implementationRouteId: null }).implementationRouteId, null);
+	assert.equal(validateRunAuthorization({ ...pin, implementationDataScope: { readablePaths: [], artifacts: [], checks: [] } })
+		.implementationDataScope.readablePaths.length, 0);
+
+	for (const change of [
+		{ implementationRouteId: null }, { implementationRouteId: '' }, { implementationRouteId: undefined },
+		{ implementationCostCeilingMicrousd: 0 }, { implementationCostCeilingMicrousd: Number.MAX_SAFE_INTEGER + 1 },
+		{ implementationCredentialMode: 'vendor-session' }, { implementationTransport: 'auto' }, { implementationDataScope: null },
+		...['/src/a.ts', '../secret', 'src/../secret', 'src\\a.ts', 'src/*', 'src//a.ts', '.git/config'].map(
+			value => ({ implementationDataScope: { ...fields.implementationDataScope, readablePaths: [value] } })),
+		{ implementationDataScope: { ...fields.implementationDataScope, readablePaths: ['src/a.ts', 'src/a.ts'] } },
+		{ implementationDataScope: { ...fields.implementationDataScope, readablePaths: ['src/b.ts', 'src/a.ts'] } },
+		{ implementationDataScope: { ...fields.implementationDataScope, checks: [{ checkId: 'unit', maxOutputBytes: 0 }] } },
+		{ implementationDataScope: { ...fields.implementationDataScope, artifacts: [{ kind: 'approved-spec', digest: 'short' }] } },
+		{ implementationDataScope: { ...fields.implementationDataScope, env: {} } },
+	]) {
+		assert.throws(() => validateRunAuthorization({ ...pin, ...change }), /Invalid route selection or data scope/);
+	}
 });

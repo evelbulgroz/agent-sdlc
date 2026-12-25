@@ -10,6 +10,7 @@ import {
 	evaluateAcceptanceCriteriaQuality,
 } from '../acceptance-criteria.ts';
 import { type GraphStateValues, type WorkflowRuntimeLike, blockForGovernorError } from '../node-helpers.ts';
+import { prefreezeDispatchEvidence } from '../prefreeze-route-authority.ts';
 import {
 	applyPatch,
 	approvedInputHash,
@@ -240,6 +241,7 @@ export function createExecuteConfiguredRoleNode(runtime: WorkflowRuntimeLike) {
 				maxQuestions: loaded.workflow.limits.maxQuestionsPerBatch,
 				phase,
 				criticFindings,
+				beforeDispatch: prefreezeDispatchEvidence(runtime.runtimeStore, snapshot, 'specifier'),
 			});
 			const resultRec = result as {
 				operationId: string;

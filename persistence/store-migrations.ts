@@ -5,6 +5,9 @@ import { upgradesV1ToV7 } from './migrations/upgrades-v1-v7.ts';
 import { upgradesV8ToV13 } from './migrations/upgrades-v8-v13.ts';
 import { upgradesFromV14 } from './migrations/upgrades-v14.ts';
 import { upgradesFromV15 } from './migrations/upgrades-v15.ts';
+import { applyImplementationAttemptSchema, upgradesFromV16 } from './migrations/upgrades-v16.ts';
+import { applyRouteApprovalSchema, upgradesFromV17 } from './migrations/upgrades-v17.ts';
+import { applyCandidateRevisionSchema, upgradesFromV18 } from './migrations/upgrades-v18.ts';
 import type { StoreDatabase } from './run-ledger.ts';
 import { applyQualitySchema } from './quality-storage.ts';
 
@@ -13,6 +16,9 @@ export const MIGRATION_LADDER: readonly MigrationStep[] = Object.freeze([
 	...upgradesV8ToV13,
 	...upgradesFromV14,
 	...upgradesFromV15,
+	...upgradesFromV16,
+	...upgradesFromV17,
+	...upgradesFromV18,
 ]);
 
 export function assertLadder(steps: readonly { version: number }[]): void {
@@ -96,6 +102,9 @@ export function migrateRuntimeStore(
 		transaction(() => {
 			applyBaselineSchema(database);
 			applyQualitySchema(database);
+			applyImplementationAttemptSchema(database);
+			applyRouteApprovalSchema(database);
+			applyCandidateRevisionSchema(database);
 			recordVersion(database, STORE_SCHEMA_VERSION);
 		});
 		return;

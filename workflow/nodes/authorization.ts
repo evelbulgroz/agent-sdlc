@@ -3,21 +3,11 @@
 import { interrupt } from '@langchain/langgraph';
 import { createAuthorizationInterrupt, validatePendingResponse } from '../../cli/hitl.ts';
 import { validateAuthorizationEnvelope } from '../../policy/authorization.ts';
-import type { RuntimeState } from '../../policy/contracts.ts';
-import type { GraphStateValues, WorkflowRuntimeLike } from '../node-helpers.ts';
-
-function readHeadCommitSha(runtime: WorkflowRuntimeLike): string {
-	try {
-		const raw = runtime.gitCli('git', ['rev-parse', 'HEAD'], {
-			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'pipe'],
-		});
-		const text = typeof raw === 'string' ? raw : raw.toString('utf8');
-		return text.trim();
-	} catch {
-		return '0000000000000000000000000000000000000000';
-	}
-}
+import { sha256, type RuntimeState } from '../../policy/contracts.ts';
+import { SdlcError } from '../../policy/errors.ts';
+import { assertOrdinaryAuthorizationAllowed } from '../../policy/implementation-selection.ts';
+import { readAuthorizationBaseCommit, type GraphStateValues, type WorkflowRuntimeLike } from '../node-helpers.ts';
+import { readPinnedAuthorizationCard } from '../pinned-authorization.ts';
 
 export function createPrepareAuthorizationNode(runtime: WorkflowRuntimeLike) {
 	return async ({
@@ -25,8 +15,9 @@ export function createPrepareAuthorizationNode(runtime: WorkflowRuntimeLike) {
 	}: GraphStateValues): Promise<{ snapshot: Readonly<RuntimeState> }> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced };
+		if (!runtime.frozenRouteWorkspace) assertOrdinaryAuthorizationAllowed(snapshot);
 		const auth = runtime.runtimeStore.getAuthorization(snapshot.runId);
-		if (auth) {
+		if (auth && !snapshot.implementationSelectionHash) {
 			const next = runtime.transition(snapshot, {
 				to: 'PLANNING_TASKS',
 				eventType: 'RUN_AUTHORIZED',
@@ -43,12 +34,14 @@ export function createPrepareAuthorizationNode(runtime: WorkflowRuntimeLike) {
 			});
 			return { snapshot: next };
 		}
-		const baseCommitSha = readHeadCommitSha(runtime);
+		const baseCommitSha = readAuthorizationBaseCommit(runtime);
+		const implementationRoute = readPinnedAuthorizationCard(runtime, snapshot, baseCommitSha);
 		const request = createAuthorizationInterrupt({
 			runId: snapshot.runId,
 			runtimeRevision: snapshot.runtimeRevision + 1,
 			approvedSpecHash: snapshot.approvedSpecHash ?? '',
 			baseCommitSha,
+			implementationRoute,
 		});
 		const requestArtifact = runtime.artifactStore.writeJson(
 			'authorization-interrupt',
@@ -104,38 +97,49 @@ export function createApplyAuthorizationNode(runtime: WorkflowRuntimeLike) {
 	}> => {
 		const advanced = runtime.currentOrAlreadyAdvanced(snapshot);
 		if (advanced) return { snapshot: advanced, humanResponse: null };
+		if (!runtime.frozenRouteWorkspace) assertOrdinaryAuthorizationAllowed(snapshot);
 		if (!snapshot.pendingInterruptId) return { snapshot, humanResponse: null };
 		const pending = runtime.runtimeStore.getInterrupt(snapshot.pendingInterruptId);
 		if (!pending) return { snapshot, humanResponse: null };
 		const request = runtime.artifactStore.readJson(pending.requestArtifact);
-		const validatedResult = validatePendingResponse({
+		const validated = validatePendingResponse({
 			rootDir: runtime.rootDir,
 			state: snapshot,
 			interrupt: pending,
 			request,
 			response: humanResponse,
-		}) as { response?: unknown; envelope?: unknown };
-		const rawEnvelope = validatedResult.response ?? validatedResult.envelope;
-		const envelope = validateAuthorizationEnvelope(rawEnvelope, {
+			now: runtime.now(),
+		});
+		const envelope = validated.envelope ?? validateAuthorizationEnvelope(validated.response, {
 			rootDir: runtime.rootDir,
 			currentRunId: snapshot.runId,
 			currentSpecHash: snapshot.approvedSpecHash ?? undefined,
 			currentTaskManifestHash: snapshot.taskManifestHash,
 			now: runtime.now(),
 		});
-		runtime.runtimeStore.saveAuthorization(envelope);
-		const next = runtime.transition(snapshot, {
-			to: 'PLANNING_TASKS',
-			eventType: 'RUN_AUTHORIZED',
-			causalId: pending.interruptId,
-			updates: {
-				pendingInterruptId: null,
-				approvedPlanPolicyHash: envelope.approvedPlanPolicyHash,
-				semanticRepairsCount: 0,
-			},
-			payload: { interruptId: pending.interruptId, authorization: envelope },
-			effects: { resolveInterruptId: pending.interruptId },
-		});
+		const apply = () => {
+			const recorded = runtime.runtimeStore.getInterrupt(pending.interruptId);
+			const responseArtifact = recorded?.responseArtifact;
+			if (snapshot.implementationSelectionHash && (!validated.envelope || recorded?.status !== 'RESPONSE_RECORDED' ||
+				!responseArtifact || sha256(runtime.artifactStore.readJson(responseArtifact)) !== sha256(validated.response))) {
+				throw new SdlcError('AUTHORIZATION_INVALID', 'Pinned authorization requires the exact recorded operator response');
+			}
+			runtime.runtimeStore.saveAuthorization(envelope);
+			return runtime.transition(snapshot, {
+				to: 'PLANNING_TASKS',
+				eventType: 'RUN_AUTHORIZED',
+				causalId: pending.interruptId,
+				updates: {
+					pendingInterruptId: null,
+					approvedPlanPolicyHash: envelope.approvedPlanPolicyHash,
+					semanticRepairsCount: 0,
+				},
+				payload: { interruptId: pending.interruptId, authorization: envelope, ...(snapshot.implementationSelectionHash
+					? { implementationSelectionHash: snapshot.implementationSelectionHash, responseArtifact } : {}) },
+				effects: { resolveInterruptId: pending.interruptId },
+			});
+		};
+		const next = snapshot.implementationSelectionHash ? runtime.runtimeStore.transaction(apply) : apply();
 		await runtime.onBoundary('authorization-transition-recorded', {
 			runId: next.runId,
 			runtimeRevision: next.runtimeRevision,

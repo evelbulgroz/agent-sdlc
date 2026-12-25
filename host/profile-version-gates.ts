@@ -97,10 +97,11 @@ export function assertProfileVersionGates(rawRecord: Record<string, unknown>): v
 		});
 	}
 
-	if (rawRecord.productEvidence !== undefined && rawRecord.schemaVersion !== HOST_PROFILE_SCHEMA_VERSION) {
-		invalidHostProfile(`Field 'productEvidence' requires schemaVersion '${HOST_PROFILE_SCHEMA_VERSION}'`, {
-			fieldName: 'productEvidence',
-			schemaVersion: String(rawRecord.schemaVersion),
-		});
+	for (const fieldName of ['productEvidence', 'implementationRoutes']) {
+		if (rawRecord[fieldName] !== undefined && rawRecord.schemaVersion !== HOST_PROFILE_SCHEMA_VERSION) {
+			invalidHostProfile(`Field '${fieldName}' requires schemaVersion '${HOST_PROFILE_SCHEMA_VERSION}'`, {
+				fieldName, schemaVersion: String(rawRecord.schemaVersion),
+			});
+		}
 	}
 }

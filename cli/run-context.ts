@@ -31,6 +31,7 @@ export interface OpenContextOptions {
 	readonly rootDir?: string;
 	readonly runId: string;
 	readonly governor?: WorkflowModelGovernor | null;
+	readonly frozenRouteWorkspace?: SdlcWorkflowRuntimeOptions['frozenRouteWorkspace'];
 	readonly registry?: RoleRegistry | null;
 	readonly onBoundary?: SdlcWorkflowRuntimeOptions['onBoundary'];
 	readonly gitCli?: GitCliFn;
@@ -61,6 +62,7 @@ export function openContext({
 	rootDir,
 	runId,
 	governor,
+	frozenRouteWorkspace,
 	registry,
 	onBoundary,
 	gitCli,
@@ -97,6 +99,7 @@ export function openContext({
 			artifactStore: artifacts,
 			registry: resolvedRegistry,
 			governor: resolvedGovernor,
+			frozenRouteWorkspace,
 			onBoundary,
 			gitCli,
 			execCli,

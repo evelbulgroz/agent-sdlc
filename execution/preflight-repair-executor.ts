@@ -10,6 +10,7 @@ import { checkpointHydrationBinding } from '../workflow/checkpoint-hydration.ts'
 import { hydrateWorktree } from '../workflow/hydration.ts';
 import { getAndValidateAuthorization, type WorkflowRuntimeLike } from '../workflow/node-helpers.ts';
 import { claimPreflightRepairExecution } from '../workflow/preflight-repair-decision.ts';
+import { preflightSemanticAttempt, projectedSemanticRepairs, semanticAttemptAdmission } from '../workflow/semantic-repair-accounting.ts';
 import { assertPlanFrozenThenCreateWorktree } from '../workflow/worktree-guard.ts';
 import { captureCandidateInventory } from './candidate-inventory.ts';
 import { MinimalExecutor, type MinimalExecuteResult } from './minimal-executor.ts';
@@ -113,6 +114,14 @@ export async function executeApprovedPreflightRepairEdit({
 	const packet = runtime.artifactStore.readJson(card.binding.failureArtifactHash);
 	const failureOutput = typeof packet.sanitizedOutput === 'string' ? sanitize(packet.sanitizedOutput).slice(-4096) : '';
 	const execution = await executor.execute({
+		routeEntry: 'preflight-repair',
+		...(claimed.repairAccountingVersion ? {
+			sourceAttemptId: () => preflightSemanticAttempt(card).attemptId,
+			admitSourceAttempt: () => {
+				captureCandidateInventory({ worktreeDir, baseCommitSha: auth.baseCommitSha, targetTreeSha: card.binding.candidateTreeSha });
+				semanticAttemptAdmission(runtime, claimed, preflightSemanticAttempt(card));
+			},
+		} : {}),
 		runId: claimed.runId, taskId: task.taskId, worktreeDir,
 		specSummary: `Repair the approved preflight failure in ${card.binding.diagnostic.testFile}. ` +
 			`Edit only: ${card.binding.editablePaths.join(', ')}.` +
@@ -144,7 +153,8 @@ export async function executeApprovedPreflightRepairEdit({
 	});
 	const captured = runtime.transition(active, {
 		to: 'ESCALATED', eventType: 'RUN_BLOCKED', causalId: `preflight-repair-captured-${card.bindingHash}`,
-		updates: { lastError: { code: 'PREFLIGHT_SEMANTIC_REPAIR_CONSUMED',
+		updates: { ...(claimed.repairAccountingVersion ? { semanticRepairsCount: projectedSemanticRepairs(runtime.runtimeStore, claimed) } : {}),
+			lastError: { code: 'PREFLIGHT_SEMANTIC_REPAIR_CONSUMED',
 			message: 'Approved preflight repair captured; verification and reconciliation are required',
 			metadata: { ...claimed.lastError?.metadata, preflightRepairEditArtifact: editArtifact,
 				preflightRepairWorktreePath: worktreeDir } } },

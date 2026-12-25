@@ -46,6 +46,12 @@ test('runtime state with closed keys for Slice 4 validates strictly', () => {
 	assert.equal(parsedState.taskPlanHash, '5'.repeat(64));
 	assert.equal(parsedState.activeTaskId, 'billing-task');
 	assert.equal(Object.hasOwn(parsedState, 'executor'), false);
+	assert.equal(Object.hasOwn(parsedState, 'repairAccountingVersion'), false);
+	assert.equal(validateRuntimeState({ ...validRuntimeState, repairAccountingVersion: '1.0.0' }).repairAccountingVersion, '1.0.0');
+	for (const repairAccountingVersion of [null, '', '2.0.0']) {
+		assert.throws(() => validateRuntimeState({ ...validRuntimeState, repairAccountingVersion }),
+			{ code: 'INVALID_CONTRACT', message: /Unsupported repair accounting version/ });
+	}
 });
 
 test('@ac AC-03 @case AC-03.1 @case AC-03.2 stored executor must be minimal or omitted', () => {
@@ -108,8 +114,8 @@ test('EVENT_TYPES contains FALSE_ECONOMY_DETECTED', () => {
 	assert.ok(EVENT_TYPES.includes('FALSE_ECONOMY_DETECTED'));
 });
 
-test('STORE_SCHEMA_VERSION is 15 and EVENT_TYPES includes friction events', () => {
-	assert.equal(STORE_SCHEMA_VERSION, 15);
+test('STORE_SCHEMA_VERSION is 17 and EVENT_TYPES includes friction events', () => {
+	assert.equal(STORE_SCHEMA_VERSION, 18);
 	assert.ok(EVENT_TYPES.includes('PROMPT_FRICTION_DETECTED'));
 	assert.ok(EVENT_TYPES.includes('PROMPT_FRICTION_ANALYZED'));
 });

@@ -173,10 +173,10 @@ export function validateSanitizedRunSummary(input: unknown): Readonly<SanitizedR
 	return Object.freeze(summary as SanitizedRunSummary);
 }
 
-export function readRuntimeEvidence(databasePath: string): RuntimeEvidence {
-	let database: DatabaseSync | undefined;
+export function readRuntimeEvidence(databasePath: string, snapshot?: DatabaseSync): RuntimeEvidence {
+	let database = snapshot;
 	try {
-		database = new DatabaseSync(databasePath, { readOnly: true });
+		database ??= new DatabaseSync(databasePath, { readOnly: true });
 		const migration = database
 			.prepare('SELECT max(version) AS version FROM schema_migrations')
 			.get() as { version?: number | null } | undefined;
@@ -328,7 +328,7 @@ export function readRuntimeEvidence(databasePath: string): RuntimeEvidence {
 		}
 		throw invalidContract('Runtime evidence store is unreadable', error);
 	} finally {
-		database?.close();
+		if (!snapshot) database?.close();
 	}
 }
 

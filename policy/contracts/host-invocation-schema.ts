@@ -27,6 +27,9 @@ export const CONTINUATION_REASONS = Object.freeze([
 	'AUTHORIZATION_REQUIRED',
 	'HUMAN_RESPONSE_REQUIRED',
 	'INFRASTRUCTURE_RETRY',
+	'PINNED_QA_HANDOFF_PENDING',
+	'PINNED_PREFLIGHT_HANDOFF_PENDING',
+	'PINNED_PREFLIGHT_QUALIFIED',
 	'GIT_APPROVAL',
 	'COMPLETE',
 	'HALTED',
@@ -144,7 +147,8 @@ export const ResponseActionSlotSchema = z.object({
 	choices: z.array(z.string()).readonly(),
 	changes: HostInvocationChangeSlotSchema.optional(),
 });
-export type ResponseSlot = z.infer<typeof ResponseActionSlotSchema>;
+const ResponseEnvelopeSlotSchema = z.strictObject({ field: z.literal('envelope') });
+export type ResponseSlot = z.infer<typeof ResponseActionSlotSchema> | z.infer<typeof ResponseEnvelopeSlotSchema>;
 
 export const HostInvocationRecordSchema = z.object({
 	schemaVersion: z.literal('1.0.0'),
@@ -159,7 +163,7 @@ export const HostInvocationRecordSchema = z.object({
 	}),
 	responseDocument: z.record(z.string(), z.unknown()).nullable(),
 	responseSlots: z
-		.union([z.array(ResponseQuestionSlotSchema).readonly(), ResponseActionSlotSchema])
+		.union([z.array(ResponseQuestionSlotSchema).readonly(), ResponseActionSlotSchema, ResponseEnvelopeSlotSchema])
 		.nullable(),
 });
 export type HostInvocationRecord = z.infer<typeof HostInvocationRecordSchema>;
@@ -263,6 +267,13 @@ function validateHostResponse(document: unknown, slots: unknown): void {
 	}
 	if (typeof doc.stateHash !== 'string' || !HASH_PATTERN.test(doc.stateHash)) {
 		failContract('hostInvocation.responseDocument.stateHash is invalid');
+	}
+	if (Object.hasOwn(doc, 'envelope')) {
+		assertClosedContract(doc, ['schemaVersion', 'interruptId', 'stateHash', 'envelope'], 'hostInvocation.responseDocument');
+		if (doc.envelope !== null || !ResponseEnvelopeSlotSchema.safeParse(slots).success) {
+			failContract('hostInvocation authorization response requires an empty envelope slot');
+		}
+		return;
 	}
 	if (Object.hasOwn(doc, 'answers')) {
 		assertClosedContract(

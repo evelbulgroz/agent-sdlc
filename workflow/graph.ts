@@ -8,10 +8,11 @@ import { RuntimeStoreCheckpointer } from '../persistence/langgraph-checkpointer.
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
 import { validateAuthorizationEnvelope } from '../policy/authorization.ts';
 import {
-	RUNTIME_SCHEMA_VERSION, type RuntimeState, TERMINAL_STATES,
+	type RuntimeState, TERMINAL_STATES,
 	createEvent, sha256, validateRuntimeState,
 } from '../policy/contracts.ts';
 import { SdlcError, isGovernorRecoverableError } from '../policy/errors.ts';
+import { assertOrdinaryAuthorizationAllowed } from '../policy/implementation-selection.ts';
 import { RoleExecutor, type RoleExecutorGovernorPort } from '../roles/role-executor.ts';
 import type { RoleRegistry } from '../roles/role-registry.ts';
 import type { GitCliFn } from './git-manager.ts';
@@ -46,12 +47,12 @@ import {
 } from './nodes/spec-interview.ts';
 import { createHydrateWorkspaceNode, createPrepareWorkspaceNode } from './nodes/workspace.ts';
 import { createAskQualityAnswerNode, createApplyQualityAnswerNode } from './nodes/quality-answer.ts';
-import { approvedInputHash, parseSpecification, taskManifestHash } from './specification.ts';
+import { initializeWorkflowRun, type InitializeWorkflowOptions } from './initialize-run.ts';
 import { workflowGraphConfig, type WorkflowGraphConfig } from './graph-config.ts';
 
 export type ExecCliFn = GitCliFn;
 
-export interface SdlcWorkflowRuntimeOptions {
+export interface SdlcWorkflowRuntimeOptions extends Pick<WorkflowRuntimeLike, 'frozenRouteWorkspace'> {
 	evidenceSpawn?: import('../host/evidence-types.ts').EvidenceSpawn;
 	runtimeStore: WorkflowRuntimeStorePort;
 	artifactStore: WorkflowArtifactStorePort;
@@ -80,6 +81,7 @@ interface CompiledWorkflowGraph {
 
 export class SdlcWorkflowRuntime implements WorkflowRuntimeLike {
 	readonly evidenceSpawn?: import('../host/evidence-types.ts').EvidenceSpawn;
+	readonly frozenRouteWorkspace?: WorkflowRuntimeLike['frozenRouteWorkspace'];
 	readonly runtimeStore: WorkflowRuntimeStorePort;
 	readonly artifactStore: WorkflowArtifactStorePort;
 	readonly registry: RoleRegistry;
@@ -93,15 +95,15 @@ export class SdlcWorkflowRuntime implements WorkflowRuntimeLike {
 	readonly checkpointer: RuntimeStoreCheckpointer;
 	readonly roleExecutor: RoleExecutor;
 	readonly graph: CompiledWorkflowGraph;
-
 	constructor({
-		runtimeStore, artifactStore, registry, governor, evidenceSpawn,
+		runtimeStore, artifactStore, registry, governor, evidenceSpawn, frozenRouteWorkspace,
 		now = () => new Date(), onBoundary,
 		execCli = execFileSync as GitCliFn, gitCli = execFileSync as GitCliFn,
 		ghCli = execFileSync as GitCliFn, rootDir = REPOSITORY_ROOT,
 	}: SdlcWorkflowRuntimeOptions) {
 		this.runtimeStore = runtimeStore;
 		this.evidenceSpawn = evidenceSpawn;
+		this.frozenRouteWorkspace = frozenRouteWorkspace;
 		this.artifactStore = artifactStore;
 		this.registry = registry;
 		this.governor = governor;
@@ -121,93 +123,8 @@ export class SdlcWorkflowRuntime implements WorkflowRuntimeLike {
 		this.graph = buildGraph(this);
 	}
 
-	initialize({
-		runId,
-		goal,
-		authorVendor,
-		taskManifest = null,
-		expectedTaskManifestHash = null,
-		executor = null,
-	}: {
-		runId: string;
-		goal: string;
-		authorVendor?: string | null;
-		taskManifest?: unknown;
-		expectedTaskManifestHash?: string | null;
-		executor?: string | null;
-	}): Readonly<RuntimeState> {
-		const loaded = this.registry.load();
-		const goalArtifact = this.artifactStore.writeText('goal', goal);
-		const draft = parseSpecification(goal);
-		const draftArtifact = this.artifactStore.writeJson('specification-draft', draft);
-		const resolvedTaskManifestHash =
-			taskManifest === null ? null : taskManifestHash(taskManifest);
-		if (
-			expectedTaskManifestHash !== null &&
-			expectedTaskManifestHash !== resolvedTaskManifestHash
-		) {
-			throw new SdlcError(
-				'INVALID_CONTRACT',
-				'Task manifest bytes do not match the approved persisted manifest hash',
-			);
-		}
-		const taskManifestArtifact =
-			taskManifest === null
-				? null
-				: this.artifactStore.writeJson('task-manifest', taskManifest);
-		const now = this.now().toISOString();
-		const initial = validateRuntimeState({
-			schemaVersion: RUNTIME_SCHEMA_VERSION,
-			runId,
-			threadId: crypto.randomUUID(),
-			runtimeRevision: 0,
-			state: 'INITIALIZING',
-			goalArtifact,
-			draftArtifact,
-			draftHash: approvedInputHash(draft, resolvedTaskManifestHash),
-			taskManifestArtifact,
-			taskManifestHash: resolvedTaskManifestHash,
-			completeness: {
-				complete: false,
-				missingFields: [],
-				ambiguousFields: [],
-			},
-			pendingInterruptId: null,
-			approvedSpecHash: null,
-			authorVendor: authorVendor ?? null,
-			...(typeof executor === 'string' && executor.length > 0 ? { executor } : {}),
-			modelOperations: [],
-			blockedReason: null,
-			lastError: null,
-			...loaded.hashes,
-			completenessHash: null,
-			activeModelOperationId: null,
-			activeProposalArtifact: null,
-			interviewRound: 0,
-			specApprovalAttempt: 0,
-			specCriticRepairPending: false,
-			createdAt: now,
-			updatedAt: now,
-		});
-		const initialEvent = createEvent({
-			eventType: 'RUN_INITIALIZED',
-			runId,
-			runtimeRevision: 0,
-			state: initial,
-			input: { goalArtifact },
-			output: { draftArtifact },
-			causalId: 'initialize-run',
-			payload: { goalArtifact, draftArtifact },
-			now: this.now(),
-		});
-		this.runtimeStore.initializeRun(initial, initialEvent);
-		return this.transition(initial, {
-			to: 'SPEC_DRAFTING',
-			eventType: 'DRAFT_CREATED',
-			causalId: 'create-initial-draft',
-			updates: {},
-			payload: { draftArtifact },
-		});
+	initialize(options: InitializeWorkflowOptions): Readonly<RuntimeState> {
+		return initializeWorkflowRun(this, options);
 	}
 
 	async start(state: Readonly<RuntimeState>): Promise<Readonly<RuntimeState>> {
@@ -297,6 +214,7 @@ export class SdlcWorkflowRuntime implements WorkflowRuntimeLike {
 				`Cannot authorize run in state '${state.state}' (must be SPEC_APPROVED or WAITING_FOR_AUTHORIZATION)`,
 			);
 		}
+		assertOrdinaryAuthorizationAllowed(state);
 		const envelope = validateAuthorizationEnvelope(envelopeInput, {
 			rootDir: this.rootDir,
 			currentRunId: state.runId,

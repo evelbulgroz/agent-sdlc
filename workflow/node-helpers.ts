@@ -108,6 +108,7 @@ export interface WorkflowRuntimeStorePort extends CheckpointerStore {
 	saveGeneration(record: unknown): void;
 	getModelOperation(operationId: string): {
 		status?: string;
+		errorCode?: string | null;
 		outputArtifact?: string | null;
 		synthetic?: boolean;
 		usageRecordIds?: readonly string[];
@@ -130,6 +131,7 @@ export interface WorkflowArtifactStorePort {
 
 export interface WorkflowRuntimeLike {
 	readonly evidenceSpawn?: import('../host/evidence-types.ts').EvidenceSpawn;
+	readonly frozenRouteWorkspace?: import('./frozen-route-workspace.ts').FrozenRouteWorkspacePort;
 	readonly runtimeStore: WorkflowRuntimeStorePort;
 	readonly artifactStore: WorkflowArtifactStorePort;
 	readonly registry: RoleRegistry;
@@ -267,6 +269,19 @@ export function collectQaBriefAndAdvisories(
 	});
 
 	return { qaDivergences, coverageAdvisories, semanticReviewAdvisories };
+}
+
+export function readAuthorizationBaseCommit(runtime: Pick<WorkflowRuntimeLike, 'gitCli' | 'rootDir'>): string {
+	try {
+		const raw = runtime.gitCli('git', ['rev-parse', 'HEAD'], {
+			cwd: runtime.rootDir,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe'],
+		});
+		return (typeof raw === 'string' ? raw : raw.toString('utf8')).trim();
+	} catch {
+		return '0000000000000000000000000000000000000000';
+	}
 }
 
 export function getAndValidateAuthorization(
