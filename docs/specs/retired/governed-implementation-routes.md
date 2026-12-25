@@ -1,6 +1,6 @@
 # Governed implementation routes and continuous benchmarking
 
-Status: ready as a cross-repository coordination baseline, not a `shell start` goal or authorization to spend or deliver code. The [Agent SDLC implementation slices](agent-sdlc-route-rollout.md) are ready with separate gates.
+Status: retired 2026-12-25 (implemented in a1943c6). This file is no longer a coordination baseline for new work. Fitness App AC-12 and release step 3 remain later and were not implemented. `workflow/pilot-dispatch-guard.ts` is already absent; ordinary admission rejects legacy freeze authority. The [Agent SDLC slices](agent-sdlc-route-rollout.md) record the same deferral.
 
 ## End goal
 

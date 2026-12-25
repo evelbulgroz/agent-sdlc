@@ -1,6 +1,6 @@
 # Agent SDLC: governed implementation routes
 
-Status: ready for ordered implementation. Migration, activation, spend, and delivery remain separately gated. Parent: [Governed implementation routes](governed-implementation-routes.md). Upstream: [model-usage-govenor `1.4.0-rc.1`](https://github.com/evelbulgroz/model-usage-govenor/releases/tag/v1.4.0-rc.1).
+Status: retired 2026-12-25 (implemented in a1943c6). This file is no longer an implementation goal. Fitness App AC-12 remains later. Parent: [Governed implementation routes](governed-implementation-routes.md). Upstream pin: model-usage-govenor `1.4.0-rc.3`.
 
 ## End state
 

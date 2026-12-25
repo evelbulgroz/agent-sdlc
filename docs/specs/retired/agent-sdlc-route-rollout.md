@@ -1,6 +1,6 @@
 # Agent SDLC: implementation slices and upstream gates
 
-Status: ready for ordered implementation. Scope: independently reviewable slices of the [engine contract](agent-sdlc-governed-implementation-routes.md) and [evidence and discard contract](agent-sdlc-route-evidence-and-discard.md). Qualify each slice on its own; activation, spend, publication, and delivery remain separate.
+Status: retired 2026-12-25 (implemented in a1943c6). This file is no longer an implementation goal. Fitness App wrapper qualification remains later. Scope was the [engine contract](agent-sdlc-governed-implementation-routes.md) and [evidence and discard contract](agent-sdlc-route-evidence-and-discard.md).
 
 ## Implementation slices
 

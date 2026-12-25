@@ -2,6 +2,10 @@
 
 Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and actionable.
 
+## Governed Codex routes
+
+**Status (2026-12-25):** implemented in `a1943c6` and retired under `docs/specs/retired/`. The governor pin remains `1.4.0-rc.3`. Fitness App AC-12 and its wrapper preflight remain later. **Closed** for agent-sdlc and the governor.
+
 ## Reassess critic constraints and contributions
 
 **Origin:** downstream host canary (runs `2026-10-29-host-canary-4` to `-7`, October 2026).

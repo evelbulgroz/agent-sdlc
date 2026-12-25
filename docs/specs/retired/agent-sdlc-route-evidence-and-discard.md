@@ -1,6 +1,6 @@
 # Agent SDLC: implementation route evidence, discard, and pruning
 
-Status: ready companion to [Agent SDLC: governed implementation routes](agent-sdlc-governed-implementation-routes.md). Route activation, model spend, and deletion of historical evidence are not authorized. Read-only reporting can ship before live CLI enablement; it must label legacy gaps.
+Status: retired 2026-12-25 (implemented in a1943c6). This file is no longer an implementation goal. Companion: [Agent SDLC: governed implementation routes](agent-sdlc-governed-implementation-routes.md). Fitness App opt-in remains later. Route activation and deletion of historical evidence stay unauthorized.
 
 ## End state
 
