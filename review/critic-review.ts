@@ -136,6 +136,12 @@ export function processQaFindings<T extends CitationFindingLike = CriticFinding>
 	}
 
 	for (const acId of divergentMap.keys()) gapMap.delete(acId);
+	for (const id of [...gapMap.keys(), ...divergentMap.keys()]) {
+		if (!approvedAcIds.includes(id)) {
+			gapMap.delete(id);
+			divergentMap.delete(id);
+		}
+	}
 	for (const id of approvedAcIds) {
 		if (!gapMap.has(id) && !divergentMap.has(id)) coveredAcIds.add(id);
 	}

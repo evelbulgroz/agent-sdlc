@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { CriticReviewAdapter } from './critic-review.ts';
+import { CriticReviewAdapter, processQaFindings } from './critic-review.ts';
 import { FakeGovernorForCritic } from '../testing/critic-fixtures.ts';
 import { makeFixture } from '../testing/test-support.mjs';
 
@@ -99,4 +99,27 @@ test('AC-08: QA critic output is a per-AC divergence brief omitting COVERED rows
 	} finally {
 		fixture.close();
 	}
+});
+
+test('QA drops a GAP that does not name an approved criterion', () => {
+	const { findings } = processQaFindings({
+		acceptanceCriteria: ['AC-01: finite values are clamped'],
+		rawFindings: [{
+			severity: 'P1',
+			category: 'testing',
+			file: '(none)',
+			evidence: 'GAP 3f3eba50eabe4f708ffe0bc9af75ae97fc6d2801910f80f12850d2bd2137266a: hash is not a criterion',
+			impact: 'none',
+			remediation: 'none',
+		}, {
+			severity: 'P1',
+			category: 'testing',
+			file: 'tools/lib/clamp-percent.spec.mjs',
+			evidence: 'GAP AC-01: Then was not asserted. Quote: (none)',
+			impact: 'missing assertion',
+			remediation: 'assert the Then',
+		}],
+	});
+	assert.equal(findings.length, 1);
+	assert.equal(findings[0].evidence.startsWith('GAP AC-01'), true);
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
 
-test('named-check snapshots copy committed blob bytes but omit credentials and reject links', t => {
+test('named-check snapshots copy committed blob bytes but omit credentials and symlinks', t => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-check-snapshot-'));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	const repo = path.join(root, 'repo');
@@ -27,6 +27,14 @@ test('named-check snapshots copy committed blob bytes but omit credentials and r
 	assert.equal(fs.readFileSync(path.join(snapshot, 'public.txt'), 'utf8'), 'staged bytes\n');
 	fs.symlinkSync('public.txt', path.join(repo, 'a-link'));
 	git('add', '--', 'a-link');
-	assert.throws(() => materialize(git('write-tree')), { code: 'POLICY_VIOLATION' });
+	const linked = path.join(root, 'linked');
+	fs.mkdirSync(linked);
+	const linkedFiles = writePinnedCheckSnapshot(
+		repo, execFileSync, git('write-tree'), linked, ['private.txt'], new AbortController().signal,
+	);
+	assert.deepEqual(linkedFiles.map(file => file.path), ['public.txt']);
+	assert.deepEqual(fs.readdirSync(linked), ['public.txt']);
+	assert.equal(fs.readFileSync(path.join(linked, 'public.txt'), 'utf8'), 'staged bytes\n');
+	assert.equal(fs.lstatSync(path.join(linked, 'public.txt')).isSymbolicLink(), false);
 	assert.equal(fs.existsSync(path.join(snapshot, 'a-link')), false);
 });

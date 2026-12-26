@@ -201,13 +201,14 @@ export async function executePinnedFinalReview(runtime: WorkflowRuntimeLike, sna
 	let result: Awaited<ReturnType<CriticReviewAdapter['executeReview']>> | undefined;
 	if (!review()) {
 		const excerpts = packets[0].sourcePaths.map(file => excerpt(worktreeDir, file)).filter(Boolean);
+		const acceptanceCriteria = [...new Set(basis.plan.evidenceObligations.map(item => item.criterionId))].sort();
 		result = await adapter.executeReview({
 			runId, generation, phase: 'qa', scope: attemptKey, authorVendors: [basis.authorVendor],
 			promptPolicy: loaded.promptPolicy, specSummary: [
 				`Final review for canonical preflight ${handoff.artifact}.`, `Tree ${handoff.targetTreeSha}.`,
 				...packets[0].sourcePaths,
 			].join('\n'),
-			acceptanceCriteria: [handoff.qaOutcomeHash],
+			acceptanceCriteria,
 			testOutput: [packets[0].compactedText, ...excerpts].join('\n'),
 			touchedFiles: [], requireUntruncatedInput: true, requireAffirmativeVerdict: true,
 			artifactHash, attemptKey, groundingRootDir: worktreeDir, requestedLimits: limits,
