@@ -4,7 +4,7 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 
 ## Governed Codex routes
 
-**Status (2026-12-25):** implemented in `a1943c6` and retired under `docs/specs/retired/`. The governor pin remains `1.4.0-rc.3`. Fitness App AC-12 and its wrapper preflight remain later. **Closed** for agent-sdlc and the governor.
+**Status (2026-12-26):** implemented in `a1943c6` and retired under `docs/specs/retired/`. The governor pin is `1.4.0`. Host AC-12 and its wrapper preflight remain later. **Closed** for agent-sdlc and the governor.
 
 ## Reassess critic constraints and contributions
 
