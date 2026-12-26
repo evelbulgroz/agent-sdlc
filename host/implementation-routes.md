@@ -201,9 +201,10 @@ from qualification of that exact installation and model. The ledger opt-in
 asserts that all readers of that state root are upgraded. Use an isolated
 canary state root, not a shared root with unverified readers.
 
-The launcher does not authorize a run. Use the ordinary `shell start`,
-`shell watch`, and `shell reply` commands with the approved host capability
-and bound manifest. Registration admits only the current frozen intent and
+The launcher does not authorize a run. Pass the ordinary `shell start`,
+`shell watch`, and `shell reply` arguments to that function. The command
+sequence, including brief confirmation and the authorization reply, is in
+[`cli/README.md`](../cli/README.md#opt-in-codex-implementation-route). Registration admits only the current frozen intent and
 checks pre-freeze ledger operations against engine evidence. No synthetic QA
 is provisioned by this launcher. Set `enableGovernedQa: true` to opt in to governed review on the registered
 `critic-review` profile: one slice review, then one final review after

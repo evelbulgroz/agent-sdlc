@@ -35,6 +35,12 @@ pnpm run agent:sdlc -- shell status --run <run-id> --json
 
 `specification-workflow` owns the shape of `<slug>.obligations.json`.
 
+## Pinned Codex route
+
+Do not pass `--implementation-route` to the stock host script. That preview
+stops with `IMPLEMENTATION_ROUTE_DISPATCH_DISABLED`. The opt-in route is the
+trusted launcher and shell sequence in `$AGENT_SDLC_PATH/cli/README.md`.
+
 ## Git
 
 When the run stops for git approval, review the diff in chat and ask the

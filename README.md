@@ -11,6 +11,7 @@ The engine automates the development lifecycle from a structured specification t
 - **Dynamic critic review protocol:** [`docs/critic-protocol.md`](./docs/critic-protocol.md)
 - **Anti-patterns & prohibitions:** [`docs/anti-patterns.md`](./docs/anti-patterns.md)
 - **Institutional memory & learnings:** [`docs/institutional-memory.md`](./docs/institutional-memory.md)
+- **Pinned Codex CLI:** [`docs/codex-install.md`](./docs/codex-install.md)
 - Governed model execution: [`@evelbulgroz/model-usage-govenor`](https://github.com/evelbulgroz/model-usage-govenor)
 - Package agent operating contract: [`AGENTS.md`](./AGENTS.md)
 - Host profile & workspace adapters: [`host/README.md`](./host/README.md)
@@ -102,6 +103,10 @@ export MODEL_USAGE_PATH="/path/to/model-usage-govenor"
 
 #### 3. Configure Model Governor Credentials & Local Ceilings
 All LLM calls route through `@evelbulgroz/model-usage-govenor`. Export the API keys for your enabled routes in your shell profile, and optionally create `~/.config/model-usage/local-policy.json` (machine-wide) or `.agent-sdlc/local-policy.json` / `tools/.model-usage/local-policy.json` (per-project) to tighten per-run or per-instance spend ceilings (see [`@evelbulgroz/model-usage-govenor`](https://github.com/evelbulgroz/model-usage-govenor)).
+
+#### 4. Pinned Codex CLI
+
+A pinned implementation route needs a patched Codex `0.178.0` pair (`codex` and `codex-code-mode-host`) on Ubuntu or Ubuntu WSL. The default install does not download it. Follow the [Codex install addendum](./docs/codex-install.md).
 
 ### How to Onboard a Host Repository (`.agents/sdlc-host.json` & `.agent-sdlc/`)
 
