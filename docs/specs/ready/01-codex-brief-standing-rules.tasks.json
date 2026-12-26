@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "standing-rules",
+      "kind": "vertical",
+      "goal": "Add the completion sentence, the citation rule, and byteLength while file text is still copied.",
+      "acceptanceCriteria": ["AC-01"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "read-page",
+      "kind": "vertical",
+      "goal": "Let one pinned read_file call return up to 65536 bytes.",
+      "acceptanceCriteria": ["AC-02"],
+      "dependsOn": ["standing-rules"]
+    },
+    {
+      "sliceId": "fixture-seam",
+      "kind": "vertical",
+      "goal": "Stop the registered fixture from requiring inlined brief file text.",
+      "acceptanceCriteria": ["AC-03"],
+      "dependsOn": ["standing-rules"]
+    },
+    {
+      "sliceId": "file-index",
+      "kind": "vertical",
+      "goal": "Index scoped files by path, blob id, and byte length instead of copying their text.",
+      "acceptanceCriteria": ["AC-04"],
+      "dependsOn": ["read-page", "fixture-seam"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "standing-rules-task",
+      "sliceId": "standing-rules",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-task-brief.ts",
+        "workflow/pinned-task-brief.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a parsed criterion with no Cases group yields a citation that contains has no cases and Do not add @case",
+        "timeout": "the spec calls buildPinnedTaskBrief and does not call the governor",
+        "empty": "citationRule of an empty criteria list is stored as an empty standingRules.citation string",
+        "boundary": "AC-01 assertions do not read a content property, task-segment-handoff.ts is not edited, and execution/ac-author-feedback.ts is not edited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "read-page-task",
+      "sliceId": "read-page",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-candidate-tools.ts",
+        "workflow/pinned-candidate-tools.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["standing-rules-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "limitBytes 65537 is INVALID_TOOL_REQUEST and a split multibyte page is still PAGE_TOO_SMALL_FOR_CHARACTER",
+        "timeout": "the spec calls the pinned tool and does not call the governor",
+        "empty": "a read of an absent create-text file still returns an empty page and a null blobSha",
+        "boundary": "propose_edit content maximum and list_paths paging stay at their current limits"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "fixture-seam-task",
+      "sliceId": "fixture-seam",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/registered-api-fixture.mjs",
+        "testing/pinned-brief-fixture-assertions.spec.mjs"
+      ],
+      "pathPrefixes": ["testing"],
+      "generatedOutputs": [],
+      "dependsOn": ["standing-rules-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the bearer secret assertion still expects INVALID_CONTRACT",
+        "timeout": "the new spec reads the fixture source and does not call the governor",
+        "empty": "an absent brief entry assertion stays path plus state absent",
+        "boundary": "the fixture does not edit workflow production files"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "file-index-task",
+      "sliceId": "file-index",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-task-brief.ts",
+        "workflow/pinned-task-brief.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["read-page-task", "fixture-seam-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a fitting bearer-style secret throws INVALID_CONTRACT from the per-file scan, and the sixteen approved context paths throw INPUT_OVERSIZED",
+        "timeout": "the spec calls buildPinnedTaskBrief and does not call the governor",
+        "empty": "an absent create-text entry still has no byteLength",
+        "boundary": "the sixteen paths pass the exact-path and approved-path checks, standingRules remains on a fitting brief, AC-01 stays green without a content assertion, and task-segment-handoff.ts stays unedited"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { citationRule } from '../execution/ac-author-feedback.ts';
 import { implementationCompletionActionSchema } from '../execution/implementation-completion.ts';
 import { resolveCommandPolicy } from '../host/command-policy.ts';
 import { assertAuthoritativeInputSafe } from '../persistence/artifacts.ts';
@@ -21,7 +22,8 @@ export type PinnedTaskBrief = Readonly<{ content: string; digest: string }>;
 const briefBindings = new WeakMap<PinnedTaskBrief, string>();
 type ScopedFile =
 	| { path: string; state: 'absent' }
-	| { path: string; state: 'text'; blobSha: string; content: string };
+	| { path: string; state: 'text'; blobSha: string; byteLength: number };
+export const COMPLETION_SENTENCE = 'Declare complete only when every file that must exist is present at its declared path in the candidate, every file that must be absent is absent, and every assigned check has been run by its check ID.';
 
 function boundedJson(value: unknown): string {
 	// Preserve non-NFC source bytes across governor prompt normalization.
@@ -65,6 +67,7 @@ export function buildPinnedTaskBrief(
 		!criteria.find(criterion => criterion.id === item.criterionId)?.cases.some(entry => entry.id === item.caseId))) {
 		throw new SdlcError('INVALID_CONTRACT', 'Pinned task brief is missing a frozen acceptance criterion or case');
 	}
+	const acceptanceCriteria = criteria.map(item => draft.acceptanceCriteria[item.index]);
 	if (!Array.isArray(contextPaths) || contextPaths.length > 64 ||
 		contextPaths.some(file => !ExactImplementationPathSchema.safeParse(file).success ||
 			!pinnedTaskPathReadable(approval, task, file, secretPaths))) {
@@ -80,7 +83,8 @@ export function buildPinnedTaskBrief(
 			touchedSurfaces: draft.touchedSurfaces, invariantsAndConstraints: draft.invariantsAndConstraints,
 			publicContractImpact: draft.publicContractImpact, failureDefenses: draft.failureDefenses,
 			verificationPlan: draft.verificationPlan,
-			assumptions: draft.assumptions, acceptanceCriteria: criteria.map(item => draft.acceptanceCriteria[item.index]) },
+			assumptions: draft.assumptions, acceptanceCriteria },
+		standingRules: { completion: COMPLETION_SENTENCE, citation: citationRule(acceptanceCriteria) },
 		edits, checks, obligations, completionSchema: implementationCompletionActionSchema(), files,
 	};
 	let content = boundedJson(brief);
@@ -94,7 +98,11 @@ export function buildPinnedTaskBrief(
 			throw new SdlcError('POLICY_VIOLATION', 'Could not load approved pinned task context', { taskId }, { cause });
 		}
 		if (entry.kind === 'text') {
-			files.push({ path: file, state: 'text', blobSha: entry.blobSha, content: entry.content });
+			assertAuthoritativeInputSafe(entry.content, 'Pinned task brief');
+			files.push({
+				path: file, state: 'text', blobSha: entry.blobSha,
+				byteLength: Buffer.byteLength(entry.content, 'utf8'),
+			});
 		} else if (entry.kind === 'absent' && editModes.get(file) === 'create-text') {
 			files.push({ path: file, state: 'absent' });
 		} else {

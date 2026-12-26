@@ -21,7 +21,7 @@ const exactPath = ExactImplementationPathSchema;
 const page = { expectedRevision: revision, offset: z.number().int().nonnegative() };
 export const pinnedCandidateToolArguments = {
 	list_paths: z.strictObject({ ...page, limit: z.number().int().min(1).max(64) }),
-	read_file: z.strictObject({ ...page, path: exactPath, limitBytes: z.number().int().min(1).max(8192) }),
+	read_file: z.strictObject({ ...page, path: exactPath, limitBytes: z.number().int().min(1).max(65536) }),
 	propose_edit: z.strictObject({ expectedRevision: revision, path: exactPath,
 		expectedBlob: z.string().regex(GIT_SHA).nullable(), content: z.string().max(PACKET_MAX_BYTES) }),
 };

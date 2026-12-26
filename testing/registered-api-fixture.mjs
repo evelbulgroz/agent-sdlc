@@ -16,7 +16,7 @@ import { authorizeFrozenRouteRegistration } from '../workflow/frozen-route-regis
 import { SdlcWorkflowRuntime } from '../workflow/graph.ts';
 import { createExecuteReviewerNode } from '../workflow/nodes/review-qa.ts';
 import { createRegisteredCandidateToolPort } from '../workflow/pinned-candidate-tools.ts';
-import { buildPinnedTaskBrief } from '../workflow/pinned-task-brief.ts';
+import { buildPinnedTaskBrief, COMPLETION_SENTENCE } from '../workflow/pinned-task-brief.ts';
 import { approvedInputHash } from '../workflow/specification.ts';
 import {
 	admitFirstPinnedImplementationApi, authorizeRegisteredApiOperation, preparePinnedImplementationApi, preparePinnedReviewerApi,
@@ -218,7 +218,8 @@ export async function verifyRegisteredApiAuthority(t, input, previous) {
 	]);
 	assert.deepEqual(packet.checks, [{ checkId: 'unit', maxOutputBytes: 512 }]);
 	assert.deepEqual(packet.files.find(file => file.path === 'src/a.spec.mjs'), { path: 'src/a.spec.mjs', state: 'absent' });
-	assert.equal(packet.files.find(file => file.path === candidatePath).content, 'export const reviewFixture = 1;\n');
+	assert.equal(packet.files.find(file => file.path === candidatePath).byteLength, Buffer.byteLength('export const reviewFixture = 1;\n'));
+	assert.equal(packet.standingRules.completion, COMPLETION_SENTENCE);
 	assert.equal(nextBrief.digest, sha256(nextBrief.content));
 	const revision = { treeSha: candidateTree, sequence: 0 };
 	const callTool = createRegisteredCandidateToolPort(briefRuntime, active, nextTaskId, () => revision);
@@ -227,7 +228,7 @@ export async function verifyRegisteredApiAuthority(t, input, previous) {
 		expectedBlob: null, content: 'export const evidence = true;\n' };
 	const { proposed } = callTool(action);
 	const stagedBrief = buildPinnedTaskBrief(briefRuntime, active, { ...briefInput, candidateTree: proposed.treeSha });
-	assert.equal(JSON.parse(stagedBrief.content).files.find(file => file.path === testPath).content, action.content);
+	assert.equal(Buffer.byteLength(action.content), JSON.parse(stagedBrief.content).files.find(file => file.path === testPath).byteLength);
 	assert.equal(fs.existsSync(path.join(input.rootDir, testPath)), false);
 	let observations = 0;
 	const revoked = createRegisteredCandidateToolPort(briefRuntime, active, nextTaskId, () =>
@@ -245,17 +246,12 @@ export async function verifyRegisteredApiAuthority(t, input, previous) {
 	git(['-c', 'core.autocrlf=false', 'add', '--', 'src/a.ts']);
 	const exact = buildPinnedTaskBrief(briefRuntime, active, { ...briefInput, candidateTree: git(['write-tree']) });
 	assert.equal(exact.content.normalize('NFC'), exact.content);
-	assert.equal(JSON.parse(exact.content).files.find(file => file.path === 'src/a.ts').content, sourceWithExactBytes);
+	assert.equal(JSON.parse(exact.content).files.find(file => file.path === 'src/a.ts').byteLength, Buffer.byteLength(sourceWithExactBytes));
 	git(['read-tree', candidateTree]);
-	for (const [source, code] of [
-		['x'.repeat(65_536), 'INPUT_OVERSIZED'],
-		[`// Authorization: Bearer ${'a'.repeat(24)}\n`, 'INVALID_CONTRACT'],
-	]) {
-		fs.writeFileSync(path.join(input.rootDir, 'src/a.ts'), source);
-		git(['add', '--', 'src/a.ts']);
-		assert.throws(() => buildPinnedTaskBrief(briefRuntime, active, { ...briefInput, candidateTree: git(['write-tree']) }), { code });
-		git(['read-tree', candidateTree]);
-	}
+	fs.writeFileSync(path.join(input.rootDir, 'src/a.ts'), `// Authorization: Bearer ${'a'.repeat(24)}\n`);
+	git(['add', '--', 'src/a.ts']);
+	assert.throws(() => buildPinnedTaskBrief(briefRuntime, active, { ...briefInput, candidateTree: git(['write-tree']) }), { code: 'INVALID_CONTRACT' });
+	git(['read-tree', candidateTree]);
 
 	await predecessor.verifyAssessmentFence(raw, admission, nextBrief);
 	verifyCandidatePublication({ runtime: briefRuntime, reopened, active, taskId: nextTaskId, candidateTree, action, git, predecessor });

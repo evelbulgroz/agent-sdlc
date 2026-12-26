@@ -51,6 +51,7 @@ test('pinned tools page only approved candidate text, not the checkout or partia
 	assert.throws(() => call(initial, { ...read, path: '../existing.ts' }), reason('INVALID_TOOL_REQUEST'));
 	assert.throws(() => call(initial, { ...read, offset: 1 }), reason('INVALID_PAGE_OFFSET'));
 	assert.throws(() => call(initial, { ...read, limitBytes: 1 }), reason('PAGE_TOO_SMALL_FOR_CHARACTER'));
+	assert.throws(() => call(initial, { ...read, limitBytes: 65537 }), reason('INVALID_TOOL_REQUEST'));
 	const list = { method: 'list_paths', expectedRevision: initial, offset: 0, limit: 2 };
 	assert.deepEqual(call(initial, list).paths, [existing, created]);
 	assert.equal(call(initial, list).nextOffset, 2);
@@ -87,6 +88,25 @@ test('pinned edits preserve exact preimages and stage a new revision without upd
 	assert.equal(git('ls-tree', replacement.proposed.treeSha, '--', existing).split(' ')[0], '100755');
 	assert.equal(call(replacement.proposed, { ...read, path: existing, expectedRevision: replacement.proposed }).content, 'changed\r\n');
 	assert.equal(fs.readFileSync(path.join(rootDir, existing), 'utf8'), '\u00e9Z\n');
+});
+
+test('@ac AC-02 a pinned read_file page accepts 9000 bytes and rejects 65537', t => {
+	const { call, initial } = fixture(t);
+	const content = 'x'.repeat(9000);
+	const createdPage = call(initial, {
+		method: 'propose_edit', expectedRevision: initial, path: created, expectedBlob: null, content,
+	});
+	const page = call(createdPage.proposed, {
+		method: 'read_file', expectedRevision: createdPage.proposed, path: created, offset: 0, limitBytes: 9000,
+	});
+	assert.equal(page.content, content);
+	assert.equal(page.nextOffset, null);
+	assert.throws(() => call(initial, {
+		method: 'read_file', path: existing, expectedRevision: initial, offset: 0, limitBytes: 65537,
+	}), reason('INVALID_TOOL_REQUEST'));
+	assert.throws(() => call(initial, {
+		method: 'read_file', path: existing, expectedRevision: initial, offset: 0, limitBytes: 1,
+	}), reason('PAGE_TOO_SMALL_FOR_CHARACTER'));
 });
 
 test('a failed Git staging operation leaves the current revision intact and removes its private index', t => {
