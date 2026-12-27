@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "mountpoint-release",
+      "kind": "vertical",
+      "goal": "Remove the mount-point directories a pinned sandbox execution created in its snapshot so persistent acceptance snapshots pass the source observer.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "mountpoint-release-task",
+      "sliceId": "mountpoint-release",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-prerequisite-mounts.ts",
+        "workflow/pinned-linux-runners.ts",
+        "workflow/pinned-prerequisite-mounts.spec.mjs",
+        "workflow/pinned-linux-runners.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a non-empty mount-point directory is left in place and the observer still rejects it, and a non-directory at a mount-point path still stores PINNED_PREPARATION_FAILED",
+        "timeout": "an aborted or timed-out execution releases after the descendants stop, and the specs start no real process",
+        "empty": "a call without mounts or without a snapshot directory returns a no-op release",
+        "boundary": "pre-existing directories survive, only created directories are removed deepest first, and a second release is a no-op"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "mountpoint-fixture-task",
+      "sliceId": "mountpoint-release",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/pinned-prerequisite-fixture.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "testing"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "mountpoint-release-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the snapshot is read-only inside the sandbox, so a write to its root fails and the observer still passes afterwards",
+        "timeout": "the fixture uses a 60 second signal and skips visibly without bwrap",
+        "empty": "a snapshot with no pre-existing mount-point directories ends with an identical listing",
+        "boundary": "two sequential mounted executions on one persistent snapshot both end with the observer passing"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "mountpoint-docs-task",
+      "sliceId": "mountpoint-release",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/implementation-routes.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "mountpoint-release-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the section keeps its existing statements about mounts and the 300 s cap",
+        "timeout": "the change is prose only and starts no process",
+        "empty": "no other section of the file changes",
+        "boundary": "the file stays at or under 500 lines"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}
