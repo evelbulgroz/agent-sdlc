@@ -31,7 +31,7 @@ const ALLOWED_TARGETED_TEST_VERBS: ReadonlySet<string> = new Set([
 	'test:e2e',
 ]);
 const SHELL_INJECTION_PATTERN = /[;&|><`$\n\r]/;
-export const ROLE_COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
+export const ROLE_COMMAND_TIMEOUT_MS = 30 * 60 * 1000;
 export const COMMAND_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
 
 export type CommandExecFn = (
