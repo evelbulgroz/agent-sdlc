@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "sandbox-etc",
+      "kind": "vertical",
+      "goal": "Provide a synthetic read-only /etc/hosts and /etc/nsswitch.conf in every pinned Linux sandbox so loopback names resolve.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "sandbox-etc-task",
+      "sliceId": "sandbox-etc",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-sandbox-etc.ts",
+        "workflow/pinned-sandbox-etc.spec.mjs",
+        "workflow/pinned-linux-runners.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an unwritable temp directory stores PINNED_PREPARATION_FAILED with preparationReason sandbox-etc-unavailable and starts no command",
+        "timeout": "the spec builds arguments and files only and starts no process",
+        "empty": "executions with and without preparedMounts receive the same two files and no others",
+        "boundary": "the private directory is removed after success, failure and abort, and file content equals the fixed constants"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "sandbox-etc-fixture-task",
+      "sliceId": "sandbox-etc",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/pinned-prerequisite-fixture.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "testing"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "sandbox-etc-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a lookup of a non-loopback name and a write to /etc/hosts both fail in the real sandbox",
+        "timeout": "the fixture uses a 20 second signal and skips visibly without bwrap",
+        "empty": "a run without prepared mounts still resolves localhost",
+        "boundary": "dns.lookup and a listen/connect on localhost succeed while outbound access stays impossible"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "sandbox-etc-doc-task",
+      "sliceId": "sandbox-etc",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/implementation-routes.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "sandbox-etc-fixture-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the doc no longer claims the sandbox has no name resolution",
+        "timeout": "documentation only",
+        "empty": "hosts with no prerequisites are still described as unchanged apart from the two files",
+        "boundary": "the doc states that only localhost resolves and the network stays isolated"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "typecheck"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

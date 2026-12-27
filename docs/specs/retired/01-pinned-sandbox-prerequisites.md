@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-27 (implemented on `47fff85`). This file is no longer a `check-spec` goal. Not delivered: AC-01.1 (the acceptance runner gets no prepared mounts and still rejects `pretest` registrations), AC-01.4 (no test for a 30-300 s check with mounts), and AC-03 (no second-execution isolation test for `writablePaths`). A preparation failure during preflight is stored as a plain preflight FAIL.
+
 ## Goal
 
 The pinned Codex route cannot run a check or an acceptance command that needs installed packages, workspace build outputs, or `bash`. On 2026-12-27 the fitness-app run `2026-12-27-01-assessment-contribution-modality` (task `derive-modality`, check `unit` = `pnpm --filter @fitness-app/assessment-service run test`) stopped as `FAILED` with `PINNED_CHECK_BASELINE_FAILED`. The base-snapshot probe returned exit code 1 with `sh: 1: bash: not found` and `Local package.json exists, but node_modules missing`. The package `pretest` runs `bash ../../../tools/clean-security-config-js.sh`, then `test:unit` runs `vitest` from `node_modules`, then `test:integration`. The `assessment-unit` evidence command spawns the same `vitest`.
