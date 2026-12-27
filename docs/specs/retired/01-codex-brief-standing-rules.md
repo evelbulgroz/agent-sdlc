@@ -1,6 +1,6 @@
 # Intent
 
-Status: ready for direct implementation.
+Status: retired 2026-12-27 (implemented on `7633b2b`). This file is no longer a `check-spec` goal.
 
 ## Goal
 
