@@ -46,7 +46,7 @@ function checkDirectoryPath(root: string, relative: string, create: boolean): vo
 	}
 }
 
-function assertRuntime(runtime: string, worktreeDir: string): void {
+export function assertRuntime(runtime: string, worktreeDir: string): void {
 	const actual = fs.realpathSync(runtime);
 	const root = fs.realpathSync(worktreeDir);
 	const home = fs.realpathSync(os.homedir());
@@ -56,7 +56,7 @@ function assertRuntime(runtime: string, worktreeDir: string): void {
 	}
 }
 
-function runtimeArguments(paths: readonly string[]): string[] {
+export function runtimeArguments(paths: readonly string[]): string[] {
 	const directoryMounts = paths.filter((entry) => fs.statSync(entry).isDirectory());
 	const covered = (candidate: string): boolean => paths.includes(candidate) ||
 		directoryMounts.some((entry) => candidate.startsWith(`${entry}/`));

@@ -143,7 +143,7 @@ A passing synthetic review stops at `PINNED_PREFLIGHT_HANDOFF_PENDING` unless
 the embedding also supplies a trusted `preflightRunner`. In that case the
 ordinary verifier node qualifies a complete single-task delivery slice. The
 exit-only host verifier must exactly match a frozen approved named check, use
-authorized `all` package coverage, and require no preparation. The engine
+authorized `all` package coverage. Selected preparation prerequisites no longer deny the plan; their selection hash joins the plan hash. The engine
 replays the candidate, checks acceptance citations and discharges, and admits
 the verifier once on a separate credential-filtered source snapshot. It
 rechecks source and records the qualification separately from production
@@ -163,6 +163,20 @@ namespaces, an empty environment apart from fixed runtime settings, no host
 home, and bounded time, output, scratch space, and report size. Closing the
 engine's control channel on cancellation or engine loss terminates the
 namespace and its descendants. No unsandboxed fallback is available.
+
+When the host declares a `verificationPreparation` prerequisite selected for the
+task's package, the runners also mount it. The engine copies each
+`dependencyPaths` directory from the primary checkout into a private per-run
+view, binds it read-only under `/source`, binds each `runtimePaths` entry at its
+own path, adds every declared directory named `bin` to `PATH`, and mounts each
+`writablePaths` entry as a 64 MiB tmpfs. The host must install and build in the
+primary checkout beforehand: the engine runs no install, build or prerequisite
+argv on this route. The check cap rises from 30 s to 300 s only when mounts are
+active (the preflight cap stays 30 s). A missing or unsafe dependency directory
+stores `TASK_EXECUTION_FAILED` with `PINNED_PREPARATION_FAILED`. A candidate that
+changes `pnpm-lock.yaml`, `pnpm-workspace.yaml`, the dependency fields of a
+`package.json`, or a selected build's package stores `PINNED_LAYER_STALE`. A
+dirty install is still mounted.
 
 The runner requires Linux x64 or arm64 with the corresponding multiarch glibc
 layout, `/usr/bin/bwrap`, `/usr/bin/prlimit`, and working user namespaces. For

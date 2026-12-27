@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeContinuation } from '../cli/continuation.ts';
 import { projectTasks } from '../cli/status-document.ts';
+import { SdlcError } from '../policy/errors.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { readTaskSegmentLease } from '../persistence/task-segment-lease.ts';
 import { create, newPath, setup } from '../testing/pinned-codex-setup-fixture.mjs';
@@ -158,4 +159,24 @@ test('@ac AC-03 @case AC-03.3 a report source mismatch still rejects and stays e
 	const { input, store } = setup(t, plan => configurePinnedEvidencePlan(plan, newPath, create, false));
 	bindQualityFixture(input);
 	await exercisePinnedCodexGraph(t, input, store, newPath, { acceptance: 'wrong-source' });
+});
+
+test('@ac AC-02 @case AC-02.1 preparation and stale-layer failures are stored as their own reasons without a segment', async t => {
+	const failure = (reason, extra) => () => {
+		throw new SdlcError('TASK_EXECUTION_FAILED', 'Pinned prerequisite mounts are unavailable', { reason, ...extra });
+	};
+	for (const [side, reason, extra] of [
+		['base', 'PINNED_PREPARATION_FAILED', { preparationReason: 'dependency-view-unavailable' }],
+		['candidate', 'PINNED_LAYER_STALE', { staleReason: 'lockfile-changed' }],
+	]) {
+		await exercise(t, {
+			base: side === 'base' ? failure(reason, extra) : passing, candidate: side === 'candidate' ? failure(reason, extra) : passing,
+			check(args) {
+				const { metadata } = assertFailed(args);
+				assert.equal(metadata.reason, reason);
+				for (const [key, value] of Object.entries(extra)) assert.equal(metadata[key], value);
+				assert.equal(args.counts.launched, side === 'base' ? 0 : 1);
+			},
+		});
+	}
 });

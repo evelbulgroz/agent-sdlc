@@ -25,6 +25,7 @@ export const VerificationPrerequisiteSchema = z.strictObject({
 	requiredOutputs: z.array(Token).min(1),
 	runtimePaths: z.array(Token).min(1),
 	dependencyPaths: z.array(Token),
+	writablePaths: z.array(Token).optional(),
 	dependsOn: z.array(Token).optional(),
 });
 
@@ -101,6 +102,7 @@ export const VerificationPreparationSchema = z
 				['outputPathPrefixes', step.outputPathPrefixes, false],
 				['requiredOutputs', step.requiredOutputs, false],
 				['dependencyPaths', step.dependencyPaths, false],
+				['writablePaths', step.writablePaths ?? [], false],
 			] as const) {
 				for (const candidate of values) {
 					const problem = relativePathProblem(candidate, { allowDot });

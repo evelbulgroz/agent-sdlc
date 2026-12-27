@@ -6,6 +6,7 @@ import { executePinnedLinuxProcess } from '../execution/pinned-linux-process.ts'
 import { substituteArgv, verifyCommandRegistration } from '../host/command-evidence.ts';
 import { assertEvidenceDirectory, readEvidenceFile } from '../host/evidence-files.ts';
 import { SdlcError } from '../policy/errors.ts';
+import { PREPARED_CHECK_TIMEOUT_MS, pinnedMountArguments } from './pinned-prerequisite-mounts.ts';
 import type { PinnedCheckRunner } from './pinned-named-check.ts';
 import type { PinnedAcceptanceRunner } from './pinned-task-acceptance.ts';
 import type { PinnedVerificationRunner } from './pinned-task-verification.ts';
@@ -66,7 +67,7 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 } {
 	const node = fs.realpathSync(process.execPath);
 	const mounts = runtimeMounts(node, pnpmDirectory);
-	const execute = ({ argv, snapshotDirectory, timeoutMs, signal, maxOutputBytes }: Parameters<PinnedVerificationRunner>[0],
+	const execute = ({ argv, snapshotDirectory, timeoutMs, signal, maxOutputBytes, preparedMounts }: Parameters<PinnedVerificationRunner>[0],
 		cwd = '.', report?: { file: string; maxBytes: number },
 	) => {
 		signal.throwIfAborted();
@@ -79,19 +80,21 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		if (!prefix || !args.length || argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
 			return deny('UNSUPPORTED_SANDBOX_COMMAND');
 		}
+		const prepared = pinnedMountArguments(preparedMounts, snapshotDirectory);
+		const searchPath = ['/runtime/bin', '/bin', ...prepared.pathDirectories].join(':');
 		return executePinnedLinuxProcess([
 			'--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
 			'--disable-userns', '--assert-userns-disabled', '--cap-drop', 'ALL', '--new-session',
 			'--tmpfs', '/', '--proc', '/proc', '--dev', '/dev', '--remount-ro', '/dev',
 			'--size', String(SCRATCH_BYTES), '--tmpfs', '/tmp',
-			...mounts, '--ro-bind', snapshotDirectory, SOURCE,
+			...mounts, '--ro-bind', snapshotDirectory, SOURCE, ...prepared.args,
 			...(report ? ['--bind', report.file, REPORT] : []),
-			'--clearenv', '--setenv', 'PATH', '/runtime/bin:/bin', '--setenv', 'HOME', '/tmp',
+			'--clearenv', '--setenv', 'PATH', searchPath, '--setenv', 'HOME', '/tmp',
 			'--setenv', 'TMPDIR', '/tmp', '--setenv', 'CI', 'true', '--setenv', 'npm_config_offline', 'true',
 			'--setenv', 'pnpm_config_verify_deps_before_run', 'false',
 			'--setenv', 'COREPACK_ENABLE_NETWORK', '0', '--chdir', path.posix.join(SOURCE, cwd),
 			'--remount-ro', '/', '--', NODE, '-e', permitAndRun, '--', ...prefix, ...args,
-		], { timeoutMs: Math.min(timeoutMs, MAX_TIMEOUT_MS), signal, maxOutputBytes,
+		], { timeoutMs: Math.min(timeoutMs, preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : MAX_TIMEOUT_MS), signal, maxOutputBytes,
 			maxFileBytes: report?.maxBytes ?? SCRATCH_BYTES });
 	};
 	const verificationRunner: PinnedVerificationRunner = input => execute(input);
@@ -135,7 +138,8 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		}
 	};
 	return {
-		checkRunner: input => execute({ ...input, readOnlySource: true, timeoutMs: MAX_TIMEOUT_MS }),
+		checkRunner: input => execute({ ...input, readOnlySource: true,
+			timeoutMs: input.preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : MAX_TIMEOUT_MS }),
 		verificationRunner, acceptanceRunner, assertAcceptanceRegistration, preflightRunner: verificationRunner,
 	};
 }

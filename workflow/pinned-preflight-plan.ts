@@ -34,8 +34,8 @@ export function pinnedPreflightPlan(runtime: WorkflowRuntimeLike, snapshot: Read
 		task?.status !== 'completed' || task.sliceId !== slice?.sliceId || slice.sliceId !== binding.ownerId ||
 		task.targetTreeSha !== binding.treeSha || context.closure.status !== 'accepted' || binding.checkpointKind !== 'slice' ||
 		verify.resultPath || verify.coverage?.mode !== 'all' || approval.candidateCoverage?.mode !== 'all' ||
-		selectPreparationPlan(profile.verificationPreparation, [task.targetPackage]).steps.length ||
 		task.generatorCommand || task.generatedOutputs?.length || task.dependencyMutations?.length) return deny();
+	const preparation = selectPreparationPlan(profile.verificationPreparation, [task.targetPackage]);
 	const argv = verify.argv.map(token => token.replaceAll('{baseSha}', approval.baseCommitSha));
 	const checks = [...resolveFrozenRouteChecks(capability, resolveCommandPolicy(profile), approval, [task])]
 		.filter(([, check]) => sha256(check.argv) === sha256(argv));
@@ -54,6 +54,7 @@ export function pinnedPreflightPlan(runtime: WorkflowRuntimeLike, snapshot: Read
 	});
 	if (!paths.length || !coverage.ok) return deny();
 	return {
+		...(preparation.selectionHash ? { preparationSelectionHash: preparation.selectionHash, targetPackage: task.targetPackage } : {}),
 		bindingDigest: ref.digest, checkId, argv: check.argv, maxOutputBytes: check.maxOutputBytes,
 		verify, paths, allowedPathPrefixes: approval.allowedPathPrefixes, validatedPackages: coverage.validatedPackages,
 		deadlineAtMs: Math.min(Date.parse(approval.expiresAt), route.deadlineAtMs),

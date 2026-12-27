@@ -57,12 +57,14 @@ function copyRegular(source: string, destination: string, expected: fs.Stats): v
 
 /** Populate an empty private directory with only candidate inputs and explicit dependency directories. */
 export function populatePrerequisiteCandidateView({
-	worktreeDir, viewDir, dependencyPaths, secretPaths,
+	worktreeDir, viewDir, dependencyPaths, secretPaths, dependenciesOnly = false,
 }: {
 	readonly worktreeDir: string;
 	readonly viewDir: string;
 	readonly dependencyPaths: readonly string[];
 	readonly secretPaths: readonly string[];
+	/** Copy only the declared dependency directories, for callers whose source comes from a git snapshot. */
+	readonly dependenciesOnly?: boolean;
 }): void {
 	const root = fs.realpathSync(worktreeDir);
 	const view = fs.realpathSync(viewDir);
@@ -106,7 +108,13 @@ export function populatePrerequisiteCandidateView({
 			const target = fs.readlinkSync(source);
 			const lexical = path.resolve(path.dirname(source), target);
 			let actual: string;
-			try { actual = fs.realpathSync(source); } catch { throw new Error('Unsafe candidate symlink'); }
+			try {
+				actual = fs.realpathSync(source);
+			} catch (error: unknown) {
+				// Installed trees keep stale links to workspace packages that no longer exist; they stay dangling.
+				if (!dependenciesOnly || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Unsafe candidate symlink');
+				actual = lexical;
+			}
 			if (path.isAbsolute(target) || !isWithin(lexical, root) || !isWithin(actual, root) ||
 				privatePath(path.relative(root, lexical), secretPaths) || privatePath(path.relative(root, actual), secretPaths)) {
 				throw new Error('Unsafe candidate symlink');
@@ -116,7 +124,7 @@ export function populatePrerequisiteCandidateView({
 			throw new Error('Unsupported candidate entry');
 		}
 	};
-	for (const relative of decoded.split('\0').filter(Boolean)) copy(relative, true);
+	if (!dependenciesOnly) for (const relative of decoded.split('\0').filter(Boolean)) copy(relative, true);
 	for (const relative of dependencyPaths) {
 		safeRelative(relative);
 		if (privatePath(relative, secretPaths) || !fs.lstatSync(path.join(root, relative)).isDirectory()) {

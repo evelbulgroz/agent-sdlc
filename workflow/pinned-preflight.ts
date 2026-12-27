@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { withPinnedPreparedMounts } from './pinned-prerequisite-mounts.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -114,10 +115,11 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 		read();
 		bounded.throwIfAborted();
 		if (elapsed() >= timeoutMs) return deny('PINNED_PREFLIGHT_DEADLINE_EXCEEDED');
-		const result = commandResult.safeParse(await runner(Object.freeze({
-			argv: plan.argv, snapshotDirectory: directory, readOnlySource: true, maxOutputBytes: plan.maxOutputBytes,
-			timeoutMs: Math.max(1, timeoutMs - elapsed()), signal: bounded,
-		})));
+		const result = commandResult.safeParse(await withPinnedPreparedMounts(runtime.rootDir, plan.targetPackage ?? '', preparedMounts =>
+			runner(Object.freeze({
+				argv: plan.argv, snapshotDirectory: directory, readOnlySource: true, maxOutputBytes: plan.maxOutputBytes,
+				timeoutMs: Math.max(1, timeoutMs - elapsed()), signal: bounded, ...(preparedMounts ? { preparedMounts } : {}),
+			}))));
 		assertPinnedSnapshotFiles(directory, files, bounded);
 		bounded.throwIfAborted();
 		if (result.success && elapsed() <= timeoutMs && Buffer.byteLength(result.data.output) <= plan.maxOutputBytes) {

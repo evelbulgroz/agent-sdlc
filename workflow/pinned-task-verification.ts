@@ -14,6 +14,8 @@ import { recordVerificationAttempt } from '../policy/reliability.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { resolveFrozenRouteChecks } from './frozen-route-checks.ts';
 import { writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
+import { pinnedCheckTimeoutCap, withPinnedPreparedMounts, type PinnedPreparedMounts } from './pinned-prerequisite-mounts.ts';
+import { assertPinnedLayerCurrent } from './pinned-manifest-guard.ts';
 import { readPinnedTaskContext } from './pinned-task-context.ts';
 import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 import { readSegmentVerificationInput } from './task-segment-verification-input.ts';
@@ -23,7 +25,7 @@ type Snapshot = Parameters<typeof readSegmentVerificationInput>[1];
 // Trusted engine port; mount source read-only, isolate scratch and credentials, and settle after all descendants stop.
 export type PinnedVerificationRunner = (input: Readonly<{
 	argv: readonly string[]; snapshotDirectory: string; readOnlySource: true;
-	maxOutputBytes: number; timeoutMs: number; signal: AbortSignal;
+	maxOutputBytes: number; timeoutMs: number; signal: AbortSignal; preparedMounts?: PinnedPreparedMounts;
 }>) => Promise<Readonly<{ exitCode: number; output: string }>>;
 const checkResult = z.strictObject({ exitCode: z.number().int().min(0).max(255), output: z.string() });
 
@@ -32,10 +34,11 @@ function deny(message: string): never {
 }
 
 const OUTPUT_TAIL_BYTES = 2048;
-const CHECK_TIMEOUT_CAP_MS = 30_000;
-type CheckFailureReason = 'PINNED_CHECK_BASELINE_FAILED' | 'PINNED_CHECK_CANDIDATE_FAILED' | 'PINNED_CHECK_UNUSABLE';
+type CheckFailureReason = 'PINNED_CHECK_BASELINE_FAILED' | 'PINNED_CHECK_CANDIDATE_FAILED' | 'PINNED_CHECK_UNUSABLE' |
+	'PINNED_PREPARATION_FAILED' | 'PINNED_LAYER_STALE';
 export const PINNED_CHECK_FAILURE_REASONS: ReadonlySet<string> = new Set<CheckFailureReason>([
 	'PINNED_CHECK_BASELINE_FAILED', 'PINNED_CHECK_CANDIDATE_FAILED', 'PINNED_CHECK_UNUSABLE',
+	'PINNED_PREPARATION_FAILED', 'PINNED_LAYER_STALE',
 ]);
 
 function outputTail(output: string): string {
@@ -59,7 +62,7 @@ function matchFrozenCheck({ task, approval, profile, capability }: FrozenCheckCo
 	return matches[0];
 }
 
-async function runCheck(runtime: Runtime, runner: PinnedVerificationRunner, treeSha: string,
+async function runCheck(runtime: Runtime, runner: PinnedVerificationRunner, treeSha: string, targetPackage: string,
 	check: { argv: readonly string[]; maxOutputBytes: number },
 	secretPaths: Parameters<typeof writePinnedCheckSnapshot>[4], timeoutMs: number, signal: AbortSignal) {
 	const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
@@ -70,18 +73,22 @@ async function runCheck(runtime: Runtime, runner: PinnedVerificationRunner, tree
 		directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-task-verification-'));
 		writePinnedCheckSnapshot(runtime.rootDir, runtime.gitCli, treeSha, directory, secretPaths, boundedSignal);
 		boundedSignal.throwIfAborted();
-		const parsed = checkResult.safeParse(await runner(Object.freeze({
-			argv: check.argv, snapshotDirectory: directory, readOnlySource: true,
-			maxOutputBytes: check.maxOutputBytes, timeoutMs, signal: boundedSignal,
-		})));
+		const parsed = checkResult.safeParse(await withPinnedPreparedMounts(runtime.rootDir, targetPackage, preparedMounts =>
+			runner(Object.freeze({
+				argv: check.argv, snapshotDirectory: directory as string, readOnlySource: true,
+				maxOutputBytes: check.maxOutputBytes, timeoutMs, signal: boundedSignal,
+				...(preparedMounts ? { preparedMounts } : {}),
+			}))));
 		boundedSignal.throwIfAborted();
 		const executionDurationMs = elapsed();
 		if (!parsed.success || executionDurationMs > timeoutMs || Buffer.byteLength(parsed.data.output) > check.maxOutputBytes) {
 			return { ok: false as const, executionDurationMs };
 		}
 		return { ok: true as const, executionDurationMs, result: parsed.data };
-	} catch {
-		return { ok: false as const, executionDurationMs: elapsed() };
+	} catch (error) {
+		const failure = error instanceof SdlcError && error.code === 'TASK_EXECUTION_FAILED' &&
+			(error.metadata.reason === 'PINNED_PREPARATION_FAILED' || error.metadata.reason === 'PINNED_LAYER_STALE') ? error : undefined;
+		return { ok: false as const, executionDurationMs: elapsed(), failure };
 	} finally {
 		if (directory) fs.rmSync(directory, { recursive: true, force: true });
 	}
@@ -99,7 +106,9 @@ export async function runPinnedBaseCheck(
 		return deny('Task has no frozen verification command to prove on the base tree');
 	}
 	const [, check] = matchFrozenCheck(context, command);
-	const run = await runCheck(runtime, runner, baseTreeSha, check, context.secretPaths, CHECK_TIMEOUT_CAP_MS, signal);
+	const run = await runCheck(runtime, runner, baseTreeSha, context.task.targetPackage, check, context.secretPaths,
+		pinnedCheckTimeoutCap(runtime.rootDir, context.task.targetPackage), signal);
+	if (!run.ok && run.failure) throw run.failure;
 	if (!run.ok) return checkFailed('Independent base verification did not finish with usable evidence', 'PINNED_CHECK_UNUSABLE');
 	if (run.result.exitCode !== 0) {
 		return checkFailed('Pinned check failed on the base snapshot', 'PINNED_CHECK_BASELINE_FAILED', run.result);
@@ -163,6 +172,7 @@ export async function verifyPinnedTaskCommand(
 		return { checkId, check, secretPaths, policy, qualityPolicyHash: plan.qualityPolicyHash };
 	};
 	const bound = basis();
+	const { task: { targetPackage, parentTreeSha }, profile: hostProfile } = readPinnedTaskContext(runtime, snapshot, source.taskId);
 	const binding = sha256(bound);
 	const assertCurrent = () => {
 		if (sha256(basis()) !== binding) return deny('Closed task verification scope changed');
@@ -193,7 +203,7 @@ export async function verifyPinnedTaskCommand(
 			}
 			return { timeoutMs: 0 };
 		}
-		const timeoutMs = Math.min(CHECK_TIMEOUT_CAP_MS, bound.policy.execution.maxTotalDurationMs - ledger.counters.executionDurationMs);
+		const timeoutMs = Math.min(pinnedCheckTimeoutCap(runtime.rootDir, targetPackage), bound.policy.execution.maxTotalDurationMs - ledger.counters.executionDurationMs);
 		if (timeoutMs <= 0) throw new SdlcError('BUDGET_EXHAUSTED', 'Task verification duration exhausted');
 		quality.reserveBudget(runId, { operationId: verificationId, kind: 'execution',
 			checkpointId: `task:${source.taskId}`, candidateRevision: 0, status: 'reserved' });
@@ -204,9 +214,17 @@ export async function verifyPinnedTaskCommand(
 		recordPassedCommand(runtime, snapshot, source, receipt);
 		return { receiptHash, receipt };
 	}
-	const run = await runCheck(runtime, runner, source.candidate.treeSha, bound.check, bound.secretPaths, timeoutMs, signal);
+	try {
+		assertPinnedLayerCurrent({ rootDir: runtime.rootDir, gitCli: runtime.gitCli, config: hostProfile.verificationPreparation,
+			targetPackage, baseTreeSha: parentTreeSha, candidateTreeSha: source.candidate.treeSha });
+	} catch (error) {
+		quality.chargeBudget(runId, verificationId, { executionDurationMs: 0 }, 'interrupted');
+		throw error;
+	}
+	const run = await runCheck(runtime, runner, source.candidate.treeSha, targetPackage, bound.check, bound.secretPaths, timeoutMs, signal);
 	if (!run.ok) {
 		quality.chargeBudget(runId, verificationId, { executionDurationMs: run.executionDurationMs }, 'interrupted');
+		if (run.failure) throw run.failure;
 		return checkFailed('Independent task verification did not finish with usable evidence', 'PINNED_CHECK_UNUSABLE');
 	}
 	const { result, executionDurationMs } = run;

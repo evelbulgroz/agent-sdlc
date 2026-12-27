@@ -1,0 +1,299 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "writable-paths",
+      "kind": "vertical",
+      "goal": "Accept optional writablePaths on a prerequisite and bind it into authorization.",
+      "acceptanceCriteria": [
+        "AC-03"
+      ],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "mounts",
+      "kind": "vertical",
+      "goal": "Mount prepared prerequisites and runtime paths in all pinned Linux runners.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02"
+      ],
+      "dependsOn": [
+        "writable-paths"
+      ]
+    },
+    {
+      "sliceId": "manifest-guard",
+      "kind": "vertical",
+      "goal": "Deny candidates that change dependency manifests relative to the base.",
+      "acceptanceCriteria": [
+        "AC-04"
+      ],
+      "dependsOn": [
+        "mounts"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "writable-paths-task",
+      "sliceId": "writable-paths",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/verification-preparation.ts",
+        "host/verification-preparation-schema.ts",
+        "host/verification-preparation-schema.spec.mjs",
+        "host/verification-preparation.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an absolute or .. writable path is rejected naming the field",
+        "timeout": "the spec is pure parsing and runs no process",
+        "empty": "an absent writablePaths keeps the existing preparationPolicyHash",
+        "boundary": "a changed writablePaths changes the preparationPolicyHash"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "mount-view-task",
+      "sliceId": "mounts",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/prerequisite-candidate-view.ts",
+        "execution/prerequisite-preparation.ts",
+        "execution/prerequisite-mount-view.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "execution"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "writable-paths-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a missing dependency directory or an escaping symlink throws and leaves no view behind, while a .npmrc is skipped",
+        "timeout": "the spec copies a small fake tree and starts no process",
+        "empty": "a prerequisite without dependencyPaths yields an empty view and a disposer",
+        "boundary": "the disposer removes the view on success and after an abort"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "mounts-task",
+      "sliceId": "mounts",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-prerequisite-mounts.ts",
+        "workflow/pinned-prerequisite-mounts.spec.mjs",
+        "workflow/pinned-linux-runners.ts",
+        "workflow/pinned-codex-workflow.ts",
+        "workflow/pinned-task-verification.ts",
+        "workflow/pinned-named-check.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "mount-view-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a preparation failure stores TASK_EXECUTION_FAILED with PINNED_PREPARATION_FAILED and opens no segment",
+        "timeout": "a prepared check may run past 30 seconds up to the 300 second cap, and without prepared mounts the 30 second cap stays",
+        "empty": "a host without prerequisites produces the same mounts as before and runs no preparation",
+        "boundary": "a write to the layer, the source or an undeclared path fails while a declared writable path succeeds and is empty on the next run"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "hydrate-preflight-task",
+      "sliceId": "mounts",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-preflight-plan.ts",
+        "workflow/pinned-task-acceptance.ts",
+        "workflow/pinned-preflight-plan.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "mounts-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a preparation failure in the preflight runner stores PINNED_PREPARATION_FAILED and opens no segment",
+        "timeout": "the spec uses fake workspaces and starts no process",
+        "empty": "a host without selected steps keeps the preflight denial for unrelated causes",
+        "boundary": "preparation steps no longer deny the preflight plan and a changed selection hash changes the plan hash"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "native-codex-task",
+      "sliceId": "mounts",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/native-codex.ts"
+      ],
+      "pathPrefixes": [
+        "cli"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "hydrate-preflight-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a missing prepared-mounts provider leaves the dependency-free runner in place",
+        "timeout": "the change wires a provider and starts no process",
+        "empty": "no prerequisites selected passes no provider",
+        "boundary": "the provider reaches the check, verification, acceptance and preflight runners"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "mounts-fixture-task",
+      "sliceId": "mounts",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/pinned-prerequisite-fixture.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "testing"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "native-codex-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a missing dependency directory fails before any command starts",
+        "timeout": "a fixture command runs longer than 30 seconds only with prepared mounts, and the fixture skips visibly without bwrap",
+        "empty": "a profile without prerequisites keeps today's mounts",
+        "boundary": "bash, env and a node_modules binary run while writes to the layer fail"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "routes-doc-task",
+      "sliceId": "mounts",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/implementation-routes.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "mounts-fixture-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the doc no longer says the pinned runner is dependency-free only",
+        "timeout": "documentation only",
+        "empty": "hosts without preparation are still described as unchanged",
+        "boundary": "the exit-only verifier text allows preparation steps"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "manifest-guard-task",
+      "sliceId": "manifest-guard",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-manifest-guard.ts",
+        "workflow/pinned-manifest-guard.spec.mjs",
+        "workflow/pinned-task-verification.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "routes-doc-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a changed pnpm-lock.yaml or listed package.json field stores PINNED_LAYER_STALE and no command starts",
+        "timeout": "the spec compares two small fake trees and starts no process",
+        "empty": "a host with no prerequisites skips the manifest check",
+        "boundary": "an unrelated source change and a package.json change outside the listed fields still run"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

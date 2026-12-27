@@ -36,6 +36,8 @@ export interface NormalizedPreparationPrerequisite extends NormalizedPreparation
 	readonly requiredOutputs: readonly string[];
 	readonly runtimePaths: readonly string[];
 	readonly dependencyPaths: readonly string[];
+	/** Present only when the host declares it, so hosts without it keep their policy hash. */
+	readonly writablePaths?: readonly string[];
 }
 
 export interface PreparationPlan {
@@ -95,6 +97,7 @@ export function normalizePrerequisites(
 			requiredOutputs: sortedUnique(step.requiredOutputs.map(trimPath)),
 			runtimePaths: sortedUnique(step.runtimePaths),
 			dependencyPaths: sortedUnique(step.dependencyPaths.map(trimPath)),
+			...(step.writablePaths?.length ? { writablePaths: sortedUnique(step.writablePaths.map(trimPath)) } : {}),
 			dependsOn: sortedUnique(step.dependsOn ?? []),
 		}))
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

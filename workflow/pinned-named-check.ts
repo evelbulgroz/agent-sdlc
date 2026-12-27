@@ -9,6 +9,7 @@ import { ImplementationRouteIdSchema } from '../policy/contracts/implementation-
 import { SdlcError } from '../policy/errors.ts';
 import { resolveFrozenRouteChecks } from './frozen-route-checks.ts';
 import { writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
+import { PREPARED_CHECK_TIMEOUT_MS, withPinnedPreparedMounts, type PinnedPreparedMounts } from './pinned-prerequisite-mounts.ts';
 import { pinnedToolRevisionSchema, type PinnedToolRevision } from './pinned-candidate-tools.ts';
 import { assertPinnedTaskCandidate } from './pinned-task-candidate.ts';
 import { readPinnedTaskContext, type PinnedTaskRuntime } from './pinned-task-context.ts';
@@ -16,6 +17,7 @@ import { readPinnedTaskContext, type PinnedTaskRuntime } from './pinned-task-con
 // Trusted engine port: isolate the command, supervise it on engine loss, and settle only after descendants stop.
 export type PinnedCheckRunner = (input: Readonly<{
 	argv: readonly string[]; snapshotDirectory: string; maxOutputBytes: number; signal: AbortSignal;
+	preparedMounts?: PinnedPreparedMounts;
 }>) => Promise<Readonly<{ exitCode: number; output: string }>>;
 export const pinnedCheckArguments = z.strictObject({
 	checkId: ImplementationRouteIdSchema,
@@ -46,12 +48,18 @@ export async function runPinnedNamedCheck(
 	assertPinnedTaskCandidate({ rootDir: runtime.rootDir, gitCli: runtime.gitCli, ...basis, candidateTree });
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-named-check-'));
 	try {
-		const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-		writePinnedCheckSnapshot(runtime.rootDir, runtime.gitCli, candidateTree, directory, basis.secretPaths, boundedSignal);
-		boundedSignal.throwIfAborted();
-		const result = resultSchema.parse(await runner(Object.freeze({
-			argv: basis.check.argv, snapshotDirectory: directory, maxOutputBytes: basis.check.maxOutputBytes, signal: boundedSignal,
-		})));
+		const { result, boundedSignal } = await withPinnedPreparedMounts(runtime.rootDir, basis.task.targetPackage, async preparedMounts => {
+			const bounded = AbortSignal.any([signal,
+				AbortSignal.timeout(preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : 30_000)]);
+			writePinnedCheckSnapshot(runtime.rootDir, runtime.gitCli, candidateTree, directory, basis.secretPaths, bounded);
+			bounded.throwIfAborted();
+			const run = resultSchema.parse(await runner(Object.freeze({
+				argv: basis.check.argv, snapshotDirectory: directory, maxOutputBytes: basis.check.maxOutputBytes, signal: bounded,
+				...(preparedMounts ? { preparedMounts } : {}),
+			})));
+			bounded.throwIfAborted();
+			return { result: run, boundedSignal: bounded };
+		});
 		boundedSignal.throwIfAborted();
 		if (sha256(verify()) !== sha256(basis)) throw new SdlcError('OPERATION_NOT_PERMITTED', 'Named check scope changed');
 		if (Buffer.byteLength(result.output) > basis.check.maxOutputBytes) {

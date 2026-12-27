@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { withPinnedPreparedMounts } from './pinned-prerequisite-mounts.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -163,10 +164,11 @@ export async function bindPinnedCanonicalPreflight(runtime: WorkflowRuntimeLike,
 		if (first.plan.paths.some(file => !filePaths.has(file)) || elapsed() >= timeoutMs) throw new Error('pinned canonical preflight unavailable');
 		assertPinnedSnapshotFiles(directory, files, bounded);
 		bounded.throwIfAborted();
-		const result = commandResult.safeParse(await runner(Object.freeze({
-			argv: first.plan.argv, snapshotDirectory: directory, readOnlySource: true, maxOutputBytes: first.plan.maxOutputBytes,
-			timeoutMs: Math.max(1, timeoutMs - elapsed()), signal: bounded,
-		})));
+		const result = commandResult.safeParse(await withPinnedPreparedMounts(runtime.rootDir, first.plan.targetPackage ?? '', preparedMounts =>
+			runner(Object.freeze({
+				argv: first.plan.argv, snapshotDirectory: directory, readOnlySource: true, maxOutputBytes: first.plan.maxOutputBytes,
+				timeoutMs: Math.max(1, timeoutMs - elapsed()), signal: bounded, ...(preparedMounts ? { preparedMounts } : {}),
+			}))));
 		assertPinnedSnapshotFiles(directory, files, bounded);
 		bounded.throwIfAborted();
 		if (result.success && elapsed() <= timeoutMs && Buffer.byteLength(result.data.output) <= first.plan.maxOutputBytes) {

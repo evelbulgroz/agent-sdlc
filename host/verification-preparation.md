@@ -10,6 +10,8 @@ Each prerequisite declares those same fields plus:
 - `runtimePaths`: a nonempty list of absolute host toolchain paths exposed read-only at the same paths in the sandbox. File-toolchain symlinks require their targets in the declared closure.
 - `dependencyPaths`: repository-relative candidate dependency directories exposed read-only, including ignored directories only when explicitly declared.
 
+- `writablePaths` (optional, pinned Codex route only): repository-relative directories mounted as empty private tmpfs (64 MiB each) after the read-only dependency binds, for tool caches such as `node_modules/.vite`. Contents are never copied back. An absent or empty list leaves the policy hash unchanged.
+
 Every `argv` must pass the host command policy: a scoped `pnpm --filter` command or an exact authorized repository script. The profile, runtime and dependency closure, ordering, and selected steps are bound to authorization; changing them requires reauthorization. Empty or absent prerequisites preserve builds-only selection and hashes. Commit a separately approved profile change to the run's base before authorizing it.
 
 Prerequisites require Linux, `/usr/bin/bwrap`, `/usr/bin/strace`, supported seccomp filtering, unprivileged user namespaces, and tracing. The sandbox uses isolated user, PID, IPC, UTS, and network namespaces, a private candidate view, a minimal environment, and private empty writable output directories. It excludes Git administration and credential paths, including `policy.secretPaths`; hosts must explicitly declare every needed runtime and dependency path. Corepack runs offline with `COREPACK_HOME=/workspace/.corepack`; declare a candidate `.corepack` dependency directory containing the required package-manager distribution.
