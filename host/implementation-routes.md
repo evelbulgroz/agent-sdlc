@@ -178,6 +178,10 @@ changes `pnpm-lock.yaml`, `pnpm-workspace.yaml`, the dependency fields of a
 `package.json`, or a selected build's package stores `PINNED_LAYER_STALE`. A
 dirty install is still mounted.
 
+The acceptance runner receives the same mounts, and its cap also rises to 300 s
+when they are active. Registrations that declare `pretest` steps remain
+unsupported there.
+
 Every pinned execution (check, verification, acceptance and preflight, with or
 without mounts) also gets a private, read-only `/etc/hosts` (`localhost` for
 `127.0.0.1` and `::1`) and `/etc/nsswitch.conf` (`hosts: files`), so loopback

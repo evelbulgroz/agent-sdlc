@@ -106,11 +106,11 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		}
 	};
 	const acceptanceRunner: PinnedAcceptanceRunner = async input => {
-		const { registration, snapshotDirectory, maxReportBytes, baseCommitSha, signal, timeoutMs } = input;
+		const { registration, snapshotDirectory, maxReportBytes, baseCommitSha, signal, timeoutMs, preparedMounts } = input;
 		assertAcceptanceRegistration(registration);
 		if (!Number.isSafeInteger(maxReportBytes) || maxReportBytes <= 0 || maxReportBytes > registration.limits.maxReportBytes ||
 			!/^[a-f0-9]{40}$/.test(baseCommitSha)) return deny('UNSUPPORTED_SANDBOX_REGISTRATION');
-		const deadline = performance.now() + Math.min(timeoutMs, registration.limits.timeoutMs, MAX_TIMEOUT_MS);
+		const deadline = performance.now() + Math.min(timeoutMs, registration.limits.timeoutMs, preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : MAX_TIMEOUT_MS);
 		const remaining = () => {
 			signal.throwIfAborted();
 			const ms = Math.floor(deadline - performance.now());
@@ -126,7 +126,7 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		try {
 			fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
 			const { exitCode } = await execute({ argv, snapshotDirectory, readOnlySource: true, signal,
-				timeoutMs: remaining(), maxOutputBytes: 64 * 1024 },
+				timeoutMs: remaining(), maxOutputBytes: 64 * 1024, preparedMounts },
 			registration.cwd, { file, maxBytes: maxReportBytes });
 			verifyCommandRegistration(snapshotDirectory, registration);
 			const reportBytes = readEvidenceFile(directory, 'result', maxReportBytes);

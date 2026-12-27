@@ -13,6 +13,7 @@ import type { CandidateBinding, Obligation } from '../policy/contracts/quality-s
 import { SdlcError } from '../policy/errors.ts';
 import type { WorkflowRuntimeLike } from './node-helpers.ts';
 import { assertPinnedSnapshotFiles, writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
+import { PREPARED_CHECK_TIMEOUT_MS, withPinnedPreparedMounts, type PinnedPreparedMounts } from './pinned-prerequisite-mounts.ts';
 import { readPinnedTaskContext } from './pinned-task-context.ts';
 import { assertPinnedCommandReceipt } from './pinned-task-verification.ts';
 import { executeCheckpointObligations, qualityTaskBinding } from './quality-checkpoints.ts';
@@ -23,6 +24,7 @@ import { readSegmentVerificationInput } from './task-segment-verification-input.
 export type PinnedAcceptanceRunner = (input: Readonly<{
 	registration: Readonly<CommandRegistration>; baseCommitSha: string; snapshotDirectory: string;
 	readOnlySource: true; timeoutMs: number; maxReportBytes: number; signal: AbortSignal;
+	preparedMounts?: PinnedPreparedMounts;
 }>) => Promise<Readonly<{ exitCode: number; reportBytes: Buffer }>>;
 
 export type PinnedTaskAcceptance = { bindingHash: string | null; sourceHash: string | null; receiptHashes: string[] };
@@ -138,16 +140,20 @@ export function preparePinnedEvidence({
 		if (worktreeDir !== sourceDir || sha256(request.binding) !== bindingHash) return stop('Acceptance evidence binding changed');
 		await observeSource();
 		const budget = store.quality.getBudget(runId);
-		const timeoutMs = Math.min(30_000, registration.limits.timeoutMs,
-			plan.qualityPolicy.execution.maxTotalDurationMs - (budget?.counters.executionDurationMs ?? Infinity));
-		if (timeoutMs <= 0) return stop('Task acceptance duration exhausted');
 		const maxReportBytes = Math.min(MAX_REPORT_BYTES, registration.limits.maxReportBytes);
-		const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-		const started = performance.now();
-		const result = await runner(Object.freeze({
-			registration: structuredClone(registration), baseCommitSha: binding.baseCommitSha, snapshotDirectory: sourceDir,
-			readOnlySource: true, timeoutMs, maxReportBytes, signal: boundedSignal,
-		}));
+		const remainingMs = plan.qualityPolicy.execution.maxTotalDurationMs - (budget?.counters.executionDurationMs ?? Infinity);
+		const { result, timeoutMs, boundedSignal, started } = await withPinnedPreparedMounts(rootDir, targetPackage, async preparedMounts => {
+			const timeoutMs = Math.min(preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : 30_000, registration.limits.timeoutMs, remainingMs);
+			if (timeoutMs <= 0) return stop('Task acceptance duration exhausted');
+			const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+			const started = performance.now();
+			const result = await runner(Object.freeze({
+				registration: structuredClone(registration), baseCommitSha: binding.baseCommitSha, snapshotDirectory: sourceDir,
+				readOnlySource: true, timeoutMs, maxReportBytes, signal: boundedSignal,
+				...(preparedMounts ? { preparedMounts } : {}),
+			}));
+			return { result, timeoutMs, boundedSignal, started };
+		});
 		if (boundedSignal.aborted || performance.now() - started > timeoutMs) throw new Error('timeout');
 		if (!result || !Number.isInteger(result.exitCode) || result.exitCode < 0 || result.exitCode > 255 ||
 			!Buffer.isBuffer(result.reportBytes) || result.reportBytes.length > maxReportBytes) throw new Error('invalid-evidence');

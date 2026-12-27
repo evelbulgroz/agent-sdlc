@@ -74,3 +74,30 @@ test('@ac AC-01 @case AC-01.2 localhost resolves without prepared mounts, other 
 		fs.rmSync(snapshotDirectory, { recursive: true, force: true });
 	}
 });
+
+function withMountedTree(fn) {
+	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-prereq-fixture-'));
+	const snapshotDirectory = path.join(temp, 'snapshot');
+	const viewDirectory = path.join(temp, 'view');
+	fs.mkdirSync(snapshotDirectory);
+	fs.mkdirSync(path.join(viewDirectory, 'node_modules/.vite'), { recursive: true });
+	fs.writeFileSync(path.join(viewDirectory, 'node_modules/dep.txt'), 'dep');
+	const preparedMounts = { viewDirectory, dependencyPaths: ['node_modules'], runtimePaths: ['/usr/bin', ...(fs.existsSync('/usr/lib/cargo') ? ['/usr/lib/cargo'] : [])], writablePaths: ['node_modules/.vite'] };
+	return fn({ snapshotDirectory, preparedMounts }).finally(() => fs.rmSync(temp, { recursive: true, force: true }));
+}
+
+test('@ac AC-03 @case AC-03.1 a writablePaths write is absent from the next execution', { skip }, () => withMountedTree(async ({ snapshotDirectory, preparedMounts }) => {
+	const { checkRunner } = createPinnedLinuxRunners();
+	const run = argv => checkRunner({ argv, snapshotDirectory, maxOutputBytes: 64 * 1024, signal: AbortSignal.timeout(20_000), preparedMounts });
+	const wrote = await run(['node', '-e', "require('fs').writeFileSync('/source/node_modules/.vite/cache', 'x')"]);
+	assert.equal(wrote.exitCode, 0, wrote.output);
+	const next = await run(['node', '-e', "process.exit(require('fs').existsSync('/source/node_modules/.vite/cache') ? 1 : 0)"]);
+	assert.equal(next.exitCode, 0, next.output);
+}));
+
+test('@ac AC-01 @case AC-01.4 a prepared check may run past 30 seconds', { skip, timeout: 90_000 }, () => withMountedTree(async ({ snapshotDirectory, preparedMounts }) => {
+	const { checkRunner } = createPinnedLinuxRunners();
+	const result = await checkRunner({ argv: ['node', '-e', 'setTimeout(() => {}, 31_000)'], snapshotDirectory,
+		maxOutputBytes: 64 * 1024, signal: AbortSignal.timeout(80_000), preparedMounts });
+	assert.equal(result.exitCode, 0, result.output);
+}));

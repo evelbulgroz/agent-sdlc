@@ -108,6 +108,34 @@ test('pinned acceptance reads only its bounded file and revalidates the frozen c
 	await assert.rejects(acceptanceRunner(check), /PINNED_FILE_MODIFIED/);
 });
 
+test('@ac AC-01 @case AC-01.1 pinned acceptance mounts prepared dependencies', { skip }, async t => {
+	const dir = source(t);
+	fs.mkdirSync(path.join(dir, 'src'));
+	const view = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-acceptance-view-'));
+	t.after(() => fs.rmSync(view, { recursive: true, force: true }));
+	fs.mkdirSync(path.join(view, 'node_modules'));
+	fs.writeFileSync(path.join(view, 'node_modules/dep.txt'), 'dep-ok');
+	const executable = resolveExecutable(process.execPath, '');
+	fs.writeFileSync(path.join(dir, 'src/report.cjs'),
+		"const fs = require('node:fs'); fs.writeFileSync(process.argv[2], fs.readFileSync('/source/node_modules/dep.txt'));");
+	const argv = [executable.path, 'report.cjs', '{reportPath}'];
+	const shell = {
+		kind: 'command', adapterId: 'native', protocolVersion: '1.0.0', argv, executable, cwd: 'src', packageRoot: 'src',
+		caseIdentity: 'case-file-criterion', reportFormat: 'junit', retries: 0, profiles: [{ profileId: 'native',
+			layers: ['unit'], capabilities: [] }], pins: recordPins(dir, 'src', [{ file: 'report.cjs' }]),
+		limits: { timeoutMs: 5000, maxReportBytes: 512, maxArtifactBytes: 512, maxArtifacts: 1 },
+	};
+	const registration = CommandRegistrationSchema.parse({ ...shell,
+		commandSha256: commandBindingHash(argv, executable.sha256, shell.pins, [], commandScope(shell)) });
+	const { acceptanceRunner } = createPinnedLinuxRunners();
+	const input = { registration, snapshotDirectory: dir, readOnlySource: true, timeoutMs: 5000,
+		maxReportBytes: 512, baseCommitSha: 'a'.repeat(40), signal: new AbortController().signal };
+	await assert.rejects(acceptanceRunner(input), error => error.metadata?.reason === 'SANDBOX_REPORT_MISSING');
+	const mounted = await acceptanceRunner({ ...input, preparedMounts: { viewDirectory: view, dependencyPaths: ['node_modules'],
+		runtimePaths: ['/usr/bin', ...(fs.existsSync('/usr/lib/cargo') ? ['/usr/lib/cargo'] : [])], writablePaths: [] } });
+	assert.deepEqual(mounted, { exitCode: 0, reportBytes: Buffer.from('dep-ok') });
+});
+
 function live(pid) {
 	try {
 		const stat = fs.readFileSync(`/proc/${pid}/stat`, 'ascii');
