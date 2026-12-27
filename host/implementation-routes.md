@@ -89,6 +89,14 @@ byte limit and after revision, lease, and credential-pattern checks. The
 runner must honor cancellation and prove its descendants have stopped before
 settling. The installed CLI does not supply this runner yet.
 
+The same isolated runner proves each registered check on the base snapshot
+before a segment is admitted, and again on the candidate. The sandbox mounts
+the snapshot, Node, pnpm, and `/bin/sh`, with no `bash`, no host
+`node_modules`, and no network. Register a check argv that runs under those
+limits (for example `node --test` on the task's spec files) and exits `0` on
+the base tree. A check that needs `bash` or installed packages fails the base
+probe and halts the run before any Codex segment (`PINNED_CHECK_BASELINE_FAILED`).
+
 The offline segment handoff records the exact request and lease digests before
 asking the governor to execute. It forwards a completion only after governor
 readback agrees with the result and the engine's durable drain receipt matches

@@ -17,7 +17,7 @@ import { configurePinnedEvidencePlan, exercisePinnedCodexGraph } from '../testin
 import { nativeCodex, prepareNativeCodexRehearsal } from '../testing/native-codex-rehearsal.mjs';
 import { bindNativeEvidence, bindQualityFixture, nativePnpm, pinnedPreflightFixture,
 	preflightCases, prepareNativeBase, useWallClock } from '../testing/pinned-preflight-fixture.mjs';
-import { taskQualityFixture } from '../testing/task-quality-fixture.ts';
+import { bindManifest, checkId, create, declaration, newPath, replace, setup } from '../testing/pinned-codex-setup-fixture.mjs';
 import { authorizeFrozenRouteRegistration } from './frozen-route-registration.ts';
 import { verifyRegisteredCliBridge } from '../testing/registered-cli-bridge-fixture.mjs';
 import { verifyTaskSegmentHandoff } from '../testing/registered-codex-handoff-fixture.mjs';
@@ -25,64 +25,7 @@ import { qualifyFrozenImplementationRoute } from './qualify-frozen-route.ts';
 import { createRouteBaseTree } from './route-base-tree.ts';
 import { taskManifestHash } from './specification.ts';
 
-const checkId = 'unit';
-const newPath = 'src/new/value.ts';
-const declaration = edits => ({ schemaVersion: '1.0.0', edits, checkIds: [checkId] });
-const create = path => ({ path, mode: 'create-text' });
-const replace = path => ({ path, mode: 'replace-text' });
 const reason = expected => error => error.metadata?.reason === expected;
-
-function bindManifest(input) {
-	const { plan } = input;
-	const tasks = plan.tasks.map(task => ({
-		taskId: task.taskId, sliceId: task.sliceId, targetPackage: task.targetPackage,
-		authoredPaths: task.authoredPaths, pathPrefixes: task.pathPrefixes, dependsOn: task.dependsOn,
-		deliveryLayers: task.deliveryLayers, dependencyMutations: [], generatedOutputs: [],
-		shadowPaths: { unhappy: 'Invalid input', timeout: 'Timeout', empty: 'Empty input', boundary: 'Maximum input' },
-		verificationCommand: task.verificationCommand, generatorCommand: null, implementation: task.implementation,
-	}));
-	input.manifest = { schemaVersion: '2.0.0', slices: plan.slices, tasks };
-	input.approval.taskManifestHash = plan.taskManifestHash = taskManifestHash(input.manifest);
-	input.planDigest = hashTaskPlanProjection(plan);
-	return input;
-}
-
-function setup(t, configure = () => {}, native = false) {
-	const { rootDir, plan: baseline, auth, store } = taskQualityFixture(t, { prepareBase: native ? prepareNativeBase : undefined });
-	const plan = structuredClone(baseline);
-	const [producer, consumer] = plan.tasks;
-	producer.implementation = declaration([create(newPath)]);
-	producer.authoredPaths = [newPath];
-	consumer.implementation = declaration([replace(newPath), replace('src/a.ts'), create('src/a.spec.mjs')]);
-	consumer.authoredPaths = consumer.implementation.edits.map(edit => edit.path);
-	configure(plan);
-	const maxOutputBytes = native ? 4096 : 512;
-	const argv = native ? (plan.tasks[0].verificationCommand = ['pnpm', 'run', 'test:unit']) : consumer.verificationCommand;
-	const checks = [{ checkId, maxOutputBytes }];
-	const readablePaths = [...new Set(plan.tasks.flatMap(task => task.authoredPaths))].sort();
-	const routeId = 'fixture-codex';
-	const implementationTransport = 'cli-segment';
-	const implementationCredentialMode = 'dedicated-api-key';
-	const approval = { ...auth, schemaVersion: '2.0.0', implementationRouteId: routeId, implementationTransport,
-		implementationCredentialMode, implementationCostCeilingMicrousd: 100,
-		implementationDataScope: { readablePaths, artifacts: [], checks } };
-	const capability = { routeId, profile: 'fixture-implementer', transport: implementationTransport,
-		runtimeDigest: H, credential: { mode: implementationCredentialMode, slot: 'fixture' },
-		checkCommands: [{ checkId, argv }],
-		maxCostCeilingMicrousd: 100, dataScope: { readablePaths, checks, artifactKinds: [] } };
-	const configuredChecks = new Map([[checkId, { argv, maxOutputBytes }]]);
-	const assessment = { schemaVersion: '1.0.0', eligible: true, reason: null, transport: implementationTransport,
-		policyVersion: '1.1.0', policyDigest: H, runtimeDigest: H, existingRunDeadlineAtMs: Date.parse(TIME) + 60_000,
-		capabilities: { edits: ['create-text', 'replace-text'], verification: 'engine-check-id', accounting: 'estimated-segment-cost' },
-		limits: { reservationMicrousd: 60, runMaxSegments: 3, runMaxCostMicrousd: 100,
-			maxDurationMs: 1000, runMaxDurationMs: 3000, maxBridgeCalls: 10 } };
-	const input = bindManifest({ rootDir, plan, approval, capability, configuredChecks, now: new Date(TIME),
-		assess: request => {
-			assert.deepEqual(request, { routeId, profile: capability.profile, runId: approval.runId, consumer: 'agent-sdlc' });
-			return assessment;
-		}, criticProfiles: ['critic-review'] });
-	return { input, assessment, store };
-}
 
 test('whole-DAG qualification reports nominal reservations for dependent replacements', t => {
 	const { input, assessment } = setup(t);

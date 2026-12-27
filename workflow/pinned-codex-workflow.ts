@@ -14,7 +14,7 @@ import { assertPinnedEvidenceAdapters, collectPinnedTaskAcceptance, pinnedTaskOb
 import type { PinnedGovernedQaPort } from './pinned-qa-governor.ts';
 import { readPinnedTaskContext } from './pinned-task-context.ts';
 import { publishPinnedTaskSelection, readPinnedTaskSelection } from './pinned-task-selection.ts';
-import { verifyPinnedTaskCommand, type PinnedVerificationRunner } from './pinned-task-verification.ts';
+import { PINNED_CHECK_FAILURE_REASONS, runPinnedBaseCheck, verifyPinnedTaskCommand, type PinnedVerificationRunner } from './pinned-task-verification.ts';
 import { createRouteGitReader } from './route-base-tree.ts';
 import { executePinnedTaskSegment } from './task-segment-handoff.ts';
 import { hasSegmentVerificationInput, recoverPinnedTaskSegment } from './task-segment-recovery.ts';
@@ -105,6 +105,16 @@ export function readyPinnedCodexWorkspace(runtime: WorkflowRuntimeLike, snapshot
 	});
 }
 
+function failedPinnedCheck(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, taskId: string, error: unknown) {
+	if (!(error instanceof SdlcError) || error.code !== 'TASK_EXECUTION_FAILED' ||
+		typeof error.metadata.reason !== 'string' || !PINNED_CHECK_FAILURE_REASONS.has(error.metadata.reason)) throw error;
+	return runtime.transition(snapshot, {
+		to: 'FAILED', eventType: 'RUN_FAILED', causalId: `pinned_check_failed-${snapshot.runtimeRevision}`,
+		updates: { activeModelOperationId: null, lastError: { code: error.code, message: error.message, metadata: { ...error.metadata, taskId } } },
+		payload: { error: error.message, reason: error.metadata.reason },
+	});
+}
+
 export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
 	const { store, port, runtime: pinned, workspace, task: currentTask } = configured(runtime, snapshot);
 	requireWorkspaceBoundary(store, snapshot, workspace, 'PINNED_WORKSPACE_READY');
@@ -181,11 +191,21 @@ export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLi
 			});
 		}
 	} else {
+		try {
+			await runPinnedBaseCheck(pinned, snapshot, taskId, inputTree, port.verificationRunner, port.signal);
+		} catch (error) {
+			return failedPinnedCheck(runtime, snapshot, taskId, error);
+		}
 		await executePinnedTaskSegment(pinned, snapshot, {
 			taskId, attemptId, operationId, checkRunner: port.checkRunner, createGovernor: port.createGovernor, signal: port.signal,
 		});
 	}
-	const { receiptHash } = await verifyPinnedTaskCommand(pinned, snapshot, operationId, port.verificationRunner, port.signal);
+	let receiptHash: string;
+	try {
+		({ receiptHash } = await verifyPinnedTaskCommand(pinned, snapshot, operationId, port.verificationRunner, port.signal));
+	} catch (error) {
+		return failedPinnedCheck(runtime, snapshot, taskId, error);
+	}
 	const acceptance = port.acceptanceRunner
 		? await collectPinnedTaskAcceptance(runtime, snapshot, operationId, receiptHash, port.acceptanceRunner, port.signal)
 		: null;

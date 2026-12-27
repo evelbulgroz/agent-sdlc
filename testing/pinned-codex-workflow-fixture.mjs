@@ -16,6 +16,7 @@ import { resolveWorktreeDir } from '../workflow/worktrees.ts';
 import { checkpointState } from './cli-test-support.ts';
 import { FakeModelGovernor } from './fake-model-governor.ts';
 import { citedCandidateTest, nativeCandidateTest } from './pinned-preflight-fixture.mjs';
+import { assertVerifiedCount, baseVerification, pinnedFixtureVerifier } from './pinned-check-baseline-support.mjs';
 import { fakePinnedShellSegment } from './fake-pinned-shell-segment.mjs';
 import { workspaceFixture } from './frozen-route-workspace-fixture.mjs';
 import { bindCliTaskFixtureApproval } from './registered-cli-bridge-fixture.mjs';
@@ -46,7 +47,7 @@ export function configurePinnedEvidencePlan(plan, newPath, create, sliceEvidence
 }
 
 export async function exercisePinnedCodexGraph(t, input, previous, file, {
-	interrupted = false, shell = false, acceptance, qa, preflight, rehearsal,
+	interrupted = false, shell = false, acceptance, qa, preflight, rehearsal, probe,
 } = {}) {
 	const hasSliceObligation = input.plan.evidenceObligations.some(entry => entry.owner.kind === 'slice');
 	bindCliTaskFixtureApproval(input, hasSliceObligation ? '; AC-01.2: Verify slice visibility' : '');
@@ -108,7 +109,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 				assert.equal(signal.aborted, false);
 				assert.equal(maxReportBytes, registration.limits.maxReportBytes);
 				assert.equal(fs.existsSync(path.join(snapshotDirectory, '.git')), false);
-				assert.equal(fs.readFileSync(path.join(snapshotDirectory, file), 'utf8'), 'export const graphCandidate = true;\n');
+				assert.equal(baseVerification(snapshotDirectory, file), null);
 				assert.equal(fs.readFileSync(path.join(snapshotDirectory, evidenceTestFile), 'utf8'), testSource);
 				if (native) return native.acceptanceRunner(args);
 				if (acceptance === 'timeout') throw new Error('timeout');
@@ -121,14 +122,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 				if (acceptance === 'mutated-source') fs.writeFileSync(path.join(snapshotDirectory, evidenceTestFile), 'mutated');
 				return { exitCode: 0, reportBytes };
 			} } : {}),
-			async verificationRunner(args) {
-				const { argv, snapshotDirectory, readOnlySource } = args;
-				verified += 1;
-				assert.equal(readOnlySource, true);
-				assert.deepEqual(argv, input.plan.tasks[0].verificationCommand);
-				assert.equal(fs.readFileSync(path.join(snapshotDirectory, file), 'utf8'), 'export const graphCandidate = true;\n');
-				return native ? native.verificationRunner(args) : { exitCode: 0, output: '' };
-			},
+			verificationRunner: pinnedFixtureVerifier({ argv: input.plan.tasks[0].verificationCommand, file, native, probe, onCall: () => verified++ }),
 			createGovernor(ports) {
 				const segment = actual?.createSegment(ports) ??
 					fakePinnedShellSegment(ports, { registered, file, native, evidenceTestFile, testSource, interrupted });
@@ -168,6 +162,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		registry: new RoleRegistry({ rootDir }),
 	});
 	const started = runtime(store);
+	if (probe) return probe.after({ outcome: await started.startExternalTransition(frozen).catch(error => error), store, frozen, runtime, db, counts: () => ({ launched, verified }) });
 	const rollback = acceptance === 'rollback';
 	const failedAcceptance = acceptance && !['passed', 'none', 'rollback', 'slice-failed'].includes(acceptance);
 	const taskId = input.plan.tasks[0].taskId;
@@ -243,7 +238,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		await assert.rejects(again.startExternalTransition(active), error => error.metadata?.reason === 'PINNED_SEGMENT_RECOVERED');
 		assert.equal(receipts().length, 1);
 		assert.deepEqual([reopened.quality.getBudget(runId), reopened.getGitCommit(runId)], [null, null]);
-		assert.deepEqual([verified, acceptanceRuns, qaCalls, launched], [0, 0, 0, 1]);
+		assertVerifiedCount('restart', verified, [acceptanceRuns, qaCalls, launched], [0, 0, 1]);
 		return;
 	}
 	if (qa) {
@@ -347,7 +342,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		}
 	}
 	assert.equal(acceptanceRuns, evidenceTestFile ? (completed ? 2 : 1) : 0);
-	assert.equal(verified, interrupted ? 0 : 1);
+	assertVerifiedCount(interrupted ? 'interrupted' : 'ordinary', verified);
 	assert.equal(launched, 1);
 	assert.equal(registrations, 1);
 	assert.equal(governor.calls.length, 0);

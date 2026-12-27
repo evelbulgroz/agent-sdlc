@@ -31,6 +31,81 @@ function deny(message: string): never {
 	throw new SdlcError('OPERATION_NOT_PERMITTED', message);
 }
 
+const OUTPUT_TAIL_BYTES = 2048;
+const CHECK_TIMEOUT_CAP_MS = 30_000;
+type CheckFailureReason = 'PINNED_CHECK_BASELINE_FAILED' | 'PINNED_CHECK_CANDIDATE_FAILED' | 'PINNED_CHECK_UNUSABLE';
+export const PINNED_CHECK_FAILURE_REASONS: ReadonlySet<string> = new Set<CheckFailureReason>([
+	'PINNED_CHECK_BASELINE_FAILED', 'PINNED_CHECK_CANDIDATE_FAILED', 'PINNED_CHECK_UNUSABLE',
+]);
+
+function outputTail(output: string): string {
+	const bytes = Buffer.from(output);
+	if (bytes.length <= OUTPUT_TAIL_BYTES) return output;
+	let start = bytes.length - OUTPUT_TAIL_BYTES;
+	while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
+	return bytes.subarray(start).toString('utf8');
+}
+
+function checkFailed(message: string, reason: CheckFailureReason, result?: { exitCode: number; output: string }): never {
+	throw new SdlcError('TASK_EXECUTION_FAILED', message, result
+		? { reason, exitCode: result.exitCode, outputTail: outputTail(result.output) } : { reason });
+}
+
+type FrozenCheckContext = Pick<ReturnType<typeof readPinnedTaskContext>, 'task' | 'approval' | 'profile' | 'capability'>;
+function matchFrozenCheck({ task, approval, profile, capability }: FrozenCheckContext, command: readonly string[]) {
+	const matches = [...resolveFrozenRouteChecks(capability, resolveCommandPolicy(profile), approval, [task])]
+		.filter(([, check]) => sha256(check.argv) === sha256(command));
+	if (matches.length !== 1) return deny('Task verification command must match one frozen named check');
+	return matches[0];
+}
+
+async function runCheck(runtime: Runtime, runner: PinnedVerificationRunner, treeSha: string,
+	check: { argv: readonly string[]; maxOutputBytes: number },
+	secretPaths: Parameters<typeof writePinnedCheckSnapshot>[4], timeoutMs: number, signal: AbortSignal) {
+	const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+	const started = performance.now();
+	const elapsed = () => Math.ceil(performance.now() - started);
+	let directory: string | undefined;
+	try {
+		directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-task-verification-'));
+		writePinnedCheckSnapshot(runtime.rootDir, runtime.gitCli, treeSha, directory, secretPaths, boundedSignal);
+		boundedSignal.throwIfAborted();
+		const parsed = checkResult.safeParse(await runner(Object.freeze({
+			argv: check.argv, snapshotDirectory: directory, readOnlySource: true,
+			maxOutputBytes: check.maxOutputBytes, timeoutMs, signal: boundedSignal,
+		})));
+		boundedSignal.throwIfAborted();
+		const executionDurationMs = elapsed();
+		if (!parsed.success || executionDurationMs > timeoutMs || Buffer.byteLength(parsed.data.output) > check.maxOutputBytes) {
+			return { ok: false as const, executionDurationMs };
+		}
+		return { ok: true as const, executionDurationMs, result: parsed.data };
+	} catch {
+		return { ok: false as const, executionDurationMs: elapsed() };
+	} finally {
+		if (directory) fs.rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+// Runs the frozen task check on the base tree before a segment opens; holds no budget and stores no receipt.
+export async function runPinnedBaseCheck(
+	runtime: Runtime, snapshot: Snapshot, taskId: string, baseTreeSha: string, runner: PinnedVerificationRunner, signal: AbortSignal,
+): Promise<void> {
+	if (typeof runner !== 'function') return deny('An isolated engine verification runner is required');
+	signal.throwIfAborted();
+	const context = readPinnedTaskContext(runtime, snapshot, taskId);
+	const command = context.task.verificationCommand;
+	if (!context.approval.allowedOperations.runAllowlistedCommands || !command?.length) {
+		return deny('Task has no frozen verification command to prove on the base tree');
+	}
+	const [, check] = matchFrozenCheck(context, command);
+	const run = await runCheck(runtime, runner, baseTreeSha, check, context.secretPaths, CHECK_TIMEOUT_CAP_MS, signal);
+	if (!run.ok) return checkFailed('Independent base verification did not finish with usable evidence', 'PINNED_CHECK_UNUSABLE');
+	if (run.result.exitCode !== 0) {
+		return checkFailed('Pinned check failed on the base snapshot', 'PINNED_CHECK_BASELINE_FAILED', run.result);
+	}
+}
+
 export function assertPinnedCommandReceipt(
 	runtime: Runtime, runId: string, command: readonly string[],
 	source: ReturnType<typeof readSegmentVerificationInput>['receipt'], receiptHash: string,
@@ -68,7 +143,7 @@ export async function verifyPinnedTaskCommand(
 ): Promise<{ receiptHash: string; receipt: VerificationReceipt }> {
 	if (typeof runner !== 'function') return deny('An isolated engine verification runner is required');
 	signal.throwIfAborted();
-	const { rootDir, gitCli, runtimeStore: store, artifactStore } = runtime;
+	const { runtimeStore: store, artifactStore } = runtime;
 	const { runId } = snapshot;
 	const { quality } = store;
 	const { receipt: source } = readSegmentVerificationInput(runtime, snapshot, operationId);
@@ -84,10 +159,7 @@ export async function verifyPinnedTaskCommand(
 			sha256({ task, secretPaths, parentSelectionDigest }) !== source.scopeDigest) {
 			return deny('Closed candidate has no current frozen task verification command');
 		}
-		const matches = [...resolveFrozenRouteChecks(capability, resolveCommandPolicy(profile), approval, [task])]
-			.filter(([, check]) => sha256(check.argv) === sha256(command));
-		if (matches.length !== 1) return deny('Task verification command must match one frozen named check');
-		const [[checkId, check]] = matches;
+		const [checkId, check] = matchFrozenCheck({ task, approval, profile, capability }, command);
 		return { checkId, check, secretPaths, policy, qualityPolicyHash: plan.qualityPolicyHash };
 	};
 	const bound = basis();
@@ -121,7 +193,7 @@ export async function verifyPinnedTaskCommand(
 			}
 			return { timeoutMs: 0 };
 		}
-		const timeoutMs = Math.min(30_000, bound.policy.execution.maxTotalDurationMs - ledger.counters.executionDurationMs);
+		const timeoutMs = Math.min(CHECK_TIMEOUT_CAP_MS, bound.policy.execution.maxTotalDurationMs - ledger.counters.executionDurationMs);
 		if (timeoutMs <= 0) throw new SdlcError('BUDGET_EXHAUSTED', 'Task verification duration exhausted');
 		quality.reserveBudget(runId, { operationId: verificationId, kind: 'execution',
 			checkpointId: `task:${source.taskId}`, candidateRevision: 0, status: 'reserved' });
@@ -132,36 +204,16 @@ export async function verifyPinnedTaskCommand(
 		recordPassedCommand(runtime, snapshot, source, receipt);
 		return { receiptHash, receipt };
 	}
-	const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-	const started = performance.now();
-	const elapsed = () => Math.ceil(performance.now() - started);
-	let directory: string | undefined;
-	let result: z.infer<typeof checkResult>;
-	let executionDurationMs: number;
-	try {
-		directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-task-verification-'));
-		writePinnedCheckSnapshot(rootDir, gitCli, source.candidate.treeSha, directory, bound.secretPaths, boundedSignal);
-		boundedSignal.throwIfAborted();
-		const parsed = checkResult.safeParse(await runner(Object.freeze({
-			argv: bound.check.argv, snapshotDirectory: directory, readOnlySource: true,
-			maxOutputBytes: bound.check.maxOutputBytes, timeoutMs, signal: boundedSignal,
-		})));
-		boundedSignal.throwIfAborted();
-		executionDurationMs = elapsed();
-		if (!parsed.success || executionDurationMs > timeoutMs || Buffer.byteLength(parsed.data.output) > bound.check.maxOutputBytes) {
-			return deny('Independent verification exceeded its deadline or returned unusable output');
-		}
-		result = parsed.data;
-	} catch {
-		quality.chargeBudget(runId, verificationId, { executionDurationMs: elapsed() }, 'interrupted');
-		throw new SdlcError('TASK_EXECUTION_FAILED', 'Independent task verification did not finish with usable evidence');
-	} finally {
-		if (directory) fs.rmSync(directory, { recursive: true, force: true });
+	const run = await runCheck(runtime, runner, source.candidate.treeSha, bound.check, bound.secretPaths, timeoutMs, signal);
+	if (!run.ok) {
+		quality.chargeBudget(runId, verificationId, { executionDurationMs: run.executionDurationMs }, 'interrupted');
+		return checkFailed('Independent task verification did not finish with usable evidence', 'PINNED_CHECK_UNUSABLE');
 	}
+	const { result, executionDurationMs } = run;
 	const usage = { executionDurationMs };
 	if (result.exitCode !== 0) {
 		quality.chargeBudget(runId, verificationId, usage);
-		throw new SdlcError('TASK_EXECUTION_FAILED', 'Independent task verification command failed');
+		return checkFailed('Independent task verification command failed', 'PINNED_CHECK_CANDIDATE_FAILED', result);
 	}
 	try {
 		if (sha256(readSegmentVerificationInput(runtime, snapshot, operationId).receipt) !== sha256(source)) {

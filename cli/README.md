@@ -36,6 +36,7 @@ Command entrypoints, operator shell driver, Human-in-the-Loop (HITL) interrupt h
 
 3. **Infrastructure Retry vs Semantic Repair (`commands/resume.ts`):**
    - Infrastructure `BLOCKED` (`HYDRATION_FAILED`, `GOVERNOR_ROUTES_EXHAUSTED`, or a quota/timeout/transport failure with `executionProvenFalse`) resumes once from its checkpoint (`continuation.reason: 'INFRASTRUCTURE_RETRY'`). A second unchanged failure halts (`continuation.action: 'stop'`, `reason: 'HALTED'`).
+   - A pinned Codex check that fails on the base tree or on the candidate stores `FAILED` with `TASK_EXECUTION_FAILED`, `lastError.metadata.reason` (`PINNED_CHECK_BASELINE_FAILED`, `PINNED_CHECK_CANDIDATE_FAILED`, or `PINNED_CHECK_UNUSABLE`), `exitCode` when available, and a bounded `outputTail`. It is never an `INFRASTRUCTURE_RETRY`: continuation is `stop` / `HALTED` (`workflow/README.md`). Fix the host check, then start a new run.
    - A modified `tools/.model-usage/local-policy.json` produces a new policy fingerprint (`policy/local-policy-fingerprint.ts`) and re-enables one `INFRASTRUCTURE_RETRY`.
    - Plain `resume` never increments or resets repair counters; `resume --retry` is exclusively for operator-initiated retry after `FAILED` or `ESCALATED`.
 

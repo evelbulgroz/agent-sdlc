@@ -107,3 +107,14 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 **Candidate:** edit an adapter when that provider's request shape changes. Do not open a parity project ahead of that change.
 
 **Done when:** the next forced provider change updates that adapter and its capability card, and no unused parity layer has been added.
+
+## Pinned check proof follow-ups
+
+**Origin:** a host run whose pnpm test check could never pass in the sandbox; the base-snapshot probe is specced in `docs/specs/retired/02-pinned-check-proves-base-before-dispatch.md`.
+
+**Candidates (none approved)**
+1. **Probe at `check-spec` / `shell start`.** Run the base probe before a run is created so an unrunnable check is reported at spec time. Needs an isolated runner available to those commands, which the installed CLI does not supply yet.
+2. **Declared base-failing checks.** The probe requires exit `0` on the base tree. If test-first tasks prove common, add an explicit per-task field in the task plan marking the check as expected to fail on base. Do not infer this from exit codes or output.
+3. **Sandbox-runnable host checks.** A host `pnpm --filter … run test` check cannot run in the sandbox (no `bash`, no `node_modules`). The host needs a runnable check argv, or a deliberate decision about mounting dependencies; see `host/implementation-routes.md`.
+4. **Runs already stuck** on the old lost-check path (`resume` / `INFRASTRUCTURE_RETRY`) are not repaired by the probe.
+

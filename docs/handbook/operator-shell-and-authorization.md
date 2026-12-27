@@ -29,6 +29,8 @@ To prevent repository corruption or concurrent git index contention:
 
 ---
 
+For pinned Codex runs, the engine proves the registered verification check on the base snapshot before it admits a segment. A check that fails there, or later on the candidate, ends the run as `FAILED` and continuation is `stop` / `HALTED`; the stored `lastError.metadata.outputTail` shows why. Registered checks must be runnable in the sandbox (no `bash`, no `node_modules`) and exit `0` on the base tree (`workflow/README.md`).
+
 ## 4. Terminal Git Sign-Off
 
 The engine permanently forbids autonomous merges and deployments. By default, upon passing preflight verification and QA review, the run halts cleanly at `READY_FOR_GIT_APPROVAL` (`exitCode: 0`).

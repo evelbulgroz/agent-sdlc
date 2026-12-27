@@ -1,0 +1,137 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "fixture-seam",
+      "kind": "vertical",
+      "goal": "Let the graph fixture accept one base snapshot call that lacks the candidate file.",
+      "acceptanceCriteria": [
+        "AC-01"
+      ],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "prove-base",
+      "kind": "vertical",
+      "goal": "Prove the registered check on the base snapshot before admitting a Codex segment.",
+      "acceptanceCriteria": [
+        "AC-02"
+      ],
+      "dependsOn": [
+        "fixture-seam"
+      ]
+    },
+    {
+      "sliceId": "record-candidate",
+      "kind": "vertical",
+      "goal": "Store a non-zero candidate check as a terminal FAILED run with the sandbox tail.",
+      "acceptanceCriteria": [
+        "AC-03"
+      ],
+      "dependsOn": [
+        "prove-base"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "fixture-seam-task",
+      "sliceId": "fixture-seam",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/pinned-codex-workflow-fixture.mjs",
+        "testing/pinned-check-baseline-fixture.spec.mjs",
+        "testing/pinned-check-baseline-support.mjs",
+        "testing/pinned-codex-setup-fixture.mjs"
+      ],
+      "pathPrefixes": [
+        "testing"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a present file whose text is not the candidate sentence classifies as rejected and the runner still throws",
+        "timeout": "the new spec calls the fixture helpers and does not call the governor",
+        "empty": "an absent candidate file classifies as base and the verification result output is an empty string",
+        "boundary": "ordinary accepts verified 1 and 2, interrupted accepts 0 and 1, restart accepts 0 and 1 with launched still 1, and existing scenario names stay green"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "prove-base-task",
+      "sliceId": "prove-base",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-codex-workflow.ts",
+        "workflow/pinned-task-verification.ts",
+        "workflow/pinned-check-baseline.spec.mjs",
+        "workflow/qualify-frozen-route.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "fixture-seam-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "base exit code 1 stores PINNED_CHECK_BASELINE_FAILED and does not call the segment executor",
+        "timeout": "the spec uses a fake verification runner and does not call the governor",
+        "empty": "base exit code 1 with empty output stores exitCode 1 and an empty outputTail",
+        "boundary": "base exit code 0 still calls the segment once and then the candidate check, a matching lease does not run the base check, and a 3000 byte prefix is cut to a 2048 byte tail"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "record-candidate-task",
+      "sliceId": "record-candidate",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-codex-workflow.ts",
+        "workflow/pinned-task-verification.ts",
+        "workflow/pinned-check-baseline.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "prove-base-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "candidate exit code 1 stores PINNED_CHECK_CANDIDATE_FAILED and continuation is stop HALTED",
+        "timeout": "a candidate run with no usable exit code stores PINNED_CHECK_UNUSABLE, omits exitCode, and continuation is stop HALTED",
+        "empty": "candidate exit code 1 with empty output stores an empty outputTail and exitCode 1",
+        "boundary": "REPORT_SOURCE_MISMATCH still rejects and stays EXECUTING_IMPLEMENTATION, and registered-codex-handoff-fixture.mjs is not edited"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}
