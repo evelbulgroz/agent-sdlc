@@ -50,7 +50,9 @@ const guard = (root, base, candidateTreeSha, config_ = config) => assertPinnedLa
 });
 
 test('@ac AC-01 @case AC-01.2 no prepared mounts leaves the sandbox arguments empty', () => {
-	assert.deepEqual(pinnedMountArguments(undefined), { args: [], pathDirectories: [] });
+	const { release, ...rest } = pinnedMountArguments(undefined);
+	assert.deepEqual(rest, { args: [], pathDirectories: [] });
+	assert.equal(typeof release, 'function');
 });
 
 test('@ac AC-01 @case AC-01.1 mounts bind dependencies read-only, runtime paths, bin PATH entries and tmpfs after the binds', () => {

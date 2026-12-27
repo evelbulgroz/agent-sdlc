@@ -61,7 +61,9 @@ function runtimeMounts(node: string, pnpmDirectory?: string) {
 	return mounts;
 }
 
-export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirectory?: string } = {}): {
+export function createPinnedLinuxRunners({ pnpmDirectory, runProcess = executePinnedLinuxProcess }: {
+	readonly pnpmDirectory?: string; readonly runProcess?: typeof executePinnedLinuxProcess;
+} = {}): {
 	checkRunner: PinnedCheckRunner; verificationRunner: PinnedVerificationRunner;
 	acceptanceRunner: PinnedAcceptanceRunner; preflightRunner: PinnedVerificationRunner;
 	assertAcceptanceRegistration: (registration: Parameters<PinnedAcceptanceRunner>[0]['registration']) => void;
@@ -83,7 +85,7 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		}
 		const prepared = pinnedMountArguments(preparedMounts, snapshotDirectory);
 		const searchPath = ['/runtime/bin', '/bin', ...prepared.pathDirectories].join(':');
-		return withSandboxEtc(undefined, etc => executePinnedLinuxProcess([
+		const settled = withSandboxEtc(undefined, etc => runProcess([
 			'--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
 			'--disable-userns', '--assert-userns-disabled', '--cap-drop', 'ALL', '--new-session',
 			'--tmpfs', '/', '--proc', '/proc', '--dev', '/dev', '--remount-ro', '/dev',
@@ -97,6 +99,8 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 			'--remount-ro', '/', '--', NODE, '-e', permitAndRun, '--', ...prefix, ...args,
 		], { timeoutMs: Math.min(timeoutMs, preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : MAX_TIMEOUT_MS), signal, maxOutputBytes,
 			maxFileBytes: report?.maxBytes ?? SCRATCH_BYTES }));
+		// Release only after the sandbox has settled, so no descendant can still be using a mount point.
+		return settled.finally(prepared.release);
 	};
 	const verificationRunner: PinnedVerificationRunner = input => execute(input);
 	const assertAcceptanceRegistration = (registration: Parameters<PinnedAcceptanceRunner>[0]['registration']) => {

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { hashEvidenceBytes } from '../host/evidence-files.ts';
+import { assertPinnedSnapshotFiles } from '../workflow/pinned-check-snapshot.ts';
 import { createPinnedLinuxRunners } from '../workflow/pinned-linux-runners.ts';
 
 const probe = spawnSync('bwrap', ['--unshare-user', '--ro-bind', '/', '/', 'true'], { stdio: 'ignore' });
@@ -100,4 +102,20 @@ test('@ac AC-01 @case AC-01.4 a prepared check may run past 30 seconds', { skip,
 	const result = await checkRunner({ argv: ['node', '-e', 'setTimeout(() => {}, 31_000)'], snapshotDirectory,
 		maxOutputBytes: 64 * 1024, signal: AbortSignal.timeout(80_000), preparedMounts });
 	assert.equal(result.exitCode, 0, result.output);
+}));
+
+test('@ac AC-04 @case AC-04.1 @case AC-04.2 @case AC-04.4 a persistent snapshot passes the observer across mounted runs', { skip, timeout: 90_000 }, () => withMountedTree(async ({ snapshotDirectory, preparedMounts }) => {
+	fs.writeFileSync(path.join(snapshotDirectory, 'src.txt'), 'source', { mode: 0o600 });
+	const manifest = [{ path: 'src.txt', mode: 0o600, size: 6, hash: hashEvidenceBytes(Buffer.from('source')) }];
+	const { checkRunner } = createPinnedLinuxRunners();
+	const run = argv => checkRunner({ argv, snapshotDirectory, maxOutputBytes: 64 * 1024, signal: AbortSignal.timeout(20_000), preparedMounts });
+	const reached = "process.exit(require('fs').existsSync('/source/node_modules/dep.txt') ? 0 : 1)";
+	for (const argv of [['node', '-e', reached], ['node', '-e', reached]]) {
+		const result = await run(argv);
+		assert.equal(result.exitCode, 0, result.output);
+		assertPinnedSnapshotFiles(snapshotDirectory, manifest, AbortSignal.timeout(5_000));
+	}
+	const junk = await run(['node', '-e', "require('fs').writeFileSync('/source/junk.txt', 'x')"]);
+	assert.notEqual(junk.exitCode, 0);
+	assert.equal(fs.existsSync(path.join(snapshotDirectory, 'junk.txt')), false);
 }));

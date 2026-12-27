@@ -21,19 +21,40 @@ export function preparationFailed(preparationReason: string, error?: unknown): n
 		{ reason: 'PINNED_PREPARATION_FAILED', preparationReason }, { cause: error });
 }
 
-function makeMountpoint(root: string, relative: string): void {
+function makeMountpoint(root: string, relative: string, created?: string[]): void {
 	const target = path.join(root, relative);
+	if (created) {
+		let missing = target;
+		const absent: string[] = [];
+		while (missing !== root && !fs.existsSync(missing)) { absent.push(missing); missing = path.dirname(missing); }
+		created.push(...absent.reverse());
+	}
 	fs.mkdirSync(target, { recursive: true, mode: 0o700 });
 	const real = fs.realpathSync(target);
 	if (real !== path.join(fs.realpathSync(root), relative)) throw new Error('Mount point escapes its root');
 }
 
-/** Bubble-wrap arguments and extra PATH directories for the prepared mounts. */
-export function pinnedMountArguments(mounts: PinnedPreparedMounts | undefined, snapshotDirectory?: string): { args: string[]; pathDirectories: string[] } {
-	if (!mounts) return { args: [], pathDirectories: [] };
+/** Removes recorded mount points deepest first; a non-empty directory stays so the snapshot observer still sees the write. */
+function releaseMountpoints(created: string[]): () => void {
+	return () => {
+		const pending = created.splice(0).sort((a, b) => b.length - a.length);
+		let failure: unknown;
+		for (const directory of pending) {
+			try { fs.rmdirSync(directory); } catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') failure ??= error;
+			}
+		}
+		if (failure) preparationFailed('runtime-mount-unavailable', failure);
+	};
+}
+
+/** Bubble-wrap arguments and extra PATH directories for the prepared mounts, and a release for the mount points it created. */
+export function pinnedMountArguments(mounts: PinnedPreparedMounts | undefined, snapshotDirectory?: string): { args: string[]; pathDirectories: string[]; release: () => void } {
+	if (!mounts) return { args: [], pathDirectories: [], release: () => {} };
+	const created: string[] = [];
 	try {
 		// bwrap cannot create mount points under a read-only bind, so they are made in the private copies first.
-		if (snapshotDirectory) for (const entry of mounts.dependencyPaths) makeMountpoint(snapshotDirectory, entry);
+		if (snapshotDirectory) for (const entry of mounts.dependencyPaths) makeMountpoint(snapshotDirectory, entry, created);
 		const args = [
 			...mounts.dependencyPaths.flatMap(entry =>
 				['--ro-bind', path.join(mounts.viewDirectory, entry), path.posix.join(SOURCE, entry)]),
@@ -42,8 +63,9 @@ export function pinnedMountArguments(mounts: PinnedPreparedMounts | undefined, s
 				['--size', String(WRITABLE_BYTES), '--tmpfs', path.posix.join(SOURCE, entry)]),
 		];
 		const pathDirectories = mounts.runtimePaths.filter(entry => path.basename(entry) === 'bin' && fs.statSync(entry).isDirectory());
-		return { args, pathDirectories };
+		return { args, pathDirectories, release: releaseMountpoints(created) };
 	} catch (error) {
+		try { releaseMountpoints(created)(); } catch { /* the original failure is reported */ }
 		return preparationFailed('runtime-mount-unavailable', error);
 	}
 }

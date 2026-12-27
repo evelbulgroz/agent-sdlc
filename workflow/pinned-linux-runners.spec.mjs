@@ -203,3 +203,57 @@ test('the offline pnpm distribution runs an unmodified approved package check', 
 	assert.equal(result.exitCode, 0, result.output);
 	assert.match(result.output, /native package check/);
 });
+
+function injectedRunner(t, outcome) {
+	const dir = source(t);
+	fs.writeFileSync(path.join(dir, 'a.mjs'), 'x');
+	const preparedMounts = { viewDirectory: dir, dependencyPaths: ['node_modules', 'packages/new/dist'], runtimePaths: [], writablePaths: [] };
+	const events = [];
+	const runProcess = async (args, limits) => {
+		events.push(fs.existsSync(path.join(dir, 'packages/new/dist')) ? 'mounted' : 'unmounted');
+		await outcome(limits);
+		events.push('settled');
+		return { exitCode: 0, output: '' };
+	};
+	const { checkRunner } = createPinnedLinuxRunners({ runProcess });
+	const run = signal => checkRunner({ argv: ['node', 'a.mjs'], snapshotDirectory: dir, maxOutputBytes: 64, signal, preparedMounts });
+	return { dir, events, run, listing: () => fs.readdirSync(dir, { recursive: true }).sort() };
+}
+
+for (const [id, name, outcome, expectation] of [
+	['AC-03.1', 'exits 0', async () => {}, undefined],
+	['AC-03.2', 'exits non-zero', async () => { throw Object.assign(new Error('exit 3'), { code: 'EXIT' }); }, /exit 3/],
+	['AC-03.3', 'rejects with an error', async () => { await wait(5); throw new Error('spawn failed'); }, /spawn failed/],
+]) {
+	test(`@ac AC-03 @case ${id} the runner releases mount points when the process ${name}`, async t => {
+		const { events, run, listing } = injectedRunner(t, outcome);
+		const before = listing();
+		if (expectation) await assert.rejects(run(new AbortController().signal), expectation);
+		else await run(new AbortController().signal);
+		assert.ok(events.includes('mounted'));
+		assert.deepEqual(listing(), before);
+	});
+}
+
+test('@ac AC-03 @case AC-03.4 the runner releases mount points when the signal aborts', async t => {
+	const controller = new AbortController();
+	const { run, listing } = injectedRunner(t, limits => new Promise((_, reject) => {
+		limits.signal.addEventListener('abort', () => reject(limits.signal.reason));
+		setTimeout(() => controller.abort(new Error('aborted')), 5);
+	}));
+	const before = listing();
+	await assert.rejects(run(controller.signal), /aborted/);
+	assert.deepEqual(listing(), before);
+});
+
+test('@ac AC-03 @case AC-03.5 release does not run before the process has settled', async t => {
+	let release;
+	const gate = new Promise(resolve => { release = resolve; });
+	const { dir, run } = injectedRunner(t, () => gate);
+	const running = run(new AbortController().signal);
+	await wait(20);
+	assert.equal(fs.existsSync(path.join(dir, 'packages/new/dist')), true);
+	release();
+	await running;
+	assert.equal(fs.existsSync(path.join(dir, 'packages/new')), false);
+});
