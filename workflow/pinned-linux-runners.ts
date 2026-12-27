@@ -7,6 +7,7 @@ import { substituteArgv, verifyCommandRegistration } from '../host/command-evide
 import { assertEvidenceDirectory, readEvidenceFile } from '../host/evidence-files.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { PREPARED_CHECK_TIMEOUT_MS, pinnedMountArguments } from './pinned-prerequisite-mounts.ts';
+import { withSandboxEtc } from './pinned-sandbox-etc.ts';
 import type { PinnedCheckRunner } from './pinned-named-check.ts';
 import type { PinnedAcceptanceRunner } from './pinned-task-acceptance.ts';
 import type { PinnedVerificationRunner } from './pinned-task-verification.ts';
@@ -82,12 +83,12 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 		}
 		const prepared = pinnedMountArguments(preparedMounts, snapshotDirectory);
 		const searchPath = ['/runtime/bin', '/bin', ...prepared.pathDirectories].join(':');
-		return executePinnedLinuxProcess([
+		return withSandboxEtc(undefined, etc => executePinnedLinuxProcess([
 			'--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
 			'--disable-userns', '--assert-userns-disabled', '--cap-drop', 'ALL', '--new-session',
 			'--tmpfs', '/', '--proc', '/proc', '--dev', '/dev', '--remount-ro', '/dev',
 			'--size', String(SCRATCH_BYTES), '--tmpfs', '/tmp',
-			...mounts, '--ro-bind', snapshotDirectory, SOURCE, ...prepared.args,
+			...mounts, ...etc, '--ro-bind', snapshotDirectory, SOURCE, ...prepared.args,
 			...(report ? ['--bind', report.file, REPORT] : []),
 			'--clearenv', '--setenv', 'PATH', searchPath, '--setenv', 'HOME', '/tmp',
 			'--setenv', 'TMPDIR', '/tmp', '--setenv', 'CI', 'true', '--setenv', 'npm_config_offline', 'true',
@@ -95,7 +96,7 @@ export function createPinnedLinuxRunners({ pnpmDirectory }: { readonly pnpmDirec
 			'--setenv', 'COREPACK_ENABLE_NETWORK', '0', '--chdir', path.posix.join(SOURCE, cwd),
 			'--remount-ro', '/', '--', NODE, '-e', permitAndRun, '--', ...prefix, ...args,
 		], { timeoutMs: Math.min(timeoutMs, preparedMounts ? PREPARED_CHECK_TIMEOUT_MS : MAX_TIMEOUT_MS), signal, maxOutputBytes,
-			maxFileBytes: report?.maxBytes ?? SCRATCH_BYTES });
+			maxFileBytes: report?.maxBytes ?? SCRATCH_BYTES }));
 	};
 	const verificationRunner: PinnedVerificationRunner = input => execute(input);
 	const assertAcceptanceRegistration = (registration: Parameters<PinnedAcceptanceRunner>[0]['registration']) => {

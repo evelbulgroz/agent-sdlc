@@ -44,3 +44,33 @@ test('@ac AC-01 @case AC-01.3 prepared mounts expose dependencies and tools, den
 		fs.rmSync(temp, { recursive: true, force: true });
 	}
 });
+
+const lookupScript = `
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import net from 'node:net';
+const out = [(await dns.lookup('localhost', { family: 4 })).address];
+await new Promise((resolve, reject) => {
+	const server = net.createServer(socket => socket.end('ok')).listen(0, 'localhost', () => {
+		net.connect(server.address().port, 'localhost').on('data', () => { out.push('connected'); server.close(resolve); }).on('error', reject);
+	});
+});
+await dns.lookup('example.com').then(() => out.push('resolved'), () => out.push('unresolved'));
+try { fs.writeFileSync('/etc/hosts', 'x'); out.push('wrote'); } catch { out.push('denied'); }
+console.log(out.join('|'));
+`;
+
+test('@ac AC-01 @case AC-01.2 localhost resolves without prepared mounts, other names and /etc writes fail', { skip }, async () => {
+	const snapshotDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-etc-fixture-'));
+	try {
+		fs.writeFileSync(path.join(snapshotDirectory, 'probe.mjs'), lookupScript);
+		const { checkRunner } = createPinnedLinuxRunners();
+		const result = await checkRunner({
+			argv: ['node', 'probe.mjs'], snapshotDirectory, maxOutputBytes: 64 * 1024, signal: AbortSignal.timeout(20_000),
+		});
+		assert.equal(result.exitCode, 0, result.output);
+		assert.match(result.output, /^127\.0\.0\.1\|connected\|unresolved\|denied/m);
+	} finally {
+		fs.rmSync(snapshotDirectory, { recursive: true, force: true });
+	}
+});

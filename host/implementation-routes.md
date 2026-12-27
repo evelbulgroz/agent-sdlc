@@ -178,6 +178,13 @@ changes `pnpm-lock.yaml`, `pnpm-workspace.yaml`, the dependency fields of a
 `package.json`, or a selected build's package stores `PINNED_LAYER_STALE`. A
 dirty install is still mounted.
 
+Every pinned execution (check, verification, acceptance and preflight, with or
+without mounts) also gets a private, read-only `/etc/hosts` (`localhost` for
+`127.0.0.1` and `::1`) and `/etc/nsswitch.conf` (`hosts: files`), so loopback
+names resolve while other names and outbound access stay unavailable. If the
+files cannot be written, the run stores `PINNED_PREPARATION_FAILED` with
+`preparationReason` `sandbox-etc-unavailable` and starts no command.
+
 The runner requires Linux x64 or arm64 with the corresponding multiarch glibc
 layout, `/usr/bin/bwrap`, `/usr/bin/prlimit`, and working user namespaces. For
 `pnpm` checks, the embedding must supply an absolute `pnpmDirectory` for a
