@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "writable-mountpoints",
+      "kind": "vertical",
+      "goal": "Create and release snapshot mount points for writablePaths so a writable directory absent from the snapshot does not stop bwrap.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "writable-mountpoints-docs-task",
+      "sliceId": "writable-mountpoints",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/implementation-routes.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the section keeps its existing statements about mounts and the 300 s cap",
+        "timeout": "the change is prose only and starts no process",
+        "empty": "no other section of the file changes",
+        "boundary": "the file stays at or under 500 lines and 24576 bytes"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "writable-mountpoints-task",
+      "sliceId": "writable-mountpoints",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-prerequisite-mounts.ts",
+        "workflow/pinned-writable-mountpoints.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "writable-mountpoints-docs-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a non-directory at a writable path throws PINNED_PREPARATION_FAILED and leaves the snapshot as found",
+        "timeout": "the cases use temp directories and start no process",
+        "empty": "no snapshotDirectory or no mounts returns a no-op release as before",
+        "boundary": "pre-existing directories and non-empty directories survive release, and created directories go deepest first"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

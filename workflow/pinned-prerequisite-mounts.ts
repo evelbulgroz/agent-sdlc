@@ -54,7 +54,10 @@ export function pinnedMountArguments(mounts: PinnedPreparedMounts | undefined, s
 	const created: string[] = [];
 	try {
 		// bwrap cannot create mount points under a read-only bind, so they are made in the private copies first.
-		if (snapshotDirectory) for (const entry of mounts.dependencyPaths) makeMountpoint(snapshotDirectory, entry, created);
+		if (snapshotDirectory) {
+			for (const entry of mounts.dependencyPaths) makeMountpoint(snapshotDirectory, entry, created);
+			for (const entry of mounts.writablePaths) makeMountpoint(snapshotDirectory, entry, created);
+		}
 		const args = [
 			...mounts.dependencyPaths.flatMap(entry =>
 				['--ro-bind', path.join(mounts.viewDirectory, entry), path.posix.join(SOURCE, entry)]),

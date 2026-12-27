@@ -178,8 +178,10 @@ changes `pnpm-lock.yaml`, `pnpm-workspace.yaml`, the dependency fields of a
 `package.json`, or a selected build's package stores `PINNED_LAYER_STALE`. A
 dirty install is still mounted.
 
-The runner makes a mount point in the snapshot for each `dependencyPaths` entry
-because bwrap cannot create one under a read-only bind. The guarantee is that mount points created for prepared mounts are removed
+The runner makes a mount point in the snapshot for each `dependencyPaths` and
+`writablePaths` entry because bwrap cannot create one under a read-only bind:
+writable paths get a mount point in the snapshot that is removed after each execution.
+The guarantee is that mount points created for prepared mounts are removed
 after each execution, once the sandbox has settled, so a persistent acceptance
 snapshot still matches its manifest. Pre-existing directories and non-empty
 mount-point directories are left in place, so a command that wrote into the
