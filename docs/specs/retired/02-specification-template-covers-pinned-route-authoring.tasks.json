@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "pinned-route-authoring-guidance",
+      "kind": "vertical",
+      "goal": "Document the pinned route authoring rules in the specification template and pin them with a test.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "pinned-route-authoring-guidance-task",
+      "sliceId": "pinned-route-authoring-guidance",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/pinned-route-authoring-guidance.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "documentation"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a template missing the section fails the new cases",
+        "timeout": "the cases read one file and start no process",
+        "empty": "an empty section fails every rule case",
+        "boundary": "the section stays between its heading and the next level two heading"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

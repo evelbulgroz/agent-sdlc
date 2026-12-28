@@ -242,3 +242,15 @@ One vertical slice owns one behavior and the tests that prove it. A second behav
 When a later task changes behavior that existing tests already execute, do not leave the required test updates on an enabling slice. An enabling slice has no acceptance criteria, and its suite can pass before the behavior changes, so a skipped edit still completes. Each required edit is a case on the vertical task that authors that spec. The case fails while the edit is absent, including when production behavior is still unchanged. The activating task authors every spec that fails once the behavior lands. When that set exceeds the task path ceiling, end the spec before activation. The later spec carries the remaining cases on vertical tasks, and one later task activates the behavior. An intermediate size or budget is a task-boundary measurement. The acceptance case states the lasting limit, and it says the test does not assert the intermediate measurement.
 
 A task is atomic. Its verification command passes using only that task's authored paths and the tree it inherits. The command does not stay red until a later task edits a file this command already runs.
+
+## Pinned route authoring
+
+These rules apply only when the run uses `--implementation-route`. Limits and route behavior are owned by `$AGENT_SDLC_PATH/host/implementation-routes.md`; this section copies none of them. Specs for other runs, including schema `1.0.0` manifests, are unchanged.
+
+- **Plan shape.** Write a manifest even for a single task, with `schemaVersion` `2.0.0`. The plan has exactly one task in exactly one vertical slice. Do not put an enabling slice first, and do not add a second task or a second slice.
+- **Implementation block.** The task carries an `implementation` block with its own `schemaVersion` `1.0.0`. Its `edits` paths equal `authoredPaths`. Use `create-text` for a path absent from the base tree and `replace-text` for an existing text file. Its `checkIds` include a registered check whose argv equals `verificationCommand`.
+- **Denied fields.** `retirement`, `removedPaths`, `generatedOutputs`, `generatorCommand` and `dependencyMutations` are denied when set. Leave them empty or null.
+- **Base-tree check.** The registered check must pass on the base tree before Codex starts. A check that names a spec file the task has not created yet, for example `node --test` on a new spec path, fails there and ends the run.
+- **No repair.** A candidate that fails its check ends the run with no repair attempt. A type error fails the run only when the registered check argv includes the type checker. State the existing type shapes the task must use so the first attempt type-checks.
+- **Case text.** `check-spec` rejects a semicolon inside case text as `INVALID_CASE`. Separate cases with semicolons and write each case without one.
+- **UI assertions.** Assert a `data-*` attribute or test id the task controls. Do not assert computed CSS, or the role and ARIA attributes of a third-party component, unless you have observed what the test environment renders.
