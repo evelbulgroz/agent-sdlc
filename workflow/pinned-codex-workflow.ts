@@ -115,6 +115,19 @@ function failedPinnedCheck(runtime: WorkflowRuntimeLike, snapshot: Readonly<Runt
 	});
 }
 
+async function guardDeniedSegment<T>(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, taskId: string, run: () => Promise<T>) {
+	try { return await run(); } catch (error) {
+		if (!(error instanceof SdlcError) || error.code !== 'OPERATION_NOT_PERMITTED' || error.metadata.segmentStatus !== 'denied') throw error;
+		const { segmentStatus, segmentReason, segmentTerminal } = error.metadata;
+		return runtime.transition(snapshot, {
+			to: 'FAILED', eventType: 'RUN_FAILED', causalId: `pinned_segment_denied-${snapshot.runtimeRevision}`,
+			updates: { activeModelOperationId: null, lastError: { code: error.code, message: error.message,
+				metadata: { reason: 'PINNED_SEGMENT_DENIED', segmentStatus, segmentReason, segmentTerminal, taskId } } },
+			payload: { error: error.message, reason: 'PINNED_SEGMENT_DENIED' },
+		});
+	}
+}
+
 export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
 	const { store, port, runtime: pinned, workspace, task: currentTask } = configured(runtime, snapshot);
 	requireWorkspaceBoundary(store, snapshot, workspace, 'PINNED_WORKSPACE_READY');
@@ -185,7 +198,10 @@ export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLi
 			return stop('PINNED_SEGMENT_RECOVERY_REQUIRED');
 		}
 		if (!hasSegmentVerificationInput(pinned, snapshot, operationId)) {
-			const financialHoldMicrousd = await recoverPinnedTaskSegment(pinned, snapshot, existingLease.lease, port.createGovernor, port.signal);
+			const recovered = await guardDeniedSegment(runtime, snapshot, taskId, () =>
+				recoverPinnedTaskSegment(pinned, snapshot, existingLease.lease, port.createGovernor, port.signal));
+			if (typeof recovered !== 'number') return recovered;
+			const financialHoldMicrousd = recovered;
 			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Interrupted Codex segment closed without candidate promotion', {
 				reason: 'PINNED_SEGMENT_RECOVERED', operationId, financialHoldMicrousd,
 			});
@@ -196,9 +212,10 @@ export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLi
 		} catch (error) {
 			return failedPinnedCheck(runtime, snapshot, taskId, error);
 		}
-		await executePinnedTaskSegment(pinned, snapshot, {
+		const executed = await guardDeniedSegment(runtime, snapshot, taskId, () => executePinnedTaskSegment(pinned, snapshot, {
 			taskId, attemptId, operationId, checkRunner: port.checkRunner, createGovernor: port.createGovernor, signal: port.signal,
-		});
+		}));
+		if ('state' in executed) return executed;
 	}
 	let receiptHash: string;
 	try {

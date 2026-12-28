@@ -53,6 +53,14 @@ export function createNativeCodexWorkspace(options: NativeCodexCliOptions): Froz
 		}
 	}
 	const ledger = new ModelUsageLedger({ stateRoot });
+	// Repeats the governor's own admission count, which the route assessment does not report.
+	const segmentQuotaUsed = () => {
+		const limit = loadPolicy(common).segments?.instanceMaxSegments;
+		if (limit === undefined) return false;
+		const counted = ledger.readAllEnvelopes().flatMap(envelope => Object.values(envelope.implementation?.segments ?? {}))
+			.filter(segment => segment.usage.kind !== 'proven-no-execution').length;
+		return counted >= limit;
+	};
 	const governedQa: PinnedGovernedQaPort = {
 		readLedger: runId => ledger.readEnvelope(runId),
 		execute(raw, authorize, reviewSignal) {
@@ -72,7 +80,8 @@ export function createNativeCodexWorkspace(options: NativeCodexCliOptions): Froz
 			assessImplementationRoute(request) {
 				const result = assessor.assessImplementationRoute(request);
 				requirePinnedPolicy(result.policyDigest, result.transport);
-				return result;
+				return result.transport === 'cli-segment' && result.reason !== 'route-not-eligible' && segmentQuotaUsed()
+					? { ...result, eligible: false, reason: 'segment-quota' } : result;
 			},
 			registerImplementationRun(binding, authority) {
 				requirePinnedPolicy(binding.policyDigest, binding.transport);

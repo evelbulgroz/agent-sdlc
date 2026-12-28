@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "denied-segment-halts",
+      "kind": "vertical",
+      "goal": "End a pinned run whose Codex segment was denied, and keep a run stopped by the quota resumable.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-05"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "segment-quota-at-assessment",
+      "kind": "vertical",
+      "goal": "Report a used-up instance segment quota when the route is assessed.",
+      "acceptanceCriteria": ["AC-04"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "denied-segment-task",
+      "sliceId": "denied-segment-halts",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-codex-workflow.ts",
+        "workflow/pinned-segment-denial.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a denied segment stores the run as FAILED with the governor reason",
+        "timeout": "the cases use fixture governors and start no process",
+        "empty": "an error without segment metadata is rethrown",
+        "boundary": "a failed outcome still throws and keeps the run state"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "segment-quota-task",
+      "sliceId": "segment-quota-at-assessment",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/native-codex.ts",
+        "cli/pinned-segment-quota.spec.mjs",
+        "cli/README.md"
+      ],
+      "pathPrefixes": ["cli"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a used-up quota makes the route ineligible with segment-quota",
+        "timeout": "the assessment reads local ledger files and starts no segment",
+        "empty": "an empty ledger leaves the assessment unchanged",
+        "boundary": "one segment below the limit does not report the quota"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "segment-outcome-reason",
+      "kind": "vertical",
+      "goal": "Report why a pinned Codex segment ended without a completed outcome.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "segment-outcome-reason-task",
+      "sliceId": "segment-outcome-reason",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/task-segment-handoff.ts",
+        "workflow/task-segment-recovery.ts",
+        "workflow/task-segment-handoff-outcome.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a failed, denied or rejected segment outcome rejects with its status and reason in metadata",
+        "timeout": "the cases use fixture governors and start no process",
+        "empty": "a missing reason gives null metadata",
+        "boundary": "other stop and deny sites keep their current error"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

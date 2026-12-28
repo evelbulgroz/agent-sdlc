@@ -7,7 +7,7 @@ import { HASH_PATTERN } from '../policy/contracts/primitives.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { recoverTaskSegmentBridge } from './task-segment-bridge.ts';
 import { taskSegmentRevisionDigest } from './task-segment-candidate-port.ts';
-import type { executePinnedTaskSegment } from './task-segment-handoff.ts';
+import { segmentOutcomeMetadata, type executePinnedTaskSegment } from './task-segment-handoff.ts';
 import { readPinnedTaskContext } from './pinned-task-context.ts';
 
 type Runtime = Parameters<typeof recoverTaskSegmentBridge>[0];
@@ -81,7 +81,11 @@ export async function recoverPinnedTaskSegment(runtime: Runtime, snapshot: Snaps
 		const matches = (value: typeof before) => value?.transport === 'cli-segment' && value.runId === runId &&
 			value.operationId === operationId && value.taskId === taskId && value.attemptId === attemptId &&
 			value.candidateRevision === lease.initialRevision && value.requestedRouteId === routeId;
-		if (!matches(before)) return deny();
+		if (!matches(before)) {
+			const denied = before?.status === 'denied' && before.runId === runId && before.operationId === operationId;
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned segment recovery is not proven',
+				{ reason: 'PINNED_SEGMENT_RECOVERY_REQUIRED', ...(denied ? segmentOutcomeMetadata(before) : {}) });
+		}
 		if (before?.transport !== 'cli-segment') return deny();
 		const recovered = before.closure ? before : await governor.recoverImplementationOperation(ref, operationId);
 		const recorded = await governor.inspectImplementationOperation(ref, operationId);

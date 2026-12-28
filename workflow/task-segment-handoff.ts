@@ -32,6 +32,14 @@ type GovernorFactory = (ports: {
 }) => Governor;
 const completion = z.strictObject({ kind: z.literal('complete'), summary: z.string().trim().min(1).max(8192) });
 
+const clip = (value: unknown) => typeof value === 'string' ? value.slice(0, 200) : null;
+
+export function segmentOutcomeMetadata(outcome: unknown) {
+	const { status, reason, terminal } = (outcome && typeof outcome === 'object' ? outcome : {}) as
+		{ status?: unknown; reason?: unknown; terminal?: unknown };
+	return { segmentStatus: clip(status), segmentReason: clip(reason), segmentTerminal: typeof terminal === 'boolean' ? terminal : null };
+}
+
 function stop(): never {
 	throw new SdlcError('OPERATION_NOT_PERMITTED', 'Governed task segment has no current, closed completion');
 }
@@ -145,7 +153,11 @@ export async function executePinnedTaskSegment(
 			try { return await governor.executeTaskSegment(request, signal); }
 			finally { entered = false; }
 		})();
-		if (!authorityUsed || outcome.status !== 'completed' || !('proposal' in outcome)) return stop();
+		if (outcome.status !== 'completed') {
+			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Governed task segment has no current, closed completion',
+				{ reason: 'PINNED_SEGMENT_NOT_COMPLETED', ...segmentOutcomeMetadata(outcome) });
+		}
+		if (!authorityUsed || !('proposal' in outcome)) return stop();
 		let recorded;
 		readingOutcome = true;
 		try { recorded = await governor.inspectImplementationOperation(saved.ref, operationId); }

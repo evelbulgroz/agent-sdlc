@@ -122,6 +122,17 @@ A reply or later `shell watch` through the stock binary stops with
 after the brief is a stale confirmation. Start again without
 `--response-file`.
 
+The governor counts segments across every run in the state root. When that
+count reaches `segments.instanceMaxSegments`, route assessment stops the run
+before registration with `TASK_PLAN_INVALID`, `GOVERNOR_ROUTE_NOT_ELIGIBLE` and
+`governorReason` `segment-quota`. After the operator raises the limit and
+rebinds `expectedPolicyDigest`, `resume` continues the same run. A segment the
+governor denies ends the run as `FAILED` with `lastError.metadata.reason`
+`PINNED_SEGMENT_DENIED` and the governor's `segmentReason`; continuation is
+`stop` / `HALTED`. Other non-completed outcomes still throw
+`OPERATION_NOT_PERMITTED` and carry `segmentStatus`, `segmentReason` and
+`segmentTerminal` in the `--json` error metadata.
+
 ```bash
 # Operator shell (canonical interactive / host-session surface)
 agent-sdlc shell start --slug <slug> --goal-file docs/specs/drafts/<slug>.md \
