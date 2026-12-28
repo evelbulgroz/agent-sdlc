@@ -59,6 +59,21 @@ function verifiedCheck(
 	if (!coversVerification) deny('TASK_VERIFICATION_NOT_DECLARED', { taskId: task.taskId });
 }
 
+/** Names the task fields the pinned route cannot deliver; empty when the task is supported. */
+export function unsupportedTaskMutations(task: {
+	readonly retirement?: unknown; readonly removedPaths?: readonly unknown[] | null;
+	readonly generatedOutputs?: readonly unknown[] | null; readonly generatorCommand?: unknown;
+	readonly dependencyMutations?: readonly unknown[] | null;
+}): string[] {
+	const fields: string[] = [];
+	if (task.retirement) fields.push('retirement');
+	if (task.removedPaths?.length) fields.push('removedPaths');
+	if (task.generatedOutputs?.length) fields.push('generatedOutputs');
+	if (task.generatorCommand) fields.push('generatorCommand');
+	if (task.dependencyMutations?.length) fields.push('dependencyMutations');
+	return fields;
+}
+
 function checkEdits(
 	tasks: readonly Readonly<DagTask>[], approval: Readonly<PinnedApproval>, supportedEdits: readonly string[],
 	configuredChecks: ReadonlyMap<string, FrozenRouteCheck>, readBase: BaseTree,
@@ -73,8 +88,7 @@ function checkEdits(
 		const declaration = task.implementation;
 		if (!declaration || !implementationEditsMatch(declaration, task.authoredPaths)) deny('EDIT_DECLARATION_REQUIRED', { taskId });
 		if (!approval.allowedPackages.includes(task.targetPackage)) deny('TASK_PACKAGE_NOT_APPROVED', { taskId });
-		if (task.retirement || task.removedPaths?.length || task.generatedOutputs?.length ||
-			task.generatorCommand || task.dependencyMutations?.length) deny('UNSUPPORTED_TASK_MUTATION', { taskId });
+		if (unsupportedTaskMutations(task).length > 0) deny('UNSUPPORTED_TASK_MUTATION', { taskId });
 		verifiedCheck(task, approvedChecks, configuredChecks);
 
 		const ancestors = new Set<string>();
@@ -174,8 +188,7 @@ export function qualifyFrozenImplementationRoute({
 		if (task.targetPackage !== approved.targetPackage || !sameArgv(task.verificationCommand, approved.verificationCommand)) {
 			deny('FROZEN_TASK_SCOPE_CHANGED', { taskId: task.taskId });
 		}
-		if (approved.retirement || approved.removedPaths?.length || approved.generatedOutputs.length ||
-			approved.generatorCommand || approved.dependencyMutations.length) deny('UNSUPPORTED_TASK_MUTATION', { taskId: task.taskId });
+		if (unsupportedTaskMutations(approved).length > 0) deny('UNSUPPORTED_TASK_MUTATION', { taskId: task.taskId });
 	}
 	assertImplementationApprovalWithinCapability(approval, capability);
 	if (criticProfiles.includes(capability.profile) || new Set(criticProfiles).size !== criticProfiles.length) {

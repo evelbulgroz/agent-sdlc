@@ -5,12 +5,14 @@ import {
 import { REPOSITORY_ROOT, stateDirRelative } from '../persistence/run-paths.ts';
 import { readFleetFrictionSummary } from '../workflow/fleet.ts';
 import { usage } from './arguments.ts';
+import { pinnedFindingLines } from './pinned-plan-readiness.ts';
 import { sourceMismatchStatus } from './source-mismatch-status.ts';
 
 export interface HumanResultInput extends Record<string, unknown> {
 	ready?: boolean;
 	specPromptPacking?: { fits: boolean; byteCount: number; maxBytes: number; lineCount: number; maxLines: number };
 	missingFields?: readonly string[];
+	pinnedRoute?: { routeId: string; findings: readonly { code: string; taskId?: string | null; message: string }[] };
 	productObligations?: {
 		occupiedCases?: ReadonlyArray<{ remedy?: string } | null>;
 	} | null;
@@ -247,8 +249,10 @@ export function humanResult(
 			const packing = result.specPromptPacking;
 			const summary = packing?.fits === false
 				? `shell start: SPEC_PROMPT_OVERSIZED (${packing.byteCount}/${packing.maxBytes} bytes, ${packing.lineCount}/${packing.maxLines} lines). Split the draft; no run was created.`
-				: `shell start: not ready, missing=[${(result.missingFields ?? []).join(', ')}]`;
-			const remedies = occupiedRemedies(result);
+				: result.continuation?.reason === 'PINNED_PLAN_INELIGIBLE'
+					? 'shell start: PINNED_PLAN_INELIGIBLE. Fix the plan for the pinned route; no run was created.'
+					: `shell start: not ready, missing=[${(result.missingFields ?? []).join(', ')}]`;
+			const remedies = [...pinnedFindingLines(result.pinnedRoute), ...occupiedRemedies(result)];
 			return remedies.length > 0 ? [summary, ...remedies].join('\n') : summary;
 		}
 		const route = result.implementationRoute;
@@ -288,7 +292,7 @@ export function humanResult(
 				);
 			}
 		}
-		lines.push(...occupiedRemedies(result));
+		lines.push(...pinnedFindingLines(result.pinnedRoute), ...occupiedRemedies(result));
 		return lines.join('\n');
 	}
 	if (command === 'reliability replay') {

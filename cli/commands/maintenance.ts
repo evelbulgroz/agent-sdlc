@@ -21,7 +21,9 @@ import {
 	evaluateCompleteness,
 	parseSpecification,
 } from '../../workflow/specification.ts';
+import { resolveImplementationRouteCapability } from '../../host/implementation-route-capability.ts';
 import { type ParsedArguments, requiredValue } from '../arguments.ts';
+import { pinnedPlanReadiness } from '../pinned-plan-readiness.ts';
 import { loadStartObligations } from '../product-obligations-file.ts';
 import { resolveGoalText, resolveTaskManifest } from '../run-context.ts';
 
@@ -88,6 +90,10 @@ export function checkSpecRun(
 		rootDir,
 		maxBytes: loaded.workflow.limits.maxGoalBytes,
 	});
+	const routeId = parsed.values.get('--implementation-route') ?? null;
+	const pinnedRoute = routeId === null
+		? null
+		: pinnedPlanReadiness(resolveImplementationRouteCapability(rootDir, routeId).routeId, taskManifest);
 	const taskReadiness =
 		completeness.complete === true && acceptanceCriteriaQuality.complete === true
 			? evaluateTaskReadiness({ draft, taskManifest, rootDir })
@@ -114,6 +120,7 @@ export function checkSpecRun(
 			taskReadiness !== null &&
 			specPromptPacking?.fits !== false &&
 			occupiedCases.length === 0 &&
+			(pinnedRoute?.findings.length ?? 0) === 0 &&
 			oversizedImplementationFiles.every((entry) => entry.excused),
 		completeness,
 		acceptanceCriteriaQuality,
@@ -121,6 +128,7 @@ export function checkSpecRun(
 		...(specPromptPacking ? { specPromptPacking } : {}),
 		...(occupiedCases.length > 0 ? { productObligations: { occupiedCases } } : {}),
 		oversizedImplementationFiles,
+		...(pinnedRoute ? { pinnedRoute } : {}),
 	};
 }
 

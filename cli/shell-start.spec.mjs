@@ -15,6 +15,8 @@ test('shell previews a host-opted pin, refuses stale confirmation, and never sta
 	const rootDir = makeTempDir('implementation-route-preview');
 	t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 	const goalFile = writeGoalFile(rootDir);
+	fs.writeFileSync(goalFile, fs.readFileSync(goalFile, 'utf8')
+		.replace('- tools/agent-sdlc/cli/cli.mjs', '- tools/agent-sdlc/cli/cli.mjs\n- tools/agent-sdlc/cli/cli.spec.mjs'));
 	const route = implementationRouteFixture();
 	const configure = routes => writeSyntheticHostProfile(rootDir, {
 		schemaVersion: '1.7.0', workspace: { repositoryScopes: ['tools'] },
@@ -27,7 +29,21 @@ test('shell previews a host-opted pin, refuses stale confirmation, and never sta
 		runCliFn: (args, innerOptions) => { seen.push(args); return runCli(args, innerOptions); },
 	};
 	const argv = ['shell', 'start', '--goal-file', goalFile, '--json'];
-	const pinnedArgs = [...argv, '--implementation-route', route.routeId, '--executor', 'minimal'];
+	const authoredPaths = ['tools/agent-sdlc/cli/cli.mjs', 'tools/agent-sdlc/cli/cli.spec.mjs'];
+	const taskPlanFile = path.join(rootDir, 'pinned-plan.json');
+	fs.writeFileSync(taskPlanFile, JSON.stringify({
+		schemaVersion: '2.0.0',
+		slices: [{ sliceId: 'behavior', kind: 'vertical', goal: 'Ship the slice', acceptanceCriteria: ['AC-01'], dependsOn: [] }],
+		tasks: [{
+			taskId: 'slice-task', sliceId: 'behavior', targetPackage: 'tools', dependsOn: [],
+			authoredPaths, pathPrefixes: authoredPaths, deliveryLayers: ['tooling'],
+			generatedOutputs: [], dependencyMutations: [], generatorCommand: null,
+			verificationCommand: ['pnpm', 'run', 'test:unit'],
+			shadowPaths: { unhappy: 'Invalid input', timeout: 'Deadline', empty: 'Empty input', boundary: 'Scope escape' },
+			implementation: { schemaVersion: '1.0.0', checkIds: ['unit'], edits: authoredPaths.map(path => ({ path, mode: 'create-text' })) },
+		}],
+	}));
+	const pinnedArgs = [...argv, '--task-plan-file', taskPlanFile, '--implementation-route', route.routeId, '--executor', 'minimal'];
 	const missing = await runCli(pinnedArgs, options);
 	assert.equal(missing.result.error.metadata.reason, 'IMPLEMENTATION_ROUTE_NOT_CONFIGURED');
 	assert.deepEqual(seen, []);
@@ -38,7 +54,7 @@ test('shell previews a host-opted pin, refuses stale confirmation, and never sta
 	assert.equal(unpinned.result.continuation.reason, 'BRIEF_CONFIRMATION_REQUIRED');
 	assert.equal(unpinned.result.implementationRoute, undefined);
 	const brief = await runCli(pinnedArgs, options);
-	assert.equal(brief.exitCode, 3);
+	assert.equal(brief.exitCode, 3, brief.human);
 	assert.equal(brief.result.continuation.reason, 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED');
 	assert.deepEqual(brief.result.implementationRoute, {
 		routeId: route.routeId, transport: route.transport, profile: route.profile,
@@ -59,7 +75,7 @@ test('shell previews a host-opted pin, refuses stale confirmation, and never sta
 	configure([route]);
 	const refused = await runCli([...pinnedArgs, '--response-file', responseFile], options);
 	assert.equal(refused.result.error.metadata.reason, 'IMPLEMENTATION_ROUTE_DISPATCH_DISABLED');
-	assert.deepEqual(seen.at(-1), ['start', '--goal-file', goalFile, '--executor', 'minimal',
+	assert.deepEqual(seen.at(-1), ['start', '--goal-file', goalFile, '--task-plan-file', taskPlanFile, '--executor', 'minimal',
 		'--implementation-route', route.routeId, '--json']);
 	assert.equal(fs.existsSync(path.join(rootDir, 'tools/.agent-sdlc')), false);
 });

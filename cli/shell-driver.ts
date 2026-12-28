@@ -206,6 +206,7 @@ export async function shellStart({
 	const checkArgs = ['check-spec', '--goal-file', goalFile, '--json'];
 	if (taskPlanFile) checkArgs.push('--task-plan-file', taskPlanFile);
 	if (obligationsFile) checkArgs.push('--obligations-file', obligationsFile);
+	if (route) checkArgs.push('--implementation-route', route.routeId);
 	const checked = await invokeEngine(engineCaller, checkArgs, {
 		rootDir,
 		streams,

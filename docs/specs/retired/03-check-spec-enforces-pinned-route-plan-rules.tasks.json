@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "shared-mutation-predicate",
+      "kind": "enabling",
+      "goal": "Export the qualifier mutation predicate without changing its behavior.",
+      "acceptanceCriteria": [],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "pinned-plan-readiness",
+      "kind": "vertical",
+      "goal": "Report pinned route plan defects from check-spec.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dependsOn": [
+        "shared-mutation-predicate"
+      ]
+    },
+    {
+      "sliceId": "pinned-plan-start-refusal",
+      "kind": "vertical",
+      "goal": "Refuse an ineligible pinned plan in shell start before any run exists.",
+      "acceptanceCriteria": [
+        "AC-05",
+        "AC-06"
+      ],
+      "dependsOn": [
+        "pinned-plan-readiness"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "shared-mutation-predicate-task",
+      "sliceId": "shared-mutation-predicate",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/qualify-frozen-route.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an unsupported mutation is still denied with the same reason",
+        "timeout": "the predicate is pure and starts no process",
+        "empty": "a task with no mutation fields is still accepted",
+        "boundary": "deny reasons and their order are unchanged"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "pinned-plan-readiness-task",
+      "sliceId": "pinned-plan-readiness",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/arguments.ts",
+        "cli/commands/maintenance.ts",
+        "cli/pinned-plan-readiness.ts",
+        "cli/pinned-plan-readiness.spec.mjs",
+        "cli/human-result.ts",
+        "cli/README.md"
+      ],
+      "pathPrefixes": [
+        "cli"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "shared-mutation-predicate-task"
+      ],
+      "deliveryLayers": [
+        "tooling",
+        "documentation"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a plan with a route-level defect reports findings and is not ready",
+        "timeout": "the check reads local files and starts no process",
+        "empty": "a missing manifest reports a finding and a valid plan reports an empty list",
+        "boundary": "without the flag the check-spec result is unchanged"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "pinned-plan-start-refusal-task",
+      "sliceId": "pinned-plan-start-refusal",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/shell-driver.ts",
+        "cli/spec-prompt-start.ts",
+        "cli/pinned-plan-start.spec.mjs",
+        "cli/shell-start.spec.mjs",
+        "cli/human-result.ts",
+        "cli/README.md"
+      ],
+      "pathPrefixes": [
+        "cli"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "pinned-plan-readiness-task"
+      ],
+      "deliveryLayers": [
+        "tooling",
+        "documentation"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a plan with findings is refused with a stop continuation",
+        "timeout": "the refusal happens before any governor call or process",
+        "empty": "a plan with no findings returns its brief as before",
+        "boundary": "a refused plan creates no run directory"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}
