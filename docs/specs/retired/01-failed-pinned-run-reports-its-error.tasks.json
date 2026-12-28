@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "failed-run-reconciliation",
+      "kind": "vertical",
+      "goal": "Let a FAILED run reconcile with uncommitted succeeded operations so its lastError is reported.",
+      "acceptanceCriteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "failed-run-reconciliation-task",
+      "sliceId": "failed-run-reconciliation",
+      "targetPackage": "persistence",
+      "authoredPaths": [
+        "persistence/store-integrity.ts",
+        "persistence/failed-run-reconciliation.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "persistence"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a FAILED run naming a committed operation with no row still throws STORE_RECONCILIATION_FAILED",
+        "timeout": "the cases use a temp fixture and start no process",
+        "empty": "a FAILED run with no operation rows reconciles as before",
+        "boundary": "SPEC_DRAFTING and ESCALATED keep the exact-equality check"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

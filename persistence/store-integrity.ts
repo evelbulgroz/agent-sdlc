@@ -162,6 +162,8 @@ export function createStoreIntegrity(
 			// Slice checkpoint review and its quality-review block happen mid-execution, before task operations are committed.
 			'REVIEWING_QA',
 			'BLOCKED',
+			// A pinned check failure records FAILED before the succeeded Codex operation is committed.
+			'FAILED',
 		].includes(state.state);
 		const committedOpsMatch = inExecutionState
 			? state.modelOperations.every((id) => operationIds.includes(id))
