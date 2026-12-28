@@ -1,0 +1,385 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "opt-in",
+      "kind": "vertical",
+      "goal": "Accept hostPreflight on a route and show it on the authorization card.",
+      "acceptanceCriteria": [
+        "AC-01"
+      ],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "host-commands",
+      "kind": "enabling",
+      "goal": "Provide the constructed environment, the supervised command runner and the disposable worktree.",
+      "acceptanceCriteria": [],
+      "dependsOn": [
+        "opt-in"
+      ]
+    },
+    {
+      "sliceId": "base-gate",
+      "kind": "vertical",
+      "goal": "Prove the host preflight on the base tree before a segment opens.",
+      "acceptanceCriteria": [
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dependsOn": [
+        "host-commands"
+      ]
+    },
+    {
+      "sliceId": "candidate-gate",
+      "kind": "vertical",
+      "goal": "Require the frozen host preflight on the accepted candidate before the final review.",
+      "acceptanceCriteria": [
+        "AC-05",
+        "AC-06"
+      ],
+      "dependsOn": [
+        "base-gate"
+      ]
+    },
+    {
+      "sliceId": "parity",
+      "kind": "vertical",
+      "goal": "Prove that both routes block the same cross-package regression and document the opt-in.",
+      "acceptanceCriteria": [
+        "AC-07"
+      ],
+      "dependsOn": [
+        "candidate-gate"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "opt-in-schema",
+      "sliceId": "opt-in",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/implementation-route-schema.ts",
+        "host/implementation-route-capability.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": [
+        "contracts"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "an unknown key or a denied variable name is rejected naming the field",
+        "timeout": "a timeoutMs outside 1000 to 1800000 is rejected",
+        "empty": "an absent hostPreflight stays absent and an empty passEnv is accepted",
+        "boundary": "the capability digest of a route without the key does not change"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "opt-in-card",
+      "sliceId": "opt-in",
+      "targetPackage": "policy",
+      "authoredPaths": [
+        "policy/pinned-authorization.ts",
+        "policy/pinned-authorization-card.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "policy"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "opt-in-schema"
+      ],
+      "deliveryLayers": [
+        "contracts"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a value changed after selection fails the existing selection check",
+        "timeout": "no command or provider runs in this task",
+        "empty": "a route without hostPreflight adds no key to the card",
+        "boundary": "the card shows variable names and never their values"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "host-environment",
+      "sliceId": "host-commands",
+      "targetPackage": "execution",
+      "authoredPaths": [
+        "execution/host-command-environment.ts",
+        "execution/host-command-environment.spec.mjs",
+        "execution/verification-preparation.ts",
+        "execution/prerequisite-preparation.ts",
+        "execution/preparation-deadline.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "execution"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "opt-in-card"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a listed but unset variable is reported by name before any command",
+        "timeout": "a preparation step gets at most the time left and does not start when none is left",
+        "empty": "an empty passEnv passes only the constructed variables",
+        "boundary": "values of 8 or more characters are redacted and shorter ones are kept"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "host-worktree",
+      "sliceId": "host-commands",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-host-worktree.ts",
+        "workflow/pinned-host-worktree.spec.mjs",
+        "workflow/hydration.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "host-environment"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a failed hydration step removes the worktree and names its stage",
+        "timeout": "the phase deadline kills the hydration process group before the worktree is removed",
+        "empty": "a base tree with no changes to apply still yields a verified worktree",
+        "boundary": "only the two paths that discard owns are used and an unregistered leftover stops the phase"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "base-gate-workflow",
+      "sliceId": "base-gate",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-host-preflight.ts",
+        "workflow/pinned-host-preflight.spec.mjs",
+        "workflow/pinned-codex-workflow.ts",
+        "workflow/pinned-task-verification.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "host-worktree"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a failing base preflight stores its reason and opens no segment",
+        "timeout": "too little time left on the route deadline opens no segment",
+        "empty": "a missing host runner or preflightRunner is denied without a fallback",
+        "boundary": "a reported receipt on the unchanged tree passes only for authorized packages"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "base-gate-launcher",
+      "sliceId": "base-gate",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/native-codex.ts",
+        "cli/native-codex-host-preflight.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "cli"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "base-gate-workflow"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "listing the configured credential variable is rejected",
+        "timeout": "cancellation from the launcher signal reaches the host runner",
+        "empty": "a route without hostPreflight builds the same ports as before",
+        "boundary": "the launcher takes no new option and stores no variable value"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "candidate-gate-task",
+      "sliceId": "candidate-gate",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-host-preflight.ts",
+        "workflow/pinned-host-preflight.spec.mjs",
+        "workflow/pinned-preflight.ts",
+        "workflow/pinned-preflight-plan.ts"
+      ],
+      "pathPrefixes": [
+        "workflow"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "base-gate-launcher"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a rejected receipt stores the candidate failure with its artifacts",
+        "timeout": "a timeout kills child processes and stores the unusable reason",
+        "empty": "a missing base event or frozen hash is denied",
+        "boundary": "an admission without an outcome is never rerun and the sandbox confirmation is not called"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "parity-fixture",
+      "sliceId": "parity",
+      "targetPackage": "testing",
+      "authoredPaths": [
+        "testing/pinned-host-preflight-parity.spec.mjs"
+      ],
+      "pathPrefixes": [
+        "testing"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "candidate-gate-task"
+      ],
+      "deliveryLayers": [
+        "tooling"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the seeded regression stops both routes before git approval",
+        "timeout": "the fixture bounds every command and calls no provider",
+        "empty": "a route without hostPreflight keeps the sandboxed preflight and its two runs",
+        "boundary": "the same fixture without the break reaches readiness on both routes"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "host-documentation",
+      "sliceId": "parity",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/pinned-host-preflight.md",
+        "host/README.md"
+      ],
+      "pathPrefixes": [
+        "host"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "parity-fixture"
+      ],
+      "deliveryLayers": [
+        "documentation"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the text says the preflight is not sandboxed and that the scrub is not containment",
+        "timeout": "the text says one timeoutMs covers the whole phase",
+        "empty": "the text says what an empty passEnv still provides",
+        "boundary": "each file stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "cli-documentation",
+      "sliceId": "parity",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/README.md"
+      ],
+      "pathPrefixes": [
+        "cli"
+      ],
+      "generatedOutputs": [],
+      "dependsOn": [
+        "host-documentation"
+      ],
+      "deliveryLayers": [
+        "documentation"
+      ],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the three stored failure reasons are listed with their meaning",
+        "timeout": "the text says a failed or interrupted host preflight is not rerun",
+        "empty": "a route without hostPreflight is described as unchanged",
+        "boundary": "the file stays within 500 lines and 20480 bytes"
+      },
+      "verificationCommand": [
+        "pnpm",
+        "run",
+        "test:unit"
+      ],
+      "generatorCommand": null
+    }
+  ]
+}

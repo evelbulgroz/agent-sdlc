@@ -118,3 +118,22 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 3. **Sandbox-runnable host checks.** A host `pnpm --filter … run test` check cannot run in the sandbox (no `bash`, no `node_modules`). The host needs a runnable check argv, or a deliberate decision about mounting dependencies; see `host/implementation-routes.md`.
 4. **Runs already stuck** on the old lost-check path (`resume` / `INFRASTRUCTURE_RETRY`) are not repaired by the probe.
 
+## Operator-approved Codex repair after a failed host preflight
+
+**Origin:** design review of `docs/specs/ready/pinned-host-preflight.md` (2026-12-28), which leaves repair out. Depends on that spec being implemented, because the sandboxed preflight stores no failure output to repair from.
+
+**Observed**
+- The API route can offer one single-use, operator-approved repair for an eligible `test_failure` (`workflow/preflight-repair-offer.ts`, `workflow/preflight-repair-resume.ts`). Other failures escalate or go to quality review.
+- The Codex route has no equivalent. A failed check or preflight ends the run, and `executePinnedCodexQualification` accepts only a first attempt (`PINNED_FIRST_ATTEMPT_REQUIRED`).
+- The API repair cannot be reused as is: `execution/preflight-repair-executor.ts` runs `MinimalExecutor` in a worktree, while Codex edits immutable candidates through the task bridge.
+
+**Candidate (not approved):** offer the same kind of approval card on the Codex route. On approval, open one second Codex segment with its own admission, reservation and operation ID. It starts from the failed candidate, receives the sanitized failure report, and stays within the approved paths and data scope. The result repeats task verification, acceptance, slice QA, host preflight and final review. No automatic repair.
+
+**Questions to answer**
+1. How many stored host preflight failures are eligible test failures inside the approved paths? Build this only if enough are.
+2. Does the existing authorization cover the second segment's cost and deadline, or does the approval need to extend them?
+3. How are the first attempt's task selection, closure and QA records superseded without losing their provenance?
+4. Should a failed named check on the candidate (`PINNED_CHECK_CANDIDATE_FAILED`) be eligible too?
+
+**Done when:** the questions have evidence-backed answers, a spec is approved, and tests cover an approved repair that passes, a declined offer, a second failure that ends the run, and an interrupted repair that is not relaunched.
+
