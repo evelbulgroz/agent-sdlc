@@ -7,9 +7,14 @@ import { affectedCorrectionTasks } from '../execution/correction-rematerializati
 import type { CheckpointQualityContext, WorkflowRuntimeLike } from './node-helpers.ts';
 import { blockFailedCorrection } from './quality-correction-failure.ts';
 
+function findingRecord(finding: unknown): Record<string, unknown> | null {
+	if (!finding || typeof finding !== 'object') return null;
+	return finding as Record<string, unknown>;
+}
+
 function findingPath(finding: unknown): string {
-	if (!finding || typeof finding !== 'object') return '';
-	const record = finding as Record<string, unknown>;
+	const record = findingRecord(finding);
+	if (!record) return '';
 	return typeof record.path === 'string'
 		? record.path
 		: typeof record.file === 'string'
@@ -17,20 +22,48 @@ function findingPath(finding: unknown): string {
 			: '';
 }
 
-function correctionOwners(context: CheckpointQualityContext, findings: readonly unknown[]): string[] {
-	const ownerId = context.closure.binding.ownerId;
-	const candidates = context.plan.tasks.filter((task) =>
-		context.closure.binding.checkpointKind === 'final' || task.sliceId === ownerId,
-	);
-	const paths = findings.map(findingPath).filter(Boolean);
-	if (paths.length === 0) return candidates.map((task) => task.taskId);
-	const matching = candidates.filter((task) => {
+function usableTargetPaths(finding: unknown): string[] {
+	const record = findingRecord(finding);
+	if (!record || typeof record.path === 'string' || typeof record.file === 'string') return [];
+	if (record.classification !== 'quality_failure' || !Array.isArray(record.targetPaths)) return [];
+	return record.targetPaths.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+}
+
+function prefixOwners(
+	tasks: CheckpointQualityContext['plan']['tasks'],
+	paths: readonly string[],
+): string[] {
+	const matching = tasks.filter((task) => {
 		const prefixes = [...(task.authoredPaths ?? []), ...task.pathPrefixes];
 		return paths.some((finding) => prefixes.some((prefix) =>
 			finding === prefix || finding.startsWith(`${prefix.replace(/\/+$/, '')}/`),
 		));
 	});
-	return (matching.length > 0 ? matching : candidates).map((task) => task.taskId);
+	return (matching.length > 0 ? matching : tasks).map((task) => task.taskId);
+}
+
+function correctionOwners(context: CheckpointQualityContext, findings: readonly unknown[]): string[] {
+	const ownerId = context.closure.binding.ownerId;
+	const finalCheckpoint = context.closure.binding.checkpointKind === 'final';
+	const candidates = context.plan.tasks.filter((task) =>
+		finalCheckpoint || task.sliceId === ownerId,
+	);
+	const slicePaths = findings.map(findingPath).filter(Boolean);
+	// A final checkpoint keeps path and file selection and does not read targetPaths.
+	if (finalCheckpoint) {
+		return slicePaths.length === 0 ? candidates.map((task) => task.taskId) : prefixOwners(candidates, slicePaths);
+	}
+	const targetPaths = [...new Set(findings.flatMap(usableTargetPaths))];
+	const sliceOwners = slicePaths.length === 0 ? [] : prefixOwners(candidates, slicePaths);
+	const authoredMatches = context.plan.tasks.filter((task) =>
+		(task.authoredPaths ?? []).some((path) => targetPaths.includes(path)),
+	).map((task) => task.taskId);
+	const fileOwners = authoredMatches.length > 0
+		? authoredMatches
+		: slicePaths.length === 0
+			? candidates.map((task) => task.taskId)
+			: [];
+	return [...new Set([...sliceOwners, ...fileOwners])];
 }
 
 export async function blockQualityCheckpoint({

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "owners",
+      "kind": "vertical",
+      "goal": "Select preflight correction owners from authored files across slices.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "owners-task",
+      "sliceId": "owners",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/quality-interrupt.ts",
+        "workflow/quality-preflight-owners.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a directory targetPath does not select a task by pathPrefix",
+        "timeout": "owner selection reads the stored plan and revisions and waits on no command",
+        "empty": "missing, empty, or non-matching targetPaths keep the checkpoint slice",
+        "boundary": "src/create.ts/ and src/create.tsx select nobody, and an earlier owner cannot edit another task's file"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
