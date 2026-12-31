@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-31 (implemented on `892d0d5`). This file is no longer a `check-spec` goal. This host profile declares no productEvidence, so this goal has no obligations file.
+
 A pinned Codex plan is refused while it has any shape other than one task in one vertical slice. `pinnedPlanReadiness` reports `PIN_REQUIRES_SINGLE_TASK`, and the delivery lane agrees: slice closure, slice review, preflight and reconciliation all treat that one task as the whole plan. A feature that the API route would run as several atomic tasks therefore becomes several specs, several authorizations and several stops at `READY_FOR_GIT_APPROVAL`.
 
 The API product plan already draws the feature boundary. A host that attaches the product quality policy admits at most five vertical or activation slices, with enabling slices outside that count, and each task stays inside the existing feasibility ceilings. This draft gives the pinned route that same plan shape. It does not raise the review budget, and it does not give Codex the API repair allowance.
