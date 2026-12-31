@@ -317,7 +317,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 			assert.notEqual(receipts[0].status, 'passed');
 			assert.equal(event, undefined);
 		} else if (acceptance === 'none') {
-			assert.deepEqual(event.payload.receiptHashes, []);
+			assert.equal(event.payload.receiptHashes.length,1);
 		}
 		const closures = reopened.quality.listClosures(runId);
 		if (completed && !sliceFailed) {

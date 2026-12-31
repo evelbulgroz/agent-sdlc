@@ -22,8 +22,13 @@ function deny(reason: string): never {
 	throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned preflight qualification cannot proceed', { reason });
 }
 
+/** Host mode runs one candidate pass. Sandbox mode runs qualification, then the canonical pass. */
+export function pinnedCandidatePasses(hostMode: boolean): readonly ['candidate'] | readonly ['qualification', 'canonical'] {
+	return hostMode ? ['candidate'] : ['qualification', 'canonical'];
+}
+
 export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
-	if (hostPreflightActive(runtime, snapshot)) return executePinnedHostPreflight(runtime, snapshot);
+	if (pinnedCandidatePasses(hostPreflightActive(runtime, snapshot))[0] === 'candidate') return executePinnedHostPreflight(runtime, snapshot);
 	const port = runtime.frozenRouteWorkspace?.codexCandidateQualification;
 	const runner = port?.preflightRunner;
 	const store = runtime.runtimeStore;

@@ -98,6 +98,16 @@ function classify(phase: HostPreflightPhase, error: unknown, timedOut: boolean):
 	throw error;
 }
 
+/** One package keeps that target. Several packages are impact-built together. */
+export function pinnedHydrationTarget(
+	planTasks: readonly { readonly targetPackage: string }[],
+	allowedPackages: readonly string[],
+): { targetPackage: string | null; allowedPackages: readonly string[] } {
+	const distinct = [...new Set(planTasks.map(task => task.targetPackage))];
+	if (distinct.length === 1) return { targetPackage: distinct[0] ?? null, allowedPackages };
+	return { targetPackage: null, allowedPackages: [...new Set([...allowedPackages, ...distinct])] };
+}
+
 export async function runHostPreflightPhase(input: {
 	runtime: WorkflowRuntimeLike; snapshot: Readonly<RuntimeState>; phase: HostPreflightPhase; profile: HostProfile;
 	hostPreflight: HostPreflightConfig; targetTreeSha: string; baseCommitSha: string; coverageHash: string;
@@ -160,8 +170,9 @@ export async function runHostPreflightPhase(input: {
 			rootDir: runtime.rootDir, runDir, relativePath: phase === 'base' ? 'worktree' : 'worktrees/integration',
 			baseCommitSha, treeSha: targetTreeSha, gitCli: runtime.gitCli,
 			body: async worktreeDir => {
+				const hydration = pinnedHydrationTarget(planTasks, approval.allowedPackages);
 				await hydrateWorktree({
-					worktreeDir, allowedPackages: approval.allowedPackages, targetPackage: planTasks[0]?.targetPackage ?? null,
+					worktreeDir, allowedPackages: hydration.allowedPackages, targetPackage: hydration.targetPackage,
 					profile, sourceRoot: runtime.rootDir, runner: exec, now: runtime.now(),
 				});
 				return executePreflightVerifier({

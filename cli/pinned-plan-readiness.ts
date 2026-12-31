@@ -2,7 +2,7 @@ import type { TaskManifest } from '../policy/contracts.ts';
 import { unsupportedTaskMutations } from '../workflow/qualify-frozen-route.ts';
 
 export interface PinnedPlanFinding {
-	code: 'PIN_REQUIRES_APPROVED_MANIFEST' | 'PIN_REQUIRES_SINGLE_TASK' | 'UNSUPPORTED_TASK_MUTATION';
+	code: 'PIN_REQUIRES_APPROVED_MANIFEST' | 'UNSUPPORTED_TASK_MUTATION';
 	taskId: string | null;
 	message: string;
 }
@@ -19,12 +19,6 @@ export function pinnedPlanReadiness(
 		});
 	}
 	const tasks = manifest?.tasks ?? [];
-	if (manifest && tasks.length !== 1) {
-		findings.push({
-			code: 'PIN_REQUIRES_SINGLE_TASK', taskId: null,
-			message: `The pinned route delivers a plan with one task in one vertical slice; this plan has ${tasks.length} tasks`,
-		});
-	}
 	for (const task of tasks) {
 		const fields = unsupportedTaskMutations(task);
 		if (fields.length > 0) {

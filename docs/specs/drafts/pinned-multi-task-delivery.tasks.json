@@ -1,0 +1,160 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "eligibility",
+      "kind": "vertical",
+      "goal": "Accept a pinned plan with the same slice and task shape as the API route.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    },
+    {
+      "sliceId": "sequence",
+      "kind": "vertical",
+      "goal": "Run one quiescent Codex segment per task in integration order.",
+      "acceptanceCriteria": ["AC-03"],
+      "dependsOn": ["eligibility"]
+    },
+    {
+      "sliceId": "closure",
+      "kind": "vertical",
+      "goal": "Close and review a slice only after every task in it is selected.",
+      "acceptanceCriteria": ["AC-04"],
+      "dependsOn": ["sequence"]
+    },
+    {
+      "sliceId": "preflight",
+      "kind": "vertical",
+      "goal": "Run candidate preflight and reconciliation once for the finished plan.",
+      "acceptanceCriteria": ["AC-05"],
+      "dependsOn": ["closure"]
+    },
+    {
+      "sliceId": "authoring",
+      "kind": "vertical",
+      "goal": "State the shared plan shape in the pinned authoring section.",
+      "acceptanceCriteria": ["AC-06"],
+      "dependsOn": ["preflight"]
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "eligibility-task",
+      "sliceId": "eligibility",
+      "targetPackage": "cli",
+      "authoredPaths": [
+        "cli/pinned-plan-readiness.ts",
+        "cli/pinned-plan-readiness.spec.mjs",
+        "cli/pinned-plan-start.spec.mjs",
+        "cli/README.md"
+      ],
+      "pathPrefixes": ["cli"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a missing manifest and a denied mutation are still named",
+        "timeout": "a 1.0.0 manifest is refused before a run exists",
+        "empty": "a single-task manifest still has empty findings",
+        "boundary": "check-spec without the route flag does not gain pinnedRoute"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "sequence-task",
+      "sliceId": "sequence",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-task-sequence.ts",
+        "workflow/pinned-task-sequence.spec.mjs",
+        "workflow/pinned-codex-workflow.ts"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["eligibility-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a red baseline on the inherited tree starts no later segment and no repair",
+        "timeout": "an admission without an outcome and a recovered segment that promotes nothing do not advance",
+        "empty": "a one-task plan still runs its one segment and reopening a failed run does not",
+        "boundary": "a governor limit of one segment denies a two-task plan before dispatch"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "closure-task",
+      "sliceId": "closure",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-slice-closure.ts",
+        "workflow/pinned-slice-membership.ts",
+        "workflow/pinned-slice-membership.spec.mjs",
+        "workflow/pinned-slice-qa.ts"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["sequence-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "one selected task of a two-task slice publishes no slice checkpoint",
+        "timeout": "a slice pass does not open preflight while a later slice is pending",
+        "empty": "an enabling slice followed by a two-task vertical slice closes in that order",
+        "boundary": "slice review lists only that slice's obligations"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "preflight-task",
+      "sliceId": "preflight",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/pinned-preflight-plan.ts",
+        "workflow/pinned-task-selection.ts",
+        "workflow/pinned-host-preflight.ts",
+        "workflow/pinned-host-preflight-phase.ts",
+        "workflow/pinned-multi-task-preflight.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": ["closure-task"],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a candidate failure names the last task and hydration receives every target package",
+        "timeout": "the mixed plan does not run the candidate preflight before the vertical slice closes",
+        "empty": "a one-task plan still stores one reconciliation row",
+        "boundary": "reconciliation is stored only for the full integration order"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    },
+    {
+      "taskId": "authoring-task",
+      "sliceId": "authoring",
+      "targetPackage": "host",
+      "authoredPaths": [
+        "host/skill-templates/specification-workflow/SKILL.md",
+        "host/pinned-route-authoring-guidance.spec.mjs"
+      ],
+      "pathPrefixes": ["host"],
+      "generatedOutputs": [],
+      "dependsOn": ["preflight-task"],
+      "deliveryLayers": ["documentation"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "the section no longer requires one task or rules out an enabling slice",
+        "timeout": "a failed check still ends the run with no repair attempt",
+        "empty": "the section adds no digit beyond the schema versions",
+        "boundary": "the Task manifest section and the grammar block stay unchanged"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

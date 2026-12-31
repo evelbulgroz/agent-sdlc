@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { SILENT_STREAMS, throwingGovernor } from '../testing/shell-driver-support.ts';
 import {
@@ -73,18 +74,50 @@ test('@ac AC-02 @case AC-02.3 a single-task 1.0.0 manifest gives only PIN_REQUIR
 	assert.equal(outcome.result.ready, false);
 });
 
-test('@ac AC-02 @case AC-02.4 two dependent tasks in one vertical slice give only PIN_REQUIRES_SINGLE_TASK', async t => {
+function cite(env, criteria) {
+	const text = fs.readFileSync(env.goalFile, 'utf8').replace(
+		/1\. AC-01:.*\n/,
+		criteria.map((item, index) => `${index + 1}. ${item}`).join('\n') + '\n',
+	);
+	fs.writeFileSync(env.goalFile, text);
+}
+
+test('@ac AC-01 @case AC-01.2 two vertical slices with one task each have empty findings and are ready', async t => {
+	const env = pinnedRoot(t);
+	cite(env, [
+		'AC-01: An exact spec is approved. Given a complete grammatical draft and operator approval. Then approvedSpecHash equals the draft hash.',
+		'AC-02: The second slice ships. Given the first slice. Then the second behavior is present.',
+	]);
+	fs.writeFileSync(env.goalFile, fs.readFileSync(env.goalFile, 'utf8').replace(
+		'- tools/agent-sdlc/package.json\n',
+		'- tools/agent-sdlc/package.json\n- tools/agent-sdlc/cli/other.spec.mjs\n',
+	));
+	env.writePlan(pinnedManifest([
+		pinnedTask({ sliceId: 'first', authoredPaths: [MAIN, SPEC] }),
+		pinnedTask({ taskId: 'second-task', sliceId: 'second', dependsOn: ['slice-task'], authoredPaths: ['tools/agent-sdlc/cli/other.spec.mjs'] }),
+	], {
+		slices: [
+			{ sliceId: 'first', kind: 'vertical', goal: 'Ship the first slice', acceptanceCriteria: ['AC-01'], dependsOn: [] },
+			{ sliceId: 'second', kind: 'vertical', goal: 'Ship the second slice', acceptanceCriteria: ['AC-02'], dependsOn: ['first'] },
+		],
+	}));
+	const outcome = await check(env);
+	assert.deepEqual(outcome.result.pinnedRoute.findings, [], outcome.human + JSON.stringify(outcome.result.error ?? {}));
+	assert.equal(outcome.result.ready, true, outcome.human);
+});
+
+test('@ac AC-01 @case AC-01.3 two dependent tasks in one vertical slice have empty findings and are ready', async t => {
 	const env = pinnedRoot(t);
 	env.writePlan(pinnedManifest([
 		pinnedTask(),
 		pinnedTask({ taskId: 'second-task', dependsOn: ['slice-task'], authoredPaths: [OTHER] }),
 	]));
 	const outcome = await check(env);
-	assert.deepEqual(codes(outcome), ['PIN_REQUIRES_SINGLE_TASK'], outcome.human);
-	assert.equal(outcome.result.ready, false);
+	assert.deepEqual(outcome.result.pinnedRoute.findings, [], outcome.human);
+	assert.equal(outcome.result.ready, true, outcome.human);
 });
 
-test('@ac AC-02 @case AC-02.5 an enabling task followed by a vertical task gives only PIN_REQUIRES_SINGLE_TASK', async t => {
+test('@ac AC-01 @case AC-01.4 an enabling slice followed by one vertical slice has empty findings and is ready', async t => {
 	const env = pinnedRoot(t);
 	env.writePlan(pinnedManifest([
 		pinnedTask({ taskId: 'enabling-task', sliceId: 'enabler', authoredPaths: [OTHER] }),
@@ -96,8 +129,70 @@ test('@ac AC-02 @case AC-02.5 an enabling task followed by a vertical task gives
 		],
 	}));
 	const outcome = await check(env);
-	assert.deepEqual(codes(outcome), ['PIN_REQUIRES_SINGLE_TASK'], outcome.human);
-	assert.equal(outcome.result.ready, false);
+	assert.deepEqual(outcome.result.pinnedRoute.findings, [], outcome.human);
+	assert.equal(outcome.result.ready, true, outcome.human);
+});
+
+test('@ac AC-01 @case AC-01.5 six vertical slices add no count finding and ready matches the unpinned check', async t => {
+	const env = pinnedRoot(t);
+	const tasks = [];
+	const slices = [];
+	const criteria = [];
+	for (let index = 0; index < 6; index += 1) {
+		const sliceId = `slice-${index}`;
+		const taskId = `task-${index}`;
+		const file = `tools/agent-sdlc/cli/slice-${index}.spec.mjs`;
+		tasks.push(pinnedTask({
+			taskId, sliceId, authoredPaths: [file],
+			dependsOn: index === 0 ? [] : [`task-${index - 1}`],
+		}));
+		slices.push({
+			sliceId, kind: 'vertical', goal: `Ship slice ${index}`, acceptanceCriteria: [`AC-0${index + 1}`],
+			dependsOn: index === 0 ? [] : [`slice-${index - 1}`],
+		});
+		criteria.push(`AC-0${index + 1}: Slice ${index} ships. Given the draft. Then slice ${index} is present.`);
+	}
+	cite(env, criteria);
+	const goal = fs.readFileSync(env.goalFile, 'utf8').replace(
+		'- tools/agent-sdlc/cli/cli.mjs\n',
+		tasks.map(task => `- ${task.authoredPaths[0]}`).join('\n') + '\n',
+	);
+	fs.writeFileSync(env.goalFile, goal);
+	env.writePlan(pinnedManifest(tasks, { slices }));
+	const pinned = await check(env);
+	const plain = await check(env, { route: false });
+	assert.deepEqual(codes(pinned).filter(code => code.includes('SINGLE') || code.includes('COUNT')), []);
+	assert.equal(pinned.result.pinnedRoute.findings.some(finding => /task/.test(finding.message) && /slice/.test(finding.message) && /\b6\b/.test(finding.message)), false);
+	assert.equal(pinned.result.ready, plain.result.ready, pinned.human + plain.human);
+});
+
+test('@ac AC-01 @case AC-01.6 a missing manifest, a 1.0.0 manifest, and generatedOutputs keep only the remaining codes', async t => {
+	const missing = await check(pinnedRoot(t), { plan: false });
+	const legacyEnv = pinnedRoot(t);
+	const { implementation: _dropped, ...legacy } = pinnedTask();
+	legacyEnv.writePlan(pinnedManifest([legacy], { schemaVersion: '1.0.0' }));
+	const legacyOutcome = await check(legacyEnv);
+	const generated = await mutationOutcome(t, {
+		generatedOutputs: [PACKAGE_JSON], generatorCommand: ['pnpm', 'run', 'generate'],
+	});
+	assert.deepEqual(codes(missing), ['PIN_REQUIRES_APPROVED_MANIFEST']);
+	assert.deepEqual(codes(legacyOutcome), ['PIN_REQUIRES_APPROVED_MANIFEST']);
+	assert.deepEqual(codes(generated), ['UNSUPPORTED_TASK_MUTATION']);
+	for (const outcome of [missing, legacyOutcome, generated]) {
+		assert.equal(JSON.stringify(outcome.result.pinnedRoute).includes('PIN_REQUIRES_SINGLE_TASK'), false);
+	}
+});
+
+test('@ac AC-01 @case AC-01.7 the CLI note names the remaining codes and the segment limit', () => {
+	const readme = fs.readFileSync(new URL('./README.md', import.meta.url));
+	const text = readme.toString('utf8');
+	assert.ok(text.includes('PIN_REQUIRES_APPROVED_MANIFEST'));
+	assert.ok(text.includes('UNSUPPORTED_TASK_MUTATION'));
+	assert.equal(text.includes('PIN_REQUIRES_SINGLE_TASK'), false);
+	assert.match(text, /PLAN_EXCEEDS_SEGMENT_LIMIT/);
+	assert.match(text, /shell start/);
+	assert.match(text, /runMaxSegments/);
+	assert.ok(readme.byteLength <= 20480, String(readme.byteLength));
 });
 
 async function mutationOutcome(t, overrides) {

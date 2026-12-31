@@ -15,9 +15,10 @@ test('@ac AC-01 @case AC-01.1 the first sentence limits the rules to runs with -
 	assert.match(firstSentence, /apply only when the run uses `--implementation-route`/);
 });
 
-test('@ac AC-01 @case AC-01.2 the section requires one task in one vertical slice and rules out an enabling slice', () => {
-	assert.match(section, /exactly one task in exactly one vertical slice/);
-	assert.match(section, /Do not put an enabling slice first/);
+test('@ac AC-06 @case AC-06.1 the section admits the API plan shape and an enabling slice', () => {
+	assert.equal(section.includes('exactly one task in exactly one vertical slice'), false);
+	assert.equal(section.includes('Do not put an enabling slice first'), false);
+	assert.match(section, /same slices and tasks as an API product plan, including an enabling slice/);
 });
 
 test('@ac AC-01 @case AC-01.3 the section requires a 2.0.0 manifest even for a single task', () => {
@@ -46,12 +47,15 @@ test('@ac AC-02 @case AC-02.4 every denied task field is named', () => {
 	assert.match(denied, /denied when set/);
 });
 
-test('@ac AC-03 @case AC-03.1 the check must pass on the base tree before Codex starts and a missing spec file is a cause', () => {
+test('@ac AC-06 @case AC-06.3 the pre-segment check is a baseline on the inherited tree and stores no receipt', () => {
+	assert.match(section, /baseline that must already exit cleanly/);
 	assert.match(section, /must pass on the base tree before Codex starts/);
+	assert.match(section, /must pass on the tree it inherits/);
+	assert.match(section, /baseline stores no acceptance receipt/);
 	assert.match(section, /names a spec file the task has not created yet/);
 });
 
-test('@ac AC-03 @case AC-03.2 a failed candidate ends the run with no repair attempt', () => {
+test('@ac AC-06 @case AC-06.4 a failed check ends the run with no repair attempt', () => {
 	assert.match(section, /fails its check ends the run with no repair attempt/);
 });
 
@@ -76,7 +80,8 @@ test('@ac AC-05 @case AC-05.1 the section points to the route document', () => {
 	assert.ok(section.includes('`$AGENT_SDLC_PATH/host/implementation-routes.md`'));
 });
 
-test('@ac AC-05 @case AC-05.2 the section copies no limit and does not call a handoff code a bad plan', () => {
+test('@ac AC-06 @case AC-06.2 the section points at the Task manifest section and copies no other digit', () => {
+	assert.match(section, /Task manifest section/);
 	assert.equal(/\d/.test(section.replaceAll('2.0.0', '').replaceAll('1.0.0', '')), false);
 	assert.equal(section.includes('PINNED_QA_HANDOFF_PENDING'), false);
 });

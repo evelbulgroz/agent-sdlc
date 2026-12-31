@@ -1,9 +1,10 @@
-import { materializeClosureTree, sliceClosureTasks } from '../execution/eligible-closure.ts';
+import { materializeClosureTree } from '../execution/eligible-closure.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { sha256, type RuntimeState } from '../policy/contracts.ts';
 import type { ClosureRecord } from '../policy/contracts/quality-schema.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { WorkflowRuntimeLike } from './node-helpers.ts';
+import { readySliceClosure, sliceCheckpointKind, sliceObligations } from './pinned-slice-membership.ts';
 import { pinnedClosureGit } from './pinned-parent-closure.ts';
 import { preparePinnedEvidence, type PinnedAcceptanceRunner } from './pinned-task-acceptance.ts';
 import { readSelectedPinnedTaskContext } from './pinned-task-context.ts';
@@ -27,12 +28,8 @@ export async function preparePinnedSliceClosure(
 	const selected = readPinnedTaskSelection(pinned, snapshot, operationId);
 	const { plan, slice, task, secretPaths } = readSelectedPinnedTaskContext(pinned, snapshot, selected.taskId);
 	const sliceId = slice.sliceId;
-	const tasks = sliceClosureTasks(plan, sliceId);
-	// This qualification lane owns only the first task; never treat it as a partial slice closure.
-	if (tasks.length !== 1 || tasks[0]?.taskId !== selected.taskId) return null;
-	if (!selected.patchHash || !selected.targetTreeSha || tasks[0].status !== 'completed') {
-		return deny('Pinned slice is missing its selected task delta');
-	}
+	const tasks = readySliceClosure(plan, sliceId, selected.taskId);
+	if (!tasks || !selected.patchHash || !selected.targetTreeSha) return null;
 	const baseTreeSha = createRouteGitReader(rootDir, gitCli)(
 		['rev-parse', '--verify', `${plan.baseCommitSha}^{tree}`],
 	).toString('ascii').trim();
@@ -40,13 +37,15 @@ export async function preparePinnedSliceClosure(
 	if (treeSha !== selected.targetTreeSha) return deny('Pinned slice replay differs from the selected tree');
 	const { quality } = store;
 	const selectedHash = sha256(selected);
-	const selectedRevisions = [{ taskId: selected.taskId, executionRevision: selected.executionRevision, patchHash: selected.patchHash }];
+	const selectedRevisions = tasks.map(task => {
+		const revision = task.taskId === selected.taskId ? selected : quality.getCurrentTaskRevision(runId, task.taskId);
+		if (revision?.status !== 'completed' || !revision.patchHash) return deny('Pinned slice is missing its selected task delta');
+		return { taskId: revision.taskId, executionRevision: revision.executionRevision, patchHash: revision.patchHash };
+	});
 	const revisionSetHash = sha256(selectedRevisions);
 	const checkpointId = `pinned-slice-${sha256({ sliceId, selectedHash }).slice(0, 40)}`;
-	const checkpointKind = slice.kind === 'enabling' ? 'enabling' : 'slice';
-	const obligations = plan.evidenceObligations.filter(entry =>
-		(entry.owner.kind === 'slice' && entry.owner.id === sliceId) ||
-		(entry.owner.kind === 'task' && entry.owner.id === selected.taskId));
+	const checkpointKind = sliceCheckpointKind(slice.kind);
+	const obligations = sliceObligations(plan, sliceId, plan.evidenceObligations);
 	const expectedStatus = checkpointKind === 'enabling' ? 'verified' : 'reviewing';
 	const assertCurrent = () => {
 		signal.throwIfAborted();
@@ -64,8 +63,15 @@ export async function preparePinnedSliceClosure(
 			revisionSetHash, preparationHash: sha256({ sourceHash, selectedHash }),
 		}),
 	});
-	const commandReceipts = selected.receiptHashes.filter(hash => quality.getVerificationReceipt(runId, hash) !== null);
-	if (commandReceipts.length !== 1) return deny('Pinned slice requires the selected verification command receipt');
+	const ownIds = new Set(tasks.filter(task => task.sliceId === sliceId).map(task => task.taskId));
+	const commandReceipts = tasks.flatMap(task => {
+		if (!ownIds.has(task.taskId)) return [];
+		const revision = task.taskId === selected.taskId ? selected : quality.getCurrentTaskRevision(runId, task.taskId);
+		const hashes = (revision?.receiptHashes ?? []).filter(hash => quality.getVerificationReceipt(runId, hash) !== null);
+		if (hashes.length !== 1) return deny('Pinned slice requires the selected verification command receipt');
+		return hashes;
+	});
+	if (commandReceipts.length !== ownIds.size) return deny('Pinned slice requires the selected verification command receipt');
 	const hashes = previous?.receiptHashes ?? (obligations.length ? await evidence.collect() : commandReceipts);
 	return store.transaction(() => {
 		evidence.observeSource();

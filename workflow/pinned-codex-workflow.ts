@@ -1,3 +1,4 @@
+import { eligibleParentTasks, materializeClosureTree } from '../execution/eligible-closure.ts';
 import { claimImplementationAttempt, readLatestTaskImplementationAttempt } from '../persistence/implementation-attempts.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { readTaskSegmentLease } from '../persistence/task-segment-lease.ts';
@@ -8,6 +9,7 @@ import type { CriticGovernorLike } from '../review/critic-review.ts';
 import { readRegisteredImplementationBinding } from './frozen-route-registration.ts';
 import type { WorkflowRuntimeLike } from './node-helpers.ts';
 import { getSelectedApproval } from './pinned-authorization.ts';
+import { pinnedClosureGit } from './pinned-parent-closure.ts';
 import { preparePinnedSliceClosure } from './pinned-slice-closure.ts';
 import { enterPinnedSliceQa } from './pinned-slice-qa.ts';
 import { assertPinnedEvidenceAdapters, collectPinnedTaskAcceptance, pinnedTaskObligations, type PinnedAcceptanceRunner } from './pinned-task-acceptance.ts';
@@ -18,6 +20,7 @@ import type { PinnedHostCommandPort } from '../execution/host-command-environmen
 import { runPinnedHostBasePreflight } from './pinned-host-preflight.ts';
 import { PINNED_CHECK_FAILURE_REASONS, PINNED_HOST_PREFLIGHT_FAILURE_REASONS, runPinnedBaseCheck, verifyPinnedTaskCommand, type PinnedVerificationRunner } from './pinned-task-verification.ts';
 import { createRouteGitReader } from './route-base-tree.ts';
+import { assertPinnedSequenceStart, deliverPinnedTaskSequence, pinnedClosurePlan, pinnedSequencePlan, type PinnedSequenceStep } from './pinned-task-sequence.ts';
 import { executePinnedTaskSegment } from './task-segment-handoff.ts';
 import { hasSegmentVerificationInput, recoverPinnedTaskSegment } from './task-segment-recovery.ts';
 
@@ -59,10 +62,11 @@ function configured(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeStat
 		return stop('PINNED_CODEX_ROUTE_REQUIRED');
 	}
 	const { binding, plan, ref } = registration;
+	assertPinnedSequenceStart(plan);
 	const taskId = plan.integrationOrder[0];
 	const task = plan.tasks.find(entry => entry.taskId === taskId);
-	const slice = plan.slices.find(entry => entry.sliceId === task?.sliceId);
-	if (!task?.implementation || !slice || task.dependsOn.length || slice.dependsOn.length ||
+	if (!task?.implementation) return stop('PINNED_FIRST_TASK_REQUIRED');
+	if ((snapshot.state === 'PREPARING_WORKSPACE' || snapshot.state === 'HYDRATING_WORKSPACE') &&
 		plan.tasks.some(entry => entry.taskId !== taskId && entry.status !== 'pending')) {
 		return stop('PINNED_FIRST_TASK_REQUIRED');
 	}
@@ -76,15 +80,29 @@ function configured(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeStat
 	return { port, runtime: { rootDir, gitCli, now, artifactStore, frozenRouteWorkspace, runtimeStore: store }, store, task, workspace };
 }
 
+function sameWorkspace(event: { readonly outputHash: string | null; readonly payload: unknown } | undefined, digest: string) {
+	return event?.outputHash === digest && sha256(event.payload) === event.outputHash;
+}
+
 function requireWorkspaceBoundary(
 	store: RuntimeStore, snapshot: Readonly<RuntimeState>, workspace: ReturnType<typeof configured>['workspace'],
 	type: 'PINNED_WORKSPACE_PREPARED' | 'PINNED_WORKSPACE_READY',
 ) {
-	const events = store.listEvents(snapshot.runId).filter(event => event.eventType === type);
+	const listed = store.listEvents(snapshot.runId);
+	const events = listed.filter(event => event.eventType === type);
 	const [event] = events;
-	if (events.length !== 1 || event.runtimeRevision !== snapshot.runtimeRevision ||
-		event.stateHash !== sha256(snapshot) || event.outputHash !== sha256(workspace) ||
-		sha256(event.payload) !== event.outputHash) return stop('PINNED_WORKSPACE_BINDING_UNAVAILABLE');
+	const digest = sha256(workspace);
+	if (events.length !== 1 || !sameWorkspace(event, digest)) return stop('PINNED_WORKSPACE_BINDING_UNAVAILABLE');
+	if (event.runtimeRevision === snapshot.runtimeRevision) {
+		if (event.stateHash !== sha256(snapshot)) return stop('PINNED_WORKSPACE_BINDING_UNAVAILABLE');
+		return;
+	}
+	// A later segment keeps the original ready event. It must follow the prepared event and name this same workspace.
+	const prepared = listed.filter(item => item.eventType === 'PINNED_WORKSPACE_PREPARED');
+	const [earlier] = prepared;
+	if (type !== 'PINNED_WORKSPACE_READY' || snapshot.state !== 'EXECUTING_IMPLEMENTATION' ||
+		event.runtimeRevision > snapshot.runtimeRevision || prepared.length !== 1 || !sameWorkspace(earlier, digest) ||
+		event.runtimeRevision <= earlier.runtimeRevision) return stop('PINNED_WORKSPACE_BINDING_UNAVAILABLE');
 }
 
 export function preparePinnedCodexWorkspace(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, bindingDigest: string) {
@@ -133,15 +151,107 @@ async function guardDeniedSegment<T>(runtime: WorkflowRuntimeLike, snapshot: Rea
 }
 
 export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
-	const { store, port, runtime: pinned, workspace, task: currentTask } = configured(runtime, snapshot);
+	const { store, port, runtime: pinned, workspace } = configured(runtime, snapshot);
 	requireWorkspaceBoundary(store, snapshot, workspace, 'PINNED_WORKSPACE_READY');
 	if (snapshot.state !== 'EXECUTING_IMPLEMENTATION') return stop('PINNED_EXECUTION_STATE_REQUIRED');
 	const { runId, runtimeRevision } = snapshot;
-	const { taskId, inputTree } = workspace;
-	const identity = sha256({ runId, runtimeRevision, workspace }).slice(0, 40);
-	const attemptId = `pinned-${identity}`;
-	const operationId = `codex:${identity}`;
-	const record = (causalId: string, payload: Record<string, unknown>) => {
+	const plan = () => store.getTaskPlan(runId) ?? stop('PINNED_SEQUENCE_BLOCKED');
+	const inheritedTree = (taskId: string) => {
+		const live = plan();
+		const baseTreeSha = createRouteGitReader(runtime.rootDir, runtime.gitCli)(
+			['rev-parse', '--verify', `${live.baseCommitSha}^{tree}`],
+		).toString('ascii').trim();
+		const parents = eligibleParentTasks(pinnedClosurePlan(live), taskId);
+		if (!parents.length) return baseTreeSha;
+		const tasks = parents.map(parent => {
+			const revision = store.quality.getCurrentTaskRevision(runId, parent.taskId);
+			if (revision?.status !== 'completed' || !revision.patchHash || !revision.parentTreeSha || !revision.targetTreeSha) {
+				return stop('PINNED_SEQUENCE_BLOCKED');
+			}
+			return { ...parent, status: 'completed' as const, parentTreeSha: revision.parentTreeSha,
+				targetTreeSha: revision.targetTreeSha, patchHash: revision.patchHash };
+		});
+		return materializeClosureTree({ baseTreeSha, tasks, rootDir: runtime.rootDir, gitCli: pinnedClosureGit(runtime.gitCli) });
+	};
+	const identityFor = (taskId: string, inputTree: string) => {
+		const identity = sha256({ runId, runtimeRevision, workspace: { bindingDigest: workspace.bindingDigest, taskId, inputTree } }).slice(0, 40);
+		return { attemptId: `pinned-${identity}`, operationId: `codex:${identity}` };
+	};
+	const bindAttempt = (taskId: string, inputTree: string, closesSlice: boolean, existingLease: ReturnType<typeof readTaskSegmentLease>) => {
+		const { attemptId } = identityFor(taskId, inputTree);
+		const attemptInput = { runId, taskId, inputTree, attemptId, phase: 'task' as const, runtimeRevision };
+		const sync = store.database.prepare('PRAGMA synchronous').get()?.synchronous;
+		if (store.database.isTransaction || (sync !== 2 && sync !== 3)) return stop('PINNED_DURABLE_ADMISSION_REQUIRED');
+		store.transaction(() => {
+			configured(runtime, snapshot);
+			const task = plan().tasks.find(entry => entry.taskId === taskId);
+			const previous = readLatestTaskImplementationAttempt(store, runId, taskId);
+			if (!task || (previous && (previous.debited || sha256(previous.input) !== sha256(attemptInput)))) {
+				return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
+			}
+			if (task.status === 'pending' && !previous && !existingLease) {
+				store.updateTaskStatus(runId, taskId, { status: 'in_progress', parentTreeSha: inputTree });
+			} else if (task.status !== 'in_progress' || task.parentTreeSha !== inputTree || !previous) {
+				return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
+			}
+			const live = readPinnedTaskContext(pinned, snapshot, taskId).plan;
+			if (!existingLease && port.assertAcceptanceRegistration) {
+				assertPinnedEvidenceAdapters(live, live.evidenceObligations.filter(({ owner }) =>
+					(owner.kind === 'task' && owner.id === taskId) ||
+					(closesSlice && owner.kind === 'slice' && owner.id === task.sliceId)), port.assertAcceptanceRegistration);
+			}
+			if (port.acceptanceRunner) pinnedTaskObligations(live, taskId);
+			if (claimImplementationAttempt(store, attemptInput, runtime.now()).debited) return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
+		});
+	};
+	const delivered = await deliverPinnedTaskSequence({
+		plan: pinnedSequencePlan(plan()), state: snapshot.state, current: snapshot,
+		selected: taskId => plan().tasks.find(entry => entry.taskId === taskId)?.status === 'completed' &&
+			store.quality.getCurrentTaskRevision(runId, taskId)?.status === 'completed',
+		phase: step => {
+			const record = readTaskSegmentLease(runtime.rootDir, runId);
+			if (record?.status === 'open' && record.lease.taskId !== step.taskId) stop('PINNED_SEGMENT_RECOVERY_REQUIRED');
+			return record?.lease.taskId === step.taskId ? 'recover' : 'fresh';
+		},
+		parentTree: step => inheritedTree(step.taskId),
+		admit: (step, inputTree) => Promise.resolve(bindAttempt(step.taskId, inputTree, step.closesSlice, null)),
+		baseline: (step, inputTree) => runPinnedBaseCheck(pinned, snapshot, step.taskId, inputTree, port.verificationRunner, port.signal),
+		hostPreflight: () => runPinnedHostBasePreflight(runtime, snapshot),
+		fail: (step, error) => Promise.resolve(failedPinnedCheck(runtime, snapshot, step.taskId, error)),
+		settle: step => {
+			const inputTree = inheritedTree(step.taskId);
+			const existed = store.quality.listClosures(runId).some(record => record.binding.ownerId === step.sliceId);
+			if (!existed) return finishPinnedTask(step, inputTree);
+			const current = store.listEvents(runId).some(event => event.eventType === 'TASK_COMPLETED' &&
+				event.payload.taskId === step.taskId && event.runtimeRevision === snapshot.runtimeRevision);
+			if (!current || !port.acceptanceRunner) return Promise.resolve({ handoff: false, snapshot });
+			const { operationId } = identityFor(step.taskId, inputTree);
+			return preparePinnedSliceClosure(runtime, snapshot, operationId, port.acceptanceRunner, port.signal)
+				.then(() => ({ handoff: false, snapshot }));
+		},
+		run: step => runPinnedSegment(step),
+	});
+	return delivered ?? snapshot;
+
+	async function finishPinnedTask(step: PinnedSequenceStep, inputTree: string) {
+		const { operationId } = identityFor(step.taskId, inputTree);
+		const selected = readPinnedTaskSelection(pinned, snapshot, operationId);
+		if (!port.acceptanceRunner) return { handoff: false, snapshot };
+		const closure = await preparePinnedSliceClosure(runtime, snapshot, operationId, port.acceptanceRunner, port.signal);
+		const next = store.transaction(() => {
+			if (sha256(readPinnedTaskSelection(pinned, snapshot, operationId)) !== sha256(selected)) return stop('PINNED_TASK_SELECTION_CHANGED');
+			if (closure?.binding.checkpointKind === 'slice' && (port.qaGovernor || port.governedQa)) {
+				return enterPinnedSliceQa(runtime, snapshot, closure, selected);
+			}
+			const [verification] = selected.receiptHashes.filter(hash => store.quality.getVerificationReceipt(runId, hash));
+			if (!verification) return stop('PINNED_VERIFICATION_EVENT_INCONSISTENT');
+			record(`pinned-verified:${operationId}`, { kind: 'pinned-task-command', operationId, taskId: step.taskId, receiptHash: verification, stateHash: sha256(snapshot) });
+			return snapshot;
+		});
+		return { handoff: next.state !== 'EXECUTING_IMPLEMENTATION', snapshot: next };
+	}
+
+	function record(causalId: string, payload: Record<string, unknown>) {
 		const events = store.listEvents(runId).filter(event => event.causalId === causalId);
 		if (!events.length) {
 			store.appendEvent(createEvent({ eventType: 'VERIFICATION_PASSED', runId, runtimeRevision,
@@ -149,95 +259,54 @@ export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLi
 		} else if (events.length !== 1 || events[0].eventType !== 'VERIFICATION_PASSED' ||
 			events[0].runtimeRevision !== runtimeRevision || events[0].inputHash !== sha256(payload) ||
 			sha256(events[0].payload) !== events[0].inputHash) return stop('PINNED_VERIFICATION_EVENT_INCONSISTENT');
-	};
-	const markVerified = (receiptHash: string) => {
-		record(`pinned-verified:${operationId}`, { kind: 'pinned-task-command', operationId, taskId, receiptHash, stateHash: sha256(snapshot) });
-	};
-	const finishSelection = async () => {
-		const selected = readPinnedTaskSelection(pinned, snapshot, operationId);
-		if (!port.acceptanceRunner) return snapshot;
-		const closure = await preparePinnedSliceClosure(runtime, snapshot, operationId, port.acceptanceRunner, port.signal);
-		return store.transaction(() => {
-			if (sha256(readPinnedTaskSelection(pinned, snapshot, operationId)) !== sha256(selected)) return stop('PINNED_TASK_SELECTION_CHANGED');
-			if (closure?.binding.checkpointKind === 'slice' && (port.qaGovernor || port.governedQa)) {
-				return enterPinnedSliceQa(runtime, snapshot, closure, selected);
+	}
+
+	async function runPinnedSegment(step: PinnedSequenceStep & { readonly inputTree: string }) {
+		const { taskId, inputTree } = step;
+		const { attemptId, operationId } = identityFor(taskId, inputTree);
+		const leaseRecord = readTaskSegmentLease(runtime.rootDir, runId);
+		const existingLease = leaseRecord?.lease.taskId === taskId ? leaseRecord : null;
+		// Recover skips admit, so a lease of this task is claimed only here. The claim is the same attempt.
+		if (existingLease) bindAttempt(taskId, inputTree, step.closesSlice, existingLease);
+		if (existingLease) {
+			if (existingLease.lease.operationId !== operationId ||
+				existingLease.lease.attemptId !== attemptId || existingLease.lease.taskId !== taskId) {
+				return stop('PINNED_SEGMENT_RECOVERY_REQUIRED');
 			}
-			const [verification] = selected.receiptHashes.filter(hash => store.quality.getVerificationReceipt(runId, hash));
-			if (!verification) return stop('PINNED_VERIFICATION_EVENT_INCONSISTENT');
-			markVerified(verification);
-			return snapshot;
-		});
-	};
-	if (currentTask.status === 'completed') {
-		return finishSelection();
-	}
-	const attemptInput = { runId, taskId, inputTree, attemptId, phase: 'task' as const, runtimeRevision };
-	const existingLease = readTaskSegmentLease(runtime.rootDir, runId);
-	const sync = store.database.prepare('PRAGMA synchronous').get()?.synchronous;
-	if (store.database.isTransaction || (sync !== 2 && sync !== 3)) return stop('PINNED_DURABLE_ADMISSION_REQUIRED');
-	store.transaction(() => {
-		const { task } = configured(runtime, snapshot);
-		const previous = readLatestTaskImplementationAttempt(store, runId, taskId);
-		if (previous && (previous.debited || sha256(previous.input) !== sha256(attemptInput))) {
-			return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
+			if (!hasSegmentVerificationInput(pinned, snapshot, operationId)) {
+				const recovered = await guardDeniedSegment(runtime, snapshot, taskId, () =>
+					recoverPinnedTaskSegment(pinned, snapshot, existingLease.lease, port.createGovernor, port.signal));
+				if (typeof recovered !== 'number') return { selected: false, handoff: false, snapshot: recovered };
+				throw new SdlcError('OPERATION_NOT_PERMITTED', 'Interrupted Codex segment closed without candidate promotion', {
+					reason: 'PINNED_SEGMENT_RECOVERED', operationId, financialHoldMicrousd: recovered,
+				});
+			}
+		} else {
+			const executed = await guardDeniedSegment(runtime, snapshot, taskId, () => executePinnedTaskSegment(pinned, snapshot, {
+				taskId, attemptId, operationId, checkRunner: port.checkRunner, createGovernor: port.createGovernor, signal: port.signal,
+			}));
+			if ('state' in executed) return { selected: false, handoff: false, snapshot: executed };
 		}
-		if (task.status === 'pending' && !previous && !existingLease) {
-			store.updateTaskStatus(runId, taskId, { status: 'in_progress', parentTreeSha: inputTree });
-		} else if (task.status !== 'in_progress' || task.parentTreeSha !== inputTree || !previous) {
-			return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
-		}
-		const { plan } = readPinnedTaskContext(pinned, snapshot, taskId);
-		if (!existingLease && port.assertAcceptanceRegistration) {
-			const sliceId = task.sliceId;
-			const closesSlice = plan.tasks.filter(entry => entry.sliceId === sliceId).length === 1;
-			assertPinnedEvidenceAdapters(plan, plan.evidenceObligations.filter(({ owner }) =>
-				(owner.kind === 'task' && owner.id === taskId) ||
-				(closesSlice && owner.kind === 'slice' && owner.id === sliceId)), port.assertAcceptanceRegistration);
-		}
-		if (claimImplementationAttempt(store, attemptInput, runtime.now()).debited) return stop('PINNED_FIRST_ATTEMPT_REQUIRED');
-	});
-	if (existingLease) {
-		if (existingLease.lease.operationId !== operationId ||
-			existingLease.lease.attemptId !== attemptId || existingLease.lease.taskId !== taskId) {
-			return stop('PINNED_SEGMENT_RECOVERY_REQUIRED');
-		}
-		if (!hasSegmentVerificationInput(pinned, snapshot, operationId)) {
-			const recovered = await guardDeniedSegment(runtime, snapshot, taskId, () =>
-				recoverPinnedTaskSegment(pinned, snapshot, existingLease.lease, port.createGovernor, port.signal));
-			if (typeof recovered !== 'number') return recovered;
-			const financialHoldMicrousd = recovered;
-			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Interrupted Codex segment closed without candidate promotion', {
-				reason: 'PINNED_SEGMENT_RECOVERED', operationId, financialHoldMicrousd,
-			});
-		}
-	} else {
+		let receiptHash: string;
 		try {
-			await runPinnedBaseCheck(pinned, snapshot, taskId, inputTree, port.verificationRunner, port.signal);
-			if (await runPinnedHostBasePreflight(runtime, snapshot) === 'stop') return snapshot;
+			({ receiptHash } = await verifyPinnedTaskCommand(pinned, snapshot, operationId, port.verificationRunner, port.signal));
 		} catch (error) {
-			return failedPinnedCheck(runtime, snapshot, taskId, error);
+			return { selected: false, handoff: false, snapshot: failedPinnedCheck(runtime, snapshot, taskId, error) };
 		}
-		const executed = await guardDeniedSegment(runtime, snapshot, taskId, () => executePinnedTaskSegment(pinned, snapshot, {
-			taskId, attemptId, operationId, checkRunner: port.checkRunner, createGovernor: port.createGovernor, signal: port.signal,
-		}));
-		if ('state' in executed) return executed;
+		const acceptance = port.acceptanceRunner
+			? await collectPinnedTaskAcceptance(runtime, snapshot, operationId, receiptHash, port.acceptanceRunner, port.signal)
+			: null;
+		store.transaction(() => {
+			configured(runtime, snapshot);
+			if (acceptance) {
+				record(`pinned-acceptance:${operationId}`, { kind: 'pinned-task-acceptance', operationId, taskId, receiptHash,
+					stateHash: sha256(snapshot), ...acceptance });
+				publishPinnedTaskSelection(pinned, snapshot, operationId, receiptHash, acceptance);
+			} else record(`pinned-verified:${operationId}`, { kind: 'pinned-task-command', operationId, taskId, receiptHash, stateHash: sha256(snapshot) });
+		});
+		// An unselected segment starts no later task. The native route always installs acceptanceRunner.
+		if (!acceptance) return { selected: false, handoff: false, snapshot };
+		const finished = await finishPinnedTask(step, inputTree);
+		return { selected: true, ...finished };
 	}
-	let receiptHash: string;
-	try {
-		({ receiptHash } = await verifyPinnedTaskCommand(pinned, snapshot, operationId, port.verificationRunner, port.signal));
-	} catch (error) {
-		return failedPinnedCheck(runtime, snapshot, taskId, error);
-	}
-	const acceptance = port.acceptanceRunner
-		? await collectPinnedTaskAcceptance(runtime, snapshot, operationId, receiptHash, port.acceptanceRunner, port.signal)
-		: null;
-	store.transaction(() => {
-		configured(runtime, snapshot);
-		if (acceptance) {
-			record(`pinned-acceptance:${operationId}`, { kind: 'pinned-task-acceptance', operationId, taskId, receiptHash,
-				stateHash: sha256(snapshot), ...acceptance });
-			publishPinnedTaskSelection(pinned, snapshot, operationId, receiptHash, acceptance);
-		} else markVerified(receiptHash);
-	});
-	return acceptance ? finishSelection() : snapshot;
 }

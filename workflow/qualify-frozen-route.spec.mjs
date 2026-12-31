@@ -89,7 +89,10 @@ for (const interrupted of [false, true]) {
 }
 
 for (const acceptance of [undefined, 'none']) test(`ordinary shell watch stops before QA (${acceptance ?? 'command only'})`, async t => {
-	const { input, store } = setup(t);
+	const { input, store } = setup(t, acceptance === 'none'
+		? plan => configurePinnedEvidencePlan(plan, newPath, create, false)
+		: () => {});
+	if (acceptance === 'none') bindQualityFixture(input);
 	useWallClock(input);
 	await exercisePinnedCodexGraph(t, input, store, newPath, { shell: true, acceptance });
 });

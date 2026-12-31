@@ -84,7 +84,9 @@ export function openPinnedCandidatePublication(
 	const initial = transaction(() => {
 		const ctx = context();
 		const existing = readCandidateHead(store, key, ctx.scope, ctx.initialTree);
-		if (!existing && (requireExisting || readTaskSegmentLease(runtime.rootDir, key.runId))) {
+		const held = readTaskSegmentLease(runtime.rootDir, key.runId);
+		const recovering = held && (held.status !== 'drained' || held.lease.attemptId === attemptId || held.lease.taskId === taskId);
+		if (!existing && (requireExisting || recovering)) {
 			throw new SdlcError('STORE_RECONCILIATION_FAILED', 'Candidate journal is missing during bridge recovery');
 		}
 		const head = existing ?? { sequence: 0, treeSha: ctx.initialTree };

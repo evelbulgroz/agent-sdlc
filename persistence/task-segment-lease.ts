@@ -83,7 +83,10 @@ export function persistNewTaskSegmentLease(rootDir: string, lease: TaskSegmentBr
 	const runId = exact.runId;
 	locked(rootDir, runId, 'cancellation', () => locked(rootDir, runId, 'bridge-writer', () =>
 		locked(rootDir, runId, 'bridge-state', () => {
-			if (readRunDiscard(rootDir, runId) || readTaskSegmentLease(rootDir, runId)) denied();
+			const existing = readTaskSegmentLease(rootDir, runId);
+			// A drained lease belongs to a finished segment. The next task is a new admission.
+			if (readRunDiscard(rootDir, runId) || (existing && (existing.status !== 'drained' ||
+				existing.lease.taskId === exact.taskId || existing.lease.attemptId === exact.attemptId))) denied();
 			verifyInitial();
 			write(rootDir, { lease: exact, status: 'open' });
 		})));

@@ -1,4 +1,4 @@
-import { materializeClosureTree, type ClosureTask } from '../execution/eligible-closure.ts';
+import { materializeClosureTree } from '../execution/eligible-closure.ts';
 import { mapCandidatePackages, validateCandidateCoverage } from '../host/candidate-coverage.ts';
 import { resolveCommandPolicy } from '../host/command-policy.ts';
 import { loadHostProfile } from '../host/host-profile.ts';
@@ -22,35 +22,62 @@ function deny(): never {
 	});
 }
 
+type CandidateTask = {
+	readonly taskId: string;
+	readonly sliceId?: string | null;
+	readonly status?: string;
+	readonly targetPackage?: string;
+	readonly targetTreeSha?: string | null;
+	readonly generatorCommand?: unknown;
+	readonly generatedOutputs?: readonly unknown[] | null;
+	readonly dependencyMutations?: readonly unknown[] | null;
+};
+
+/** The full integration order once every task is completed and the last task belongs to ownerId.
+ *  Any earlier slice returns null. An enabling slice that is last therefore makes preflight deny for the slices before it. */
+export function pinnedCandidateTasks<T extends CandidateTask>(
+	plan: { readonly tasks: readonly T[]; readonly integrationOrder: readonly string[] },
+	ownerId: string | null,
+): T[] | null {
+	const order = plan.integrationOrder;
+	const tasks = order.map(id => plan.tasks.find(task => task.taskId === id));
+	const last = tasks.at(-1);
+	if (!ownerId || !last || tasks.some(task => !task) || tasks.length !== plan.tasks.length || last.sliceId !== ownerId) return null;
+	const ordered = tasks as T[];
+	if (ordered.some(task => task.status !== 'completed' || task.generatorCommand || task.generatedOutputs?.length ||
+		task.dependencyMutations?.length)) return null;
+	return ordered;
+}
+
 export function pinnedPreflightPlan(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, context: CheckpointQualityContext) {
 	const { binding } = context.closure;
 	const { plan, capabilityDigest, ref, binding: route } = readRegisteredImplementationBinding(runtime.runtimeStore, snapshot, runtime.now());
 	const approval = getSelectedApproval(runtime, snapshot);
 	const profile = loadHostProfile(runtime.rootDir);
 	const capability = profile.implementationRoutes?.routes.find(route => route.routeId === approval.implementationRouteId);
-	const [task] = plan.tasks;
-	const [slice] = plan.slices;
+	const tasks = pinnedCandidateTasks(plan, binding.ownerId);
+	const task = tasks?.at(-1);
 	const { verify } = profile;
 	const hostPreflight = capability?.hostPreflight;
-	if (!capability || sha256(capability) !== capabilityDigest || plan.tasks.length !== 1 || plan.slices.length !== 1 ||
-		task?.status !== 'completed' || task.sliceId !== slice?.sliceId || slice.sliceId !== binding.ownerId ||
+	if (!capability || sha256(capability) !== capabilityDigest || !tasks || !task?.targetPackage ||
 		task.targetTreeSha !== binding.treeSha || context.closure.status !== 'accepted' || binding.checkpointKind !== 'slice' ||
-		(!hostPreflight && (verify.resultPath || verify.coverage?.mode !== 'all' || approval.candidateCoverage?.mode !== 'all')) ||
-		task.generatorCommand || task.generatedOutputs?.length || task.dependencyMutations?.length) return deny();
+		(!hostPreflight && (verify.resultPath || verify.coverage?.mode !== 'all' || approval.candidateCoverage?.mode !== 'all'))) return deny();
 	if (hostPreflight && verify.coverage?.mode !== approval.candidateCoverage?.mode) return deny();
-	const preparation = selectPreparationPlan(profile.verificationPreparation, [task.targetPackage]);
+	const packages = [...new Set(tasks.map(entry => entry.targetPackage).filter((pkg): pkg is string => typeof pkg === 'string'))];
+	const preparation = selectPreparationPlan(profile.verificationPreparation, packages);
+	const targetPackage = packages.length === 1 ? packages[0] : undefined;
 	const argv = verify.argv.map(token => token.replaceAll('{baseSha}', approval.baseCommitSha));
 	if (hostPreflight) return hostPreflightPlan({
-		runtime, profile, approval, binding, ref, route, task, preparation, argv, hostPreflight, verify,
+		runtime, profile, approval, binding, ref, route, tasks, preparation, targetPackage, argv, hostPreflight, verify,
 	});
-	const checks = [...resolveFrozenRouteChecks(capability, resolveCommandPolicy(profile), approval, [task])]
+	const checks = [...resolveFrozenRouteChecks(capability, resolveCommandPolicy(profile), approval, tasks)]
 		.filter(([, check]) => sha256(check.argv) === sha256(argv));
 	if (checks.length !== 1) return deny();
 	const [[checkId, check]] = checks;
 	const baseTreeSha = createRouteGitReader(runtime.rootDir, runtime.gitCli)(
 		['rev-parse', '--verify', `${binding.baseCommitSha}^{tree}`],
 	).toString('ascii').trim();
-	if (materializeClosureTree({ baseTreeSha, tasks: [task], rootDir: runtime.rootDir,
+	if (materializeClosureTree({ baseTreeSha, tasks, rootDir: runtime.rootDir,
 		gitCli: pinnedClosureGit(runtime.gitCli) }) !== binding.treeSha) return deny();
 	const paths = readBoundedGitNames(runtime, binding.baseCommitSha, binding.treeSha);
 	const coverage = validateCandidateCoverage({
@@ -60,7 +87,7 @@ export function pinnedPreflightPlan(runtime: WorkflowRuntimeLike, snapshot: Read
 	});
 	if (!paths.length || !coverage.ok) return deny();
 	return {
-		...(preparation.selectionHash ? { preparationSelectionHash: preparation.selectionHash, targetPackage: task.targetPackage } : {}),
+		...(preparation.selectionHash && targetPackage ? { preparationSelectionHash: preparation.selectionHash, targetPackage } : {}),
 		bindingDigest: ref.digest, checkId, argv: check.argv, maxOutputBytes: check.maxOutputBytes,
 		verify, paths, allowedPathPrefixes: approval.allowedPathPrefixes, validatedPackages: coverage.validatedPackages,
 		deadlineAtMs: Math.min(Date.parse(approval.expiresAt), route.deadlineAtMs),
@@ -69,7 +96,7 @@ export function pinnedPreflightPlan(runtime: WorkflowRuntimeLike, snapshot: Read
 }
 
 function hostPreflightPlan({
-	runtime, profile, approval, binding, ref, route, task, preparation, argv, hostPreflight, verify,
+	runtime, profile, approval, binding, ref, route, tasks, preparation, targetPackage, argv, hostPreflight, verify,
 }: {
 	runtime: WorkflowRuntimeLike;
 	profile: ReturnType<typeof loadHostProfile>;
@@ -77,8 +104,9 @@ function hostPreflightPlan({
 	binding: CheckpointQualityContext['closure']['binding'];
 	ref: { digest: string };
 	route: { deadlineAtMs: number };
-	task: ClosureTask & { targetPackage: string };
+	tasks: Parameters<typeof materializeClosureTree>[0]['tasks'];
 	preparation: { selectionHash: string | null };
+	targetPackage: string | undefined;
 	argv: readonly string[];
 	hostPreflight: { timeoutMs: number; passEnv: readonly string[] };
 	verify: ReturnType<typeof loadHostProfile>['verify'];
@@ -86,7 +114,7 @@ function hostPreflightPlan({
 	const baseTreeSha = createRouteGitReader(runtime.rootDir, runtime.gitCli)(
 		['rev-parse', '--verify', `${binding.baseCommitSha}^{tree}`],
 	).toString('ascii').trim();
-	if (materializeClosureTree({ baseTreeSha, tasks: [task], rootDir: runtime.rootDir,
+	if (materializeClosureTree({ baseTreeSha, tasks, rootDir: runtime.rootDir,
 		gitCli: pinnedClosureGit(runtime.gitCli) }) !== binding.treeSha) return deny();
 	const paths = readBoundedGitNames(runtime, binding.baseCommitSha, binding.treeSha);
 	const mapped = mapCandidatePackages({
@@ -96,7 +124,7 @@ function hostPreflightPlan({
 	if (!paths.length || mapped.changedPaths.some(item => item.packageId === null)) return deny();
 	return {
 		mode: 'host' as const,
-		...(preparation.selectionHash ? { preparationSelectionHash: preparation.selectionHash, targetPackage: task.targetPackage } : {}),
+		...(preparation.selectionHash && targetPackage ? { preparationSelectionHash: preparation.selectionHash, targetPackage } : {}),
 		bindingDigest: ref.digest, argv, verifyHash: sha256(verify), hydrationHash: sha256(resolveHydrationPlan(profile)),
 		hostPreflightHash: sha256(hostPreflight), paths, allowedPathPrefixes: approval.allowedPathPrefixes,
 		validatedPackages: mapped.validatedPackages,

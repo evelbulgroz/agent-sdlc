@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { sliceClosureTasks } from '../execution/eligible-closure.ts';
+import { afterSlicePass, sliceObligations, sliceRevisionsAlign } from './pinned-slice-membership.ts';
 import { loadHostProfile } from '../host/host-profile.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { createEvent, sha256, type RuntimeState } from '../policy/contracts.ts';
@@ -94,28 +94,25 @@ function readBasis(runtime: WorkflowRuntimeLike, store: RuntimeStore, snapshot: 
 	const { closure, worktreeDir } = context;
 	const { treeSha, candidateRevision, ownerId } = closure.binding;
 	const bindingHash = sha256(closure.binding);
-	const [entry] = closure.selectedRevisions;
+	const entry = closure.selectedRevisions.at(-1);
 	const registration = store.quality.getWorktree(runId, closure.registryId);
 	if (!ownerId || ownerId !== handoff.sliceId || handoff.checkpointId !== qualityCheckpointId ||
 		closure.registryId !== qualityCheckpointId || sha256({ ...closure, status: 'reviewing' }) !== handoff.closureHash ||
-		closure.selectedRevisions.length !== 1 || !entry || !registration ||
+		!entry || !registration ||
 		registration.relativePath !== `worktrees/${qualityCheckpointId}` ||
 		worktreeDir !== path.join(path.dirname(store.databasePath), registration.relativePath) ||
 		registration.sourceHash !== handoff.sourceHash || closure.binding.baseCommitSha !== binding.baseCommitSha ||
 		closure.binding.revisionSetHash !== sha256(closure.selectedRevisions)) return deny();
-	const tasks = sliceClosureTasks(plan, ownerId);
-	const [task] = tasks;
 	const selected = store.quality.getCurrentTaskRevision(runId, entry.taskId);
 	if (!selected || sha256(selected) !== handoff.selectionHash || selected.executionRevision !== candidateRevision ||
 		entry.executionRevision !== candidateRevision || selected.patchHash !== entry.patchHash || selected.targetTreeSha !== treeSha ||
-		tasks.length !== 1 || task.taskId !== entry.taskId || task.status !== 'completed' || task.targetTreeSha !== treeSha ||
-		task.parentTreeSha !== selected.parentTreeSha || task.patchHash !== entry.patchHash) return deny();
+		!sliceRevisionsAlign(plan, ownerId, closure.selectedRevisions,
+			taskId => store.quality.getCurrentTaskRevision(runId, taskId), treeSha)) return deny();
 	const files = writePinnedCheckSnapshot(runtime.rootDir, runtime.gitCli, treeSha, null, secretPaths, signal);
 	if (sha256({ treeSha, files }) !== handoff.sourceHash ||
 		closure.binding.preparationHash !== sha256({ sourceHash: handoff.sourceHash, selectedHash: handoff.selectionHash })) return deny();
 	assertPinnedSnapshotFiles(worktreeDir, files, signal);
-	const obligations = plan.evidenceObligations.filter(item => item.owner.kind === 'slice'
-		? item.owner.id === ownerId : item.owner.id === entry.taskId);
+	const obligations = sliceObligations(plan, ownerId, plan.evidenceObligations);
 	const discharged = obligations.length ? closure.receiptHashes.flatMap(hash => {
 		const receipt = store.quality.getReceiptByHash(runId, hash);
 		if (receipt?.status !== 'passed' || receipt.bindingHash !== bindingHash) return deny();
@@ -245,6 +242,13 @@ export async function executePinnedSliceQa(runtime: WorkflowRuntimeLike, snapsho
 	const finish = (outcome: z.infer<typeof outcomeSchema>) => {
 		if (outcome.status !== 'PASS' || typeof port.preflightRunner !== 'function' ||
 			outcome.synthetic === Boolean(port.governedQa)) return { snapshot };
+		const livePlan = store.getTaskPlan(runId);
+		if (livePlan && afterSlicePass(livePlan.tasks) === 'continue') {
+			return { snapshot: runtime.transition(snapshot, {
+				to: 'EXECUTING_IMPLEMENTATION', eventType: 'REVIEW_EVALUATED',
+				causalId: `pinned-slice-continue-${handoff.checkpointId}`, updates: {}, payload: outcome,
+			}) };
+		}
 		const { context: accepted } = read();
 		const plan = pinnedPreflightPlan(runtime, snapshot, accepted);
 		const payload = preflightHandoffSchema.parse({

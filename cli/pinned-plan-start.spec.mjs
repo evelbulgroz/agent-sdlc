@@ -30,16 +30,16 @@ const twoTasks = () => pinnedManifest([
 	pinnedTask({ taskId: 'second-task', dependsOn: ['slice-task'], authoredPaths: [OTHER] }),
 ]);
 
-test('@ac AC-05 @case AC-05.1 a two-task 2.0.0 plan on a trusted launcher is refused with its findings', async t => {
+test('@ac AC-02 @case AC-02.1 a two-task 2.0.0 plan whose only former defect was task count returns its brief', async t => {
 	const env = trusted(t);
 	env.writePlan(twoTasks());
 	const outcome = await env.start();
-	assert.equal(outcome.result.ready, false, outcome.human);
-	assert.deepEqual(outcome.result.pinnedRoute.findings.map(finding => finding.code), ['PIN_REQUIRES_SINGLE_TASK']);
-	assert.deepEqual(outcome.result.continuation, { action: 'stop', reason: 'PINNED_PLAN_INELIGIBLE' });
+	assert.equal(outcome.result.ready, true, outcome.human);
+	assert.equal(outcome.result.continuation.reason, 'BRIEF_CONFIRMATION_REQUIRED');
+	assert.equal('pinnedRoute' in outcome.result, false);
 });
 
-test('@ac AC-05 @case AC-05.2 the refusal creates no run directory and makes no governor call', async t => {
+test('@ac AC-05 @case AC-05.2 the accepted brief creates no run directory and makes no governor call', async t => {
 	const env = trusted(t);
 	env.writePlan(twoTasks());
 	await env.start();
@@ -77,9 +77,10 @@ test('@ac AC-05 @case AC-05.5 shell start without the route sends no route flag 
 
 test('@ac AC-06 @case AC-06.1 the human text names the stop reason and each finding', async t => {
 	const env = trusted(t);
-	env.writePlan(twoTasks());
+	env.writePlan(pinnedManifest([pinnedTask({ generatedOutputs: [OTHER], generatorCommand: ['pnpm', 'run', 'generate'] })]));
 	const outcome = await env.start();
 	assert.match(outcome.human, /PINNED_PLAN_INELIGIBLE/);
+	assert.ok(outcome.result.pinnedRoute.findings.length > 0);
 	for (const finding of outcome.result.pinnedRoute.findings) {
 		assert.ok(outcome.human.includes(`${finding.code}: ${finding.message}`), outcome.human);
 	}

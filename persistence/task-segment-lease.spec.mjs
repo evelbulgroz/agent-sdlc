@@ -50,6 +50,10 @@ test('revocation fences new actions before drain, and a held writer prevents ack
 	assert.deepEqual(drain(() => assert.fail('durable receipt must be replayed')), acknowledgement);
 	assert.deepEqual(read().acknowledgement, acknowledgement);
 	assert.throws(() => persistNewTaskSegmentLease(root, { ...lease, leaseId: 'another' }, () => {}), forbidden);
+	const next = { ...lease, leaseId: 'next', taskId: 'next-task', attemptId: 'next-attempt', operationId: 'segment:two' };
+	persistNewTaskSegmentLease(root, next, () => {});
+	assert.equal(read().lease.taskId, 'next-task');
+	assert.equal(read().status, 'open');
 });
 
 test('revocation withholds a running check result and cannot drain before the runner settles', async t => {

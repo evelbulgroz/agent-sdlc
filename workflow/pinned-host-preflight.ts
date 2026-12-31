@@ -143,12 +143,16 @@ function confirmCandidate(runtime: WorkflowRuntimeLike, snapshot: Readonly<Runti
 		result[headField] !== approval.baseCommitSha || Object.hasOwn(result, 'qualificationHash')) denyHostPreflight('PINNED_HOST_PREFLIGHT_UNBOUND');
 }
 
+export function pinnedCandidateFailureTask(integrationOrder: readonly string[]): string | undefined {
+	return integrationOrder.at(-1);
+}
+
 function failCandidate(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, error: unknown) {
 	if (error instanceof CommandReturnedLoss) return { snapshot };
 	const reason = error instanceof SdlcError ? error.metadata.reason : undefined;
 	if (!(error instanceof SdlcError) || error.code !== 'TASK_EXECUTION_FAILED' || typeof reason !== 'string' ||
 		!PINNED_HOST_PREFLIGHT_FAILURE_REASONS.has(reason)) throw error;
-	const taskId = readRegisteredImplementationBinding(hostPreflightStore(runtime), snapshot, runtime.now()).plan.integrationOrder[0];
+	const taskId = pinnedCandidateFailureTask(readRegisteredImplementationBinding(hostPreflightStore(runtime), snapshot, runtime.now()).plan.integrationOrder);
 	return { snapshot: runtime.transition(snapshot, {
 		to: 'FAILED', eventType: 'RUN_FAILED', causalId: `pinned_host_preflight_failed-${snapshot.runtimeRevision}`,
 		updates: { activeModelOperationId: null, lastError: { code: error.code, message: error.message, metadata: { ...error.metadata, taskId } } },
