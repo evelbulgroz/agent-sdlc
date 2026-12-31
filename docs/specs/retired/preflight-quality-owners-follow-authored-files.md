@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-31 (implemented on `3a13511`). This file is no longer a `check-spec` goal. This host profile declares no productEvidence, so this goal has no obligations file.
+
 Run `2026-12-31-01-conditioning-use-case-contract-2` reached a slice checkpoint whose canonical preflight failed on a jscpd clone. The finding had `classification` `quality_failure`, no `path`, and no `file`. Its `targetPaths` listed the changed files, including files authored by earlier tasks, plus the package directory. `correctionOwners` treats a finding with no `path` or `file` as having no paths, and a slice checkpoint only admits tasks in that slice. The repair card could name only the last task, so the answer could not edit the cloned files.
 
 ## Goal
