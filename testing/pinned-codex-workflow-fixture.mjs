@@ -47,7 +47,7 @@ export function configurePinnedEvidencePlan(plan, newPath, create, sliceEvidence
 }
 
 export async function exercisePinnedCodexGraph(t, input, previous, file, {
-	interrupted = false, shell = false, acceptance, qa, preflight, rehearsal, probe,
+	interrupted = false, shell = false, acceptance, qa, preflight, rehearsal, probe, host,
 } = {}) {
 	const hasSliceObligation = input.plan.evidenceObligations.some(entry => entry.owner.kind === 'slice');
 	bindCliTaskFixtureApproval(input, hasSliceObligation ? '; AC-01.2: Verify slice visibility' : '');
@@ -55,6 +55,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		useRuntimeHashes: true, useRuntimePaths: shell,
 	});
 	const { rootDir } = input;
+	host?.prepare?.(rootDir);
 	const { runId } = frozen;
 	const actual = rehearsal?.governor();
 	const governedQa = rehearsal?.governedQa;
@@ -87,21 +88,22 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		criticProfiles: input.criticProfiles,
 		codexCandidateQualification: {
 			...native,
-			signal: new AbortController().signal,
-			preflightRunner: preflight?.runner,
+			signal: host?.signal ?? new AbortController().signal,
+			...(host?.command ? { hostCommand: host.command } : {}),
+			preflightRunner: host ? host.runner : preflight?.runner,
 			...(governedQa ? { governedQa } : qa ? { qaGovernor: { synthetic: true, async execute(request) {
 				qaCalls++;
 				assert.equal(request.profile, 'critic-review');
 				assert.deepEqual(request.routingConstraints.excludedVendors, ['openai']);
 				assert.match(request.prompt, /AC-01\.2/);
 				assert.match(request.prompt, /src\/a\.spec\.mjs/);
-				if (qa === 'lost') throw new Error('injected loss at QA dispatch');
+				if (qa === 'lost') throw new Error('qa lost');
 				return {
 					operationId: request.operationId, output: { status: qa === 'rejected' ? 'FAIL' : 'PASS', findings: [] },
 					route: { canonicalVendor: qa === 'same-vendor' ? 'openai' : 'anthropic', model: 'fixture-critic' },
 				};
 			} } } : {}),
-			checkRunner: native?.checkRunner ?? (async () => assert.fail('The model must not supply independent verification')),
+			checkRunner: native?.checkRunner ?? (async () => assert.fail()),
 			...(acceptance ? { async acceptanceRunner(args) {
 				const { registration, readOnlySource, snapshotDirectory, maxReportBytes, signal } = args;
 				acceptanceRuns += 1;
@@ -139,7 +141,8 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 	};
 	const runtimeOptions = {
 		rootDir, governor, frozenRouteWorkspace: port,
-		onBoundary: async name => {
+		onBoundary: async (name, context) => {
+			await host?.boundary?.(name, context);
 			preflight?.boundary(name);
 			if (qa === 'reopen' && name === 'pinned-slice-critic-returned' && !qaInterrupted) {
 				qaInterrupted = true;
@@ -147,14 +150,13 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 			}
 		},
 		gitCli: (cmd, argv, options) => {
-			assert.equal(argv.includes('worktree'), false);
+			if (!host) assert.equal(argv.includes('worktree'), false);
 			assert.equal(argv.includes('branch'), false);
-			// Only closure replay sees the host's alternate ordering.
 			const args = acceptance === 'passed' && argv.includes('diff-tree') && options.env?.GIT_INDEX_FILE
 				? ['-c', `diff.orderFile=${orderFile}`, ...argv] : argv;
 			return execFileSync(cmd, args, options);
 		},
-		execCli: () => assert.fail('Qualification must not execute a command outside the isolated port'),
+		execCli: () => assert.fail('outside port'),
 	};
 	const runtime = (runtimeStore, frozenRouteWorkspace = port) => new SdlcWorkflowRuntime({
 		...runtimeOptions, runtimeStore, frozenRouteWorkspace, now: () => input.now,

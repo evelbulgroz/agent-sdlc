@@ -24,6 +24,9 @@ export function resolvePinnedAuthorization(
 			credentialMode: capability.credential.mode, maxCostCeilingMicrousd: capability.maxCostCeilingMicrousd,
 			dataScope: capability.dataScope, taskManifestHash: selection.taskManifestHash,
 			selectionHash: state.implementationSelectionHash,
+			...(capability.hostPreflight ? { hostPreflight: {
+				timeoutMs: capability.hostPreflight.timeoutMs, passEnv: [...capability.hostPreflight.passEnv],
+			} } : {}),
 		},
 	};
 }

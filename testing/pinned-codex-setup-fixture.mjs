@@ -26,8 +26,9 @@ export function bindManifest(input) {
 	return input;
 }
 
-export function setup(t, configure = () => {}, native = false) {
-	const { rootDir, plan: baseline, auth, store } = taskQualityFixture(t, { prepareBase: native ? prepareNativeBase : undefined });
+export function setup(t, configure = () => {}, native = false, prepareBase) {
+	const base = native ? rootDir => { prepareNativeBase(rootDir); prepareBase?.(rootDir); } : prepareBase;
+	const { rootDir, plan: baseline, auth, store } = taskQualityFixture(t, { prepareBase: base });
 	const plan = structuredClone(baseline);
 	const [producer, consumer] = plan.tasks;
 	producer.implementation = declaration([create(newPath)]);

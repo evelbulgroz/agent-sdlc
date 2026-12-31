@@ -15,6 +15,18 @@ const checkCommands = z.array(z.strictObject({
 	commands.every((command, index) => index === 0 || commands[index - 1].checkId < command.checkId),
 	'Check command IDs must be unique and sorted').readonly();
 
+const reservedPassEnv = new Set(['PATH', 'CI', 'LANG', 'TMPDIR']);
+const passEnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u).superRefine((name, context) => {
+	if (reservedPassEnv.has(name) || name.startsWith('CODEX_') || name.endsWith('_API_KEY')) {
+		context.addIssue({ code: 'custom', message: `Host preflight cannot pass ${name}` });
+	}
+});
+const hostPreflightSchema = z.strictObject({
+	timeoutMs: z.number().int().min(1000).max(1_800_000),
+	passEnv: z.array(passEnvName).max(32).refine(names =>
+		names.every((name, index) => index === 0 || names[index - 1] < name), 'passEnv names must be unique and sorted'),
+});
+
 const routeCapability = z.strictObject({
 	routeId: ImplementationRouteIdSchema,
 	profile: ImplementationRouteIdSchema.refine(profile => profile !== 'agent-sdlc-default' && profile !== 'critic-review',
@@ -27,6 +39,7 @@ const routeCapability = z.strictObject({
 	}),
 	maxCostCeilingMicrousd: z.number().int().positive(),
 	checkCommands: checkCommands.optional(),
+	hostPreflight: hostPreflightSchema.optional(),
 	dataScope: z.strictObject({
 		readablePaths: ImplementationReadablePathsSchema,
 		artifactKinds: z.array(ImplementationArtifactKindSchema).max(64)
@@ -36,7 +49,11 @@ const routeCapability = z.strictObject({
 }).refine(route => {
 	const ids = new Set(route.dataScope.checks.map(check => check.checkId));
 	return route.checkCommands?.every(command => ids.has(command.checkId)) ?? true;
-}, { path: ['checkCommands'], message: 'A check command requires a matching dataScope.checks entry' });
+}, { path: ['checkCommands'], message: 'A check command requires a matching dataScope.checks entry' }).transform(route => {
+	if (route.hostPreflight !== undefined) return route;
+	const { hostPreflight: _omitted, ...rest } = route;
+	return rest as typeof route;
+});
 export type ImplementationRouteCapability = z.infer<typeof routeCapability>;
 
 export const ImplementationRoutesSchema = z.strictObject({

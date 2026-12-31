@@ -14,7 +14,9 @@ import { assertPinnedEvidenceAdapters, collectPinnedTaskAcceptance, pinnedTaskOb
 import type { PinnedGovernedQaPort } from './pinned-qa-governor.ts';
 import { readPinnedTaskContext } from './pinned-task-context.ts';
 import { publishPinnedTaskSelection, readPinnedTaskSelection } from './pinned-task-selection.ts';
-import { PINNED_CHECK_FAILURE_REASONS, runPinnedBaseCheck, verifyPinnedTaskCommand, type PinnedVerificationRunner } from './pinned-task-verification.ts';
+import type { PinnedHostCommandPort } from '../execution/host-command-environment.ts';
+import { runPinnedHostBasePreflight } from './pinned-host-preflight.ts';
+import { PINNED_CHECK_FAILURE_REASONS, PINNED_HOST_PREFLIGHT_FAILURE_REASONS, runPinnedBaseCheck, verifyPinnedTaskCommand, type PinnedVerificationRunner } from './pinned-task-verification.ts';
 import { createRouteGitReader } from './route-base-tree.ts';
 import { executePinnedTaskSegment } from './task-segment-handoff.ts';
 import { hasSegmentVerificationInput, recoverPinnedTaskSegment } from './task-segment-recovery.ts';
@@ -29,6 +31,7 @@ export interface PinnedCodexQualificationPort {
 	readonly qaGovernor?: CriticGovernorLike & { readonly synthetic: true };
 	readonly governedQa?: PinnedGovernedQaPort;
 	readonly preflightRunner?: PinnedVerificationRunner;
+	readonly hostCommand?: PinnedHostCommandPort;
 	readonly signal: AbortSignal;
 }
 
@@ -106,8 +109,9 @@ export function readyPinnedCodexWorkspace(runtime: WorkflowRuntimeLike, snapshot
 }
 
 function failedPinnedCheck(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>, taskId: string, error: unknown) {
-	if (!(error instanceof SdlcError) || error.code !== 'TASK_EXECUTION_FAILED' ||
-		typeof error.metadata.reason !== 'string' || !PINNED_CHECK_FAILURE_REASONS.has(error.metadata.reason)) throw error;
+	const reason = error instanceof SdlcError ? error.metadata.reason : undefined;
+	if (!(error instanceof SdlcError) || error.code !== 'TASK_EXECUTION_FAILED' || typeof reason !== 'string' ||
+		(!PINNED_CHECK_FAILURE_REASONS.has(reason) && !PINNED_HOST_PREFLIGHT_FAILURE_REASONS.has(reason))) throw error;
 	return runtime.transition(snapshot, {
 		to: 'FAILED', eventType: 'RUN_FAILED', causalId: `pinned_check_failed-${snapshot.runtimeRevision}`,
 		updates: { activeModelOperationId: null, lastError: { code: error.code, message: error.message, metadata: { ...error.metadata, taskId } } },
@@ -209,6 +213,7 @@ export async function executePinnedCodexQualification(runtime: WorkflowRuntimeLi
 	} else {
 		try {
 			await runPinnedBaseCheck(pinned, snapshot, taskId, inputTree, port.verificationRunner, port.signal);
+			if (await runPinnedHostBasePreflight(runtime, snapshot) === 'stop') return snapshot;
 		} catch (error) {
 			return failedPinnedCheck(runtime, snapshot, taskId, error);
 		}

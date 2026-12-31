@@ -5,6 +5,7 @@ import test from 'node:test';
 import { createDefaultAuthorizationEnvelope } from '../policy/authorization.ts';
 import { validateRunAuthorization } from '../policy/contracts.ts';
 import { implementationRouteFixture, makeTempDir, writeSyntheticHostProfile } from '../testing/shell-driver-support.ts';
+import { sha256 } from '../policy/contracts.ts';
 import { assertImplementationApprovalWithinCapability, resolveImplementationRouteCapability } from './implementation-route-capability.ts';
 import { loadHostProfile } from './host-profile.ts';
 
@@ -91,4 +92,35 @@ test('host route records reject ambiguous, unversioned, unsafe, and open-ended c
 	fs.symlinkSync(outside, path.join(hostRoot, 'src'));
 	writeRoutes(hostRoot, [route]);
 	assert.throws(() => loadHostProfile(hostRoot), /escapes rootDir via symlink/);
+});
+
+test('an absent hostPreflight stays absent and keeps the capability digest', t => {
+	const rootDir = fixture(t);
+	const route = implementationRouteFixture();
+	writeRoutes(rootDir, [route]);
+	const capability = resolveImplementationRouteCapability(rootDir, route.routeId);
+	assert.equal(Object.hasOwn(capability, 'hostPreflight'), false);
+	assert.equal(sha256(capability), sha256(route));
+	const opted = { ...route, hostPreflight: { timeoutMs: 1000, passEnv: [] } };
+	writeRoutes(rootDir, [opted]);
+	assert.deepEqual(resolveImplementationRouteCapability(rootDir, route.routeId).hostPreflight, { timeoutMs: 1000, passEnv: [] });
+	writeRoutes(rootDir, [{ ...route, hostPreflight: { timeoutMs: 1_800_000, passEnv: ['HOME'] } }]);
+	assert.deepEqual(resolveImplementationRouteCapability(rootDir, route.routeId).hostPreflight.passEnv, ['HOME']);
+});
+
+test('hostPreflight rejects unknown keys, denied names, and timeouts outside 1000 to 1800000', t => {
+	const rootDir = fixture(t);
+	const route = implementationRouteFixture();
+	const hostError = error => error.code === 'INVALID_INPUT' && error.message.includes('HOST_PROFILE_INVALID') && error.message.includes('hostPreflight');
+	for (const hostPreflight of [
+		{ timeoutMs: 999, passEnv: [] }, { timeoutMs: 1_800_001, passEnv: [] }, { timeoutMs: 1000.5, passEnv: [] },
+		{ timeoutMs: 1000, passEnv: [], extra: true }, { timeoutMs: 1000, passEnv: ['PATH'] },
+		{ timeoutMs: 1000, passEnv: ['CI'] }, { timeoutMs: 1000, passEnv: ['LANG'] }, { timeoutMs: 1000, passEnv: ['TMPDIR'] },
+		{ timeoutMs: 1000, passEnv: ['CODEX_TOKEN'] }, { timeoutMs: 1000, passEnv: ['VENDOR_API_KEY'] },
+		{ timeoutMs: 1000, passEnv: ['HOME', 'HOME'] }, { timeoutMs: 1000, passEnv: ['ZED', 'HOME'] },
+		{ timeoutMs: 1000, passEnv: Array.from({ length: 33 }, (_, index) => `VAR_${String(index).padStart(2, '0')}`) },
+	]) {
+		writeRoutes(rootDir, [{ ...route, hostPreflight }]);
+		assert.throws(() => loadHostProfile(rootDir), hostError, JSON.stringify(hostPreflight));
+	}
 });

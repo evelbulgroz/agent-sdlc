@@ -62,6 +62,7 @@ export async function bindPinnedCanonicalPreflight(runtime: WorkflowRuntimeLike,
 		const { context, link } = readPinnedQaForPreflight(runtime, snapshot, signal);
 		const plan = pinnedPreflightPlan(runtime, snapshot, context);
 		if (sha256(plan) !== link.preflightPlanHash) return deny('PINNED_PREFLIGHT_PLAN_CHANGED');
+		if (!('maxOutputBytes' in plan)) return deny('PINNED_CANONICAL_PREFLIGHT_UNBOUND');
 		const qualification = qualificationEvent(store, runId, context.closure.registryId);
 		const evidence = evaluatePinnedPreflightCoverage(runtime, snapshot, context, plan.paths, plan.allowedPathPrefixes);
 		const { treeSha, baseCommitSha, candidateRevision } = context.closure.binding;

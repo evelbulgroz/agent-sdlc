@@ -6,6 +6,7 @@ import {
 	type PreparationPlan,
 	type PreparationPlanStep,
 } from '../host/verification-preparation.ts';
+import { clampPreparationTimeout } from './host-command-environment.ts';
 import { runIsolatedPrerequisite } from './isolated-prerequisites.ts';
 import { snapshotPreparationWorktree } from './preparation-worktree-snapshot.ts';
 import {
@@ -80,10 +81,19 @@ export function runPreparationWithPrerequisites(
 		};
 	};
 	for (const step of prerequisites) {
-		const profile = revalidate(input);
 		const startedAt = new Date(clock()).toISOString();
+		const budget = input.remainingMs
+			? clampPreparationTimeout(input.timeoutMs ?? 15 * 60 * 1000, input.remainingMs) : input.timeoutMs;
+		if (budget === null) {
+			records.push({
+				id: step.id, argv: [...step.argv], exitCode: null, signal: null,
+				startedAt, completedAt: new Date(clock()).toISOString(), outputsVerified: false,
+			});
+			return finish({ stepId: step.id, reason: 'timeout' });
+		}
+		const profile = revalidate(input);
 		const ran = runIsolatedPrerequisite({
-			worktreeDir: input.worktreeDir, step, secretPaths: profile.policy?.secretPaths ?? [], timeoutMs: input.timeoutMs,
+			worktreeDir: input.worktreeDir, step, secretPaths: profile.policy?.secretPaths ?? [], timeoutMs: budget,
 		});
 		records.push({
 			id: step.id, argv: [...step.argv], exitCode: ran.exitCode, signal: ran.signal,

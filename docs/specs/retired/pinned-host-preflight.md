@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2026-12-31 (implemented). This file is no longer a `check-spec` goal. This host profile declares no productEvidence, so this goal has no obligations file.
+
 ## Goal
 
 The pinned Codex route can block a run on the host's own preflight, as the API route does. A host opts in per route. The engine then runs `verify.argv` in a hydrated and prepared disposable worktree, once on the base tree before Codex starts and once on the accepted candidate before the final review. A regression that the host preflight detects stops either route before `READY_FOR_GIT_APPROVAL`, and the failure report is kept.

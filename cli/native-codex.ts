@@ -7,6 +7,8 @@ import {
 import { ModelUsageLedger } from '@evelbulgroz/model-usage-govenor/ledger';
 import { canonicalJson, loadPolicy, type NormalizedOperationRequest } from '@evelbulgroz/model-usage-govenor/policy';
 import { RepositoryModelGovernor } from '../adapters/model-governor.ts';
+import { createLauncherHostCommand } from '../execution/host-command-environment.ts';
+import { loadHostProfile } from '../host/host-profile.ts';
 import { SdlcError } from '../policy/errors.ts';
 import type { FrozenRouteWorkspacePort } from '../workflow/frozen-route-workspace.ts';
 import { createPinnedLinuxRunners } from '../workflow/pinned-linux-runners.ts';
@@ -28,6 +30,15 @@ export interface NativeCodexCliOptions {
 const deny = () => false;
 const unconnected = () => Promise.reject(new SdlcError('OPERATION_NOT_PERMITTED', 'Registration cannot access a task bridge'));
 
+function optionalHostCommand(rootDir: string, credentialEnv: string) {
+	try {
+		const optedIn = loadHostProfile(rootDir).implementationRoutes?.routes.some(route => route.hostPreflight !== undefined) === true;
+		return optedIn ? createLauncherHostCommand(credentialEnv) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function createNativeCodexWorkspace(options: NativeCodexCliOptions): FrozenRouteWorkspacePort {
 	const { rootDir, policyPath, stateRoot, expectedPolicyDigest, ledgerWrites, signal } = options;
 	if (![rootDir, stateRoot, policyPath].every(value => typeof value === 'string' && path.isAbsolute(value)) ||
@@ -36,6 +47,7 @@ export function createNativeCodexWorkspace(options: NativeCodexCliOptions): Froz
 		throw new SdlcError('INVALID_INPUT', 'Native Codex requires absolute host paths, a qualified policy digest, and upgraded ledger readers');
 	}
 	signal.throwIfAborted();
+	const hostCommand = optionalHostCommand(rootDir, options.codex.credentialEnv);
 	const common = {
 		stateRoot, policyPath, localPolicyPath: null, machineLocalPolicyPath: null, ledgerWrites,
 		codex: { ...options.codex },
@@ -90,6 +102,7 @@ export function createNativeCodexWorkspace(options: NativeCodexCliOptions): Froz
 		},
 		codexCandidateQualification: {
 			...createPinnedLinuxRunners({ pnpmDirectory: options.pnpmDirectory }), signal,
+			...(hostCommand ? { hostCommand } : {}),
 			...(options.enableGovernedQa === true ? { governedQa } : {}),
 			createGovernor: ports => createImplementationGovernor({
 				...common, ...ports, authorizeRun: deny,

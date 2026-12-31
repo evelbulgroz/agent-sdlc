@@ -17,6 +17,7 @@ import {
 import { snapshotPreparationWorktree } from './preparation-worktree-snapshot.ts';
 import { runPreparationWithPrerequisites } from './prerequisite-preparation.ts';
 import type { IsolatedPreparationFailure } from './isolated-prerequisites.ts';
+import { clampPreparationTimeout } from './host-command-environment.ts';
 import { type CommandExecFn, COMMAND_MAX_BUFFER_BYTES, ROLE_COMMAND_TIMEOUT_MS } from './tool-commands.ts';
 
 export type PreparationPurpose = 'verification' | 'exploratory';
@@ -78,6 +79,8 @@ export interface RunPreparationInput {
 	/** Extra candidate roots (e.g. the task's path prefixes) included in the source digest. */
 	readonly candidateRoots?: readonly string[];
 	readonly timeoutMs?: number;
+	/** When set, each build and isolated prerequisite waits at most this many milliseconds. */
+	readonly remainingMs?: () => number;
 	readonly clock?: () => number;
 	/** Durable sink for evidence (passed or failed), e.g. an artifact writer. */
 	readonly recordEvidence?: (evidence: PreparationEvidence) => void;
@@ -234,7 +237,15 @@ export function runVerificationPreparation(input: RunPreparationInput): RunPrepa
 	};
 	for (const step of steps) {
 		const startedAt = new Date(clock()).toISOString();
-		const ran = runStep(input.execCli, step, worktreeDir, timeoutMs);
+		const budget = clampPreparationTimeout(timeoutMs, input.remainingMs);
+		if (budget === null) {
+			records.push({
+				id: step.id, argv: [...step.argv], exitCode: null, signal: null,
+				startedAt, completedAt: new Date(clock()).toISOString(), outputsVerified: false,
+			});
+			return finish({ stepId: step.id, reason: 'timeout' }, '');
+		}
+		const ran = runStep(input.execCli, step, worktreeDir, budget);
 		const missing = ran.reason
 			? []
 			: step.outputPathPrefixes.filter((output) => !fs.existsSync(path.join(worktreeDir, joinRel(step.packagePath, output))));
@@ -407,6 +418,8 @@ export interface FinalPreparationHookOptions extends PreparationEvidenceSinkOpti
 	readonly frozenSelectionHash: string | null | undefined;
 	readonly worktreeDir: string;
 	readonly execCli: CommandExecFn;
+	readonly timeoutMs?: number;
+	readonly remainingMs?: () => number;
 }
 
 /** Hook for integration preflight and committed-tree verification: the union of all tasks' builds. */
@@ -422,6 +435,8 @@ export function finalPreparationHook(opts: FinalPreparationHookOptions): () => R
 			authorizedPolicyHash: opts.authorizedPolicyHash,
 			frozenSelectionHash: opts.frozenSelectionHash,
 			candidateRoots: opts.planTasks.flatMap((task) => task.pathPrefixes ?? []),
+			timeoutMs: opts.timeoutMs,
+			remainingMs: opts.remainingMs,
 			recordEvidence: preparationEvidenceSink(opts),
 		});
 }

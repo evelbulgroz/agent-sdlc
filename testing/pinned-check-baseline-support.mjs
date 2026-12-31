@@ -35,7 +35,7 @@ export function pinnedFixtureVerifier({ argv, file, native, probe, onCall }) {
 		onCall();
 		assert.equal(args.readOnlySource, true);
 		assert.deepEqual(args.argv, argv);
-		const forced = await probe?.run(classifyPinnedFixtureSnapshot(args.snapshotDirectory, file), args);
+		const forced = await probe?.run?.(classifyPinnedFixtureSnapshot(args.snapshotDirectory, file), args);
 		return forced ?? baseVerification(args.snapshotDirectory, file) ?? native?.verificationRunner(args) ?? { exitCode: 0, output: '' };
 	};
 }

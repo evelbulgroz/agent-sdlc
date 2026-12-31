@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadHostProfileOrFallback } from '../host/host-profile.ts';
+import { loadHostProfileOrFallback, type HostProfile } from '../host/host-profile.ts';
 import { type DependencyMutation, canonicalJson, sha256 } from '../policy/contracts.ts';
 import { SdlcError } from '../policy/errors.ts';
 import { REPOSITORY_ROOT } from '../persistence/run-paths.ts';
@@ -233,11 +233,13 @@ export async function refreshLockfile({
 export async function hydrateWorktree({
 	worktreeDir, allowedPackages = null, targetPackage = null, metadataDir = null,
 	runner = execFileSync as HydrationRunnerFn, now = new Date(), checkpoint = null,
+	profile = null, sourceRoot = REPOSITORY_ROOT,
 }: {
 	worktreeDir: string; allowedPackages?: string | readonly string[] | null;
 	targetPackage?: string | null; metadataDir?: string | null;
 	runner?: HydrationRunnerFn; now?: Date;
 	checkpoint?: CheckpointHydrationBinding | null;
+	profile?: HostProfile | null; sourceRoot?: string;
 }): Promise<{ status: 'CACHED' | 'HYDRATED'; fingerprint: string; stepsCompleted: string[] }> {
 	const rawPackages = [
 		...(targetPackage ? [targetPackage] : []),
@@ -266,7 +268,7 @@ export async function hydrateWorktree({
 	}
 
 	const stepsCompleted: string[] = [];
-	const resolvedProfile = loadHostProfileOrFallback(worktreeDir);
+	const resolvedProfile = profile ?? loadHostProfileOrFallback(worktreeDir);
 	const plan = resolveHydrationPlan(resolvedProfile);
 	const runArgv = (argv: readonly string[]) =>
 		Promise.resolve(
@@ -292,8 +294,8 @@ export async function hydrateWorktree({
 
 	if (plan.untrackedCopies.length > 0 || plan.packageArtifactCopies.length > 0) {
 		try {
-			copyUntrackedFiles(REPOSITORY_ROOT, worktreeDir, plan.untrackedCopies);
-			copyPackageArtifacts(REPOSITORY_ROOT, worktreeDir, plan.packageArtifactCopies);
+			copyUntrackedFiles(sourceRoot, worktreeDir, plan.untrackedCopies);
+			copyPackageArtifacts(sourceRoot, worktreeDir, plan.packageArtifactCopies);
 			stepsCompleted.push('untracked-copies');
 		} catch (error: unknown) {
 			if (error instanceof SdlcError) throw error;

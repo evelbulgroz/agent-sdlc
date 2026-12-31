@@ -120,7 +120,7 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 
 ## Operator-approved Codex repair after a failed host preflight
 
-**Origin:** design review of `docs/specs/ready/pinned-host-preflight.md` (2026-12-28), which leaves repair out. Depends on that spec being implemented, because the sandboxed preflight stores no failure output to repair from.
+**Origin:** design review of `docs/specs/retired/pinned-host-preflight.md` (2026-12-28), which leaves repair out. That spec is implemented and retired. The sandboxed preflight stores no failure output to repair from.
 
 **Observed**
 - The API route can offer one single-use, operator-approved repair for an eligible `test_failure` (`workflow/preflight-repair-offer.ts`, `workflow/preflight-repair-resume.ts`). Other failures escalate or go to quality review.

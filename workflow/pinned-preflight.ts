@@ -12,6 +12,7 @@ import { assertPinnedSnapshotFiles, writePinnedCheckSnapshot } from './pinned-ch
 import { pinnedPreflightPlan } from './pinned-preflight-plan.ts';
 import { evaluatePinnedPreflightCoverage } from './pinned-preflight-source.ts';
 import { bindPinnedCanonicalPreflight, confirmPinnedCanonicalPreflight } from './pinned-canonical-preflight.ts';
+import { executePinnedHostPreflight, hostPreflightActive } from './pinned-host-preflight.ts';
 import { readPinnedQaForPreflight } from './pinned-slice-qa.ts';
 import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 
@@ -22,6 +23,7 @@ function deny(reason: string): never {
 }
 
 export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
+	if (hostPreflightActive(runtime, snapshot)) return executePinnedHostPreflight(runtime, snapshot);
 	const port = runtime.frozenRouteWorkspace?.codexCandidateQualification;
 	const runner = port?.preflightRunner;
 	const store = runtime.runtimeStore;
@@ -39,6 +41,7 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 		const { context, link, synthetic, governorProofHash } = readPinnedQaForPreflight(runtime, snapshot, signal);
 		const plan = pinnedPreflightPlan(runtime, snapshot, context);
 		if (sha256(plan) !== link.preflightPlanHash) return deny('PINNED_PREFLIGHT_PLAN_CHANGED');
+		if (!('maxOutputBytes' in plan)) return deny('PINNED_PREFLIGHT_PLAN_UNAVAILABLE');
 		return { context, link, plan, synthetic, governorProofHash };
 	};
 	const { context, link, plan, synthetic, governorProofHash } = read();
