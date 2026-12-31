@@ -8,7 +8,7 @@
     "testing/reliability-corpus"
   ],
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com/"
+    "registry": "https://registry.npmjs.org/"
   },
   "repository": {
     "type": "git",
@@ -49,13 +49,14 @@
   },
   "dependencies": {
     "@evelbulgroz/model-usage-govenor": "1.4.0",
-    "@langchain/langgraph": "1.4.13",
-    "@langchain/langgraph-checkpoint": "1.1.5",
+    "@langchain/langgraph": "^1.8.2",
+    "@langchain/langgraph-checkpoint": "^1.2.3",
     "@swc/core": "^1.11.11",
-    "typescript": "5.9.3",
-    "zod": "4.5.4"
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.18.0"
-  }
+  },
+  "packageManager": "pnpm@12.31.0+sha512.90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0"
 }

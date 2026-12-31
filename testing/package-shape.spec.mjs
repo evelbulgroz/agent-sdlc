@@ -113,9 +113,9 @@ test('@ac AC-01 @case AC-01.2 package.json declares package-local scripts, build
 	assert.equal(typeof pkg.scripts?.build, 'string');
 	assert.equal(pkg.scripts?.test, undefined);
 	assert.equal(pkg.dependencies?.['@evelbulgroz/model-usage-govenor'], '1.4.0');
-	assert.equal(pkg.dependencies?.['@langchain/langgraph'], '1.4.13');
-	assert.equal(pkg.dependencies?.['@langchain/langgraph-checkpoint'], '1.1.5');
-	assert.equal(pkg.dependencies?.zod, '4.5.4');
+	assert.equal(pkg.dependencies?.['@langchain/langgraph'], '^1.8.2');
+	assert.equal(pkg.dependencies?.['@langchain/langgraph-checkpoint'], '^1.2.3');
+	assert.equal(pkg.dependencies?.zod, '^4.6.7');
 });
 
 test('@ac AC-02 @case AC-02.1 packages/engine CLI entrypoint help exits 0', () => {
