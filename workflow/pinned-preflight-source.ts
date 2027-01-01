@@ -22,6 +22,16 @@ export function readBoundedGitNames(runtime: WorkflowRuntimeLike, base: string, 
 	return paths;
 }
 
+// Each accepted slice closure holds the receipts of its own obligations; the final candidate is proven by all of them.
+export function candidateReceiptHashes(runtime: WorkflowRuntimeLike, runId: string, context: CheckpointQualityContext): string[] {
+	const { closure } = context;
+	const earlier = (runtime.runtimeStore.quality?.listClosures(runId) ?? []).filter(other =>
+		other.status === 'accepted' && other.binding.checkpointKind !== 'final' &&
+		other.binding.approvedSpecHash === closure.binding.approvedSpecHash &&
+		other.binding.taskPlanHash === closure.binding.taskPlanHash);
+	return [...new Set([...earlier.flatMap(other => other.receiptHashes), ...closure.receiptHashes])];
+}
+
 export function evaluatePinnedPreflightCoverage(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>,
 	context: CheckpointQualityContext, paths: readonly string[], allowedPathPrefixes: readonly string[],
 ) {
@@ -39,7 +49,8 @@ export function evaluatePinnedPreflightCoverage(runtime: WorkflowRuntimeLike, sn
 	const failures = checkFinalObligationEvidence({
 		acceptanceCriteria: draft.acceptanceCriteria,
 		obligations: plan.evidenceObligations,
-		receipts: closure.receiptHashes.map(hash => runtime.runtimeStore.quality?.getReceiptByHash(snapshot.runId, hash) ?? null),
+		receipts: candidateReceiptHashes(runtime, snapshot.runId, context).map(hash =>
+			runtime.runtimeStore.quality?.getReceiptByHash(snapshot.runId, hash) ?? null),
 	});
 	return { coverage, failures, pass: coverage.pass === true && !failures.length };
 }
