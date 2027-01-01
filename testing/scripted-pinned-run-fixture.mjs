@@ -82,15 +82,16 @@ export function createScriptedRun(t, options = {}) {
 				output: { status: 'PASS', findings: [] }, route: { canonicalVendor: 'openai', model: 'offline' } };
 		},
 	};
-	const sliceRequest = (sliceId) => {
-		const index = shape.sliceIds.indexOf(sliceId);
+	const sliceRequest = (sliceId, kind = 'slice') => {
+		const isFinal = kind === 'final';
+		const index = isFinal ? shape.sliceIds.length : shape.sliceIds.indexOf(sliceId);
 		const binding = { runId: f.runId, approvedSpecHash: hex('a'), taskPlanHash: hex('b'), qualityPolicyHash: sha256(policy),
-			checkpointId: sliceId, checkpointKind: 'slice', ownerId: sliceId, candidateRevision: 0, baseCommitSha: 'c'.repeat(40),
+			checkpointId: sliceId, checkpointKind: kind, ownerId: sliceId, candidateRevision: 0, baseCommitSha: 'c'.repeat(40),
 			treeSha: String(index + 1).padStart(40, 'd'), revisionSetHash: hex('e'), preparationHash: hex('f') };
-		const receiptHashes = shape.receipts.filter(receipt => receipt.sliceId === sliceId).map(receipt => receipt.receiptHash);
-		const closure = { binding, receiptHashes, status: 'reviewing' };
+		const receiptHashes = shape.receipts.filter(receipt => isFinal || receipt.sliceId === sliceId).map(receipt => receipt.receiptHash);
+		const closure = { binding, receiptHashes, status: 'reviewing', selectedRevisions: [] };
 		const snapshot = { ...initial, state: 'REVIEWING_QA', authorVendor: 'google', taskPlanFrozen: true,
-			approvedSpecHash: binding.approvedSpecHash, taskPlanHash: binding.taskPlanHash, qualityCheckpointKind: 'slice',
+			approvedSpecHash: binding.approvedSpecHash, taskPlanHash: binding.taskPlanHash, qualityCheckpointKind: kind, ...(isFinal ? { preflightBindingArtifact: 'scripted-preflight-binding' } : {}),
 			qualityCheckpointBindingHash: sha256(binding) };
 		const context = { policy, worktreeDir, closure,
 			plan: { schemaVersion: '2.0.0', tasks: shape.tasks, slices: shape.slices, evidenceObligations: shape.obligations } };
@@ -103,6 +104,10 @@ export function createScriptedRun(t, options = {}) {
 			const result = await runCheckpointQaCritic(request);
 			if (result.status === 'PASS') closures.push({ ...request.context.closure, status: 'accepted' });
 			return result;
+		},
+		/** Runs the final review over every accepted slice through the production checkpoint. */
+		async runFinal() {
+			return runCheckpointQaCritic(sliceRequest('final', 'final'));
 		},
 		intentFor(operationId) {
 			const reservation = this.budget().reservations.find(entry => entry.operationId === operationId);
