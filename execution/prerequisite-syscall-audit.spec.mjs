@@ -43,3 +43,15 @@ test('@ac AC-01 @case AC-01.2 accepts ordinary reads, successful output writes a
 	].join('\n');
 	assert.equal(inspectPrerequisiteTrace(trace), null);
 });
+
+test('@ac AC-02 @case AC-02.6 accepts failed writes that changed nothing and unnamed socket terminal queries', () => {
+	const trace = [
+		'openat(AT_FDCWD</workspace/pkg>, "/workspace/pkg/dist/a/b.js", O_WRONLY|O_CREAT|O_TRUNC, 0666) = -1 ENOENT (No such file or directory)',
+		'mkdir("/workspace/.corepack", 0777) = -1 EEXIST (File exists)',
+		'ioctl(1<UNIX-STREAM:[3052778]>, TIOCGWINSZ, 0x7ffde2370200) = -1 ENOTTY (Inappropriate ioctl for device)',
+		'write(1</dev/null<char 1:3>>, "x", 1) = 1',
+		'',
+	].join('\n');
+	assert.equal(inspectPrerequisiteTrace(trace), null);
+	assert.equal(inspectPrerequisiteTrace('openat(AT_FDCWD</workspace>, "x", O_WRONLY|O_CREAT, 0666) = -1 EEXIST (File exists)\n'), 'denied-write');
+});

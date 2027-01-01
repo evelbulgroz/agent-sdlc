@@ -111,3 +111,14 @@ test('@ac AC-03 @case AC-03.1 timeout terminates the sandbox without publishing 
 		assert.equal(fs.existsSync(path.join(root, 'packages/app/generated/config.json')), false);
 	});
 });
+
+test('@ac AC-02 @case AC-02.5 scratchView lets a step write outside its outputs without publishing the write', () => {
+	fixture(`import fs from 'node:fs';
+		fs.writeFileSync('/workspace/packages/app/scratch.tsbuildinfo', '{}');
+		fs.writeFileSync('/workspace/packages/app/generated/config.json', '{}');`, (root, step) => {
+		const result = runIsolatedPrerequisite({ worktreeDir: root, step: { ...step, scratchView: true } });
+		assert.equal(result.reason, null, JSON.stringify(result));
+		assert.equal(fs.existsSync(path.join(root, 'packages/app/generated/config.json')), true);
+		assert.equal(fs.existsSync(path.join(root, 'packages/app/scratch.tsbuildinfo')), false);
+	});
+});

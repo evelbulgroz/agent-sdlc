@@ -26,6 +26,7 @@ export const VerificationPrerequisiteSchema = z.strictObject({
 	runtimePaths: z.array(Token).min(1),
 	dependencyPaths: z.array(Token),
 	writablePaths: z.array(Token).optional(),
+	scratchView: z.boolean().optional(),
 	dependsOn: z.array(Token).optional(),
 });
 

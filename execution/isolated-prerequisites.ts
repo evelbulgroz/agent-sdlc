@@ -134,7 +134,7 @@ export function runIsolatedPrerequisite({
 			'-e', 'trace=%file,%desc,%memory,io_uring_setup,io_uring_enter,io_uring_register,io_setup,io_submit',
 			'/bin/sh', '-c', 'exec 4>&-; exec /usr/bin/bwrap "$@"', 'sdlc-sandbox',
 			'--seccomp', '3', '--info-fd', '5', '--die-with-parent', '--unshare-user', '--unshare-pid',
-			'--unshare-ipc', '--unshare-uts', '--unshare-net', '--ro-bind', view, '/workspace',
+			'--unshare-ipc', '--unshare-uts', '--unshare-net', step.scratchView ? '--bind' : '--ro-bind', view, '/workspace',
 			'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
 			...runtimeArguments(step.runtimePaths),
 			...outputs.flatMap((output) => ['--bind', path.join(staged, output), `/workspace/${output}`]),

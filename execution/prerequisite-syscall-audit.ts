@@ -18,7 +18,7 @@ function isWriteAttempt(name: string, call: string): boolean {
 	if (name === 'mmap' || name === 'mmap2') return /\bPROT_WRITE\b/.test(call) && /\bMAP_SHARED(?:_VALIDATE)?\b/.test(call);
 	if (name === 'mprotect' || name === 'pkey_mprotect') return /\bPROT_WRITE\b/.test(call);
 	if (name === 'ioctl') {
-		return !/^ioctl\([012](?:<(?:\/dev\/null(?:<char \d+:\d+>)?|pipe:\[\d+\]|UNIX-STREAM:\[\d+->\d+\])>)?,\s*(?:TCGETS|TCGETS2|TIOCGWINSZ),/.test(call);
+		return !/^ioctl\([012](?:<(?:\/dev\/null(?:<char \d+:\d+>)?|pipe:\[\d+\]|UNIX-STREAM:\[\d+(?:->\d+)?\])>)?,\s*(?:TCGETS|TCGETS2|TIOCGWINSZ),/.test(call);
 	}
 	return false;
 }
@@ -59,7 +59,11 @@ export function inspectPrerequisiteTrace(trace: string): PrerequisiteAuditFailur
 		if (name === 'openat2' && error) return 'audit-incomplete';
 		if (isWriteAttempt(name, call)) {
 			if (/ = \?/.test(call) || (/ = -1\b/.test(call) && !error)) return 'audit-incomplete';
-			if (error && error !== 'EINTR' && error !== 'EAGAIN') denied = true;
+			// Attempts that failed because the target is missing or already there changed nothing: compilers
+			// retry a create after making parent directories, and corepack creates its existing home.
+			const benign = error === 'EINTR' || error === 'EAGAIN' || error === 'ENOENT' ||
+				(error === 'EEXIST' && (name === 'mkdir' || name === 'mkdirat'));
+			if (error && !benign) denied = true;
 		}
 	}
 	if (!calls || pending.size) return 'audit-incomplete';
