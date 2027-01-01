@@ -88,6 +88,7 @@ export function createNativeCodexWorkspace(options: NativeCodexCliOptions): Froz
 		},
 	};
 	return {
+		probe: { delegatedRoot: options.codex.delegatedRoot },
 		governor: {
 			assessImplementationRoute(request) {
 				const result = assessor.assessImplementationRoute(request);

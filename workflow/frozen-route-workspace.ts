@@ -23,6 +23,8 @@ export interface FrozenRouteWorkspacePort {
 	};
 	readonly criticProfiles?: Qualification['criticProfiles'];
 	readonly codexCandidateQualification?: PinnedCodexQualificationPort;
+	/** Read-only facts the pre-admit probe may inspect; never used to dispatch. */
+	readonly probe?: { readonly delegatedRoot: string };
 }
 
 export function guardWorkspaceRoute(

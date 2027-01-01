@@ -7,10 +7,10 @@ import { runCheckRun, type CapabilityEnvironment, type CheckRunReport } from '..
 import { pinnedPlanReadiness } from '../pinned-plan-readiness.ts';
 import { resolveTaskManifest } from '../run-context.ts';
 import type { ParsedArguments } from '../arguments.ts';
+import { liveCheckRunDeps } from './check-run-live.ts';
 import type { CommandDispatchOptions } from './index.ts';
 
 const HOST_PREFLIGHT_BUDGET_MS = 900_000;
-const NEEDS_RUN = 'NOT_RUNNABLE_BEFORE_START: needs the admitted run (pins, runtime digest, hydrated worktree)';
 
 function onPath(name: string, env: NodeJS.ProcessEnv): boolean {
 	return (env.PATH ?? '').split(path.delimiter).some((dir) => dir !== '' && isExecutable(path.join(dir, name)));
@@ -25,10 +25,10 @@ function isExecutable(file: string): boolean {
 	}
 }
 
-export function hostCapabilityEnvironment(env: NodeJS.ProcessEnv = process.env): CapabilityEnvironment {
+export function hostCapabilityEnvironment(env: NodeJS.ProcessEnv = process.env, delegatedRoot?: string): CapabilityEnvironment {
 	return {
 		executable: isExecutable,
-		systemdDelegation: () => typeof process.getuid === 'function' && fs.existsSync(`/run/user/${process.getuid()}/systemd`),
+		systemdDelegation: () => delegatedRoot !== undefined ? fs.existsSync(delegatedRoot) : typeof process.getuid === 'function' && fs.existsSync(`/run/user/${process.getuid()}/systemd`),
 		corepackHome: () => onPath('corepack', env),
 		registryAuth: () => Boolean(env.GITHUB_PACKAGES_TOKEN) || Boolean(env.NPM_CONFIG_USERCONFIG && fs.existsSync(env.NPM_CONFIG_USERCONFIG)),
 		hostTimeoutMs: () => clampPreparationTimeout(HOST_PREFLIGHT_BUDGET_MS) ?? Number.NaN,
@@ -38,20 +38,18 @@ export function hostCapabilityEnvironment(env: NodeJS.ProcessEnv = process.env):
 /** Pre-admit probe: plan readiness and sandbox capabilities run for real; checks that need an admitted run report skipped, so the exit is never a false green. */
 export async function shellCheckRun(parsed: ParsedArguments, options: CommandDispatchOptions): Promise<Record<string, unknown>> {
 	const { rootDir } = options;
-	const routeId = resolveImplementationRouteCapability(rootDir, parsed.values.get('--implementation-route') ?? '').routeId;
+	const capability = resolveImplementationRouteCapability(rootDir, parsed.values.get('--implementation-route') ?? '');
+	const { routeId } = capability;
 	const loaded = new RoleRegistry({ rootDir }).load();
 	const manifest = resolveTaskManifest(parsed, { rootDir, maxBytes: loaded.workflow.limits.maxGoalBytes });
 	const taskIds = (manifest?.tasks ?? []).map((task) => task.taskId);
 	const report: CheckRunReport = await runCheckRun({
 		ledger: () => null,
-		environment: hostCapabilityEnvironment(options.env ?? process.env),
+		environment: hostCapabilityEnvironment(options.env ?? process.env, options.frozenRouteWorkspace?.probe?.delegatedRoot),
 		planFindings: () => pinnedPlanReadiness(routeId, manifest).findings,
-		verifyPins: () => { throw new Error(NEEDS_RUN); },
-		compareDigests: () => ({ ok: false, code: NEEDS_RUN }),
-		hydrate: () => { throw new Error(NEEDS_RUN); },
+		...liveCheckRunDeps(options, capability, manifest?.tasks ?? []),
 		taskIds,
 		requireSandbox: true,
-		runNamedCheck: async () => ({ skipped: NEEDS_RUN }),
 	});
 	return { routeId, ready: report.exitCode === 0, exitCode: report.exitCode, ledgerUnchanged: report.ledgerUnchanged, entries: report.entries };
 }
