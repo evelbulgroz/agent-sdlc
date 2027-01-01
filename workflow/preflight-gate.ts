@@ -31,6 +31,7 @@ import { timedSpan } from '../persistence/run-spans.ts';
 import { hydrateWorktree, invalidateHydrationMarker } from './hydration.ts';
 import { isMissingInstallSignal } from './preflight-install-signal.ts';
 import { blockCandidatePreflight } from './candidate-preflight-failure.ts';
+import { blockAcceptedSliceQualityFailure } from './accepted-slice-quality-block.ts';
 import { offerPreflightRepair } from './preflight-repair-offer.ts';
 
 function boundQualityContext(runtime: WorkflowRuntimeLike, snapshot: Readonly<RuntimeState>) {
@@ -448,6 +449,8 @@ export async function executePreflightForSnapshot(
 			});
 			return { snapshot: next };
 		}
+		const acceptedBlock = await blockAcceptedSliceQualityFailure(runtime, snapshot, verifierResult);
+		if (acceptedBlock) return acceptedBlock;
 		const repairOffer = await offerPreflightRepair(runtime, snapshot, auth, verifierResult);
 		if (repairOffer) return { snapshot: repairOffer };
 		return escalateAutonomousRepairRetired(runtime, snapshot, {

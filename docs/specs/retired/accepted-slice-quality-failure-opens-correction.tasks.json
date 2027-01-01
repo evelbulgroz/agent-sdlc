@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "accepted-slice-card",
+      "kind": "vertical",
+      "goal": "Open a quality correction card when an accepted slice fails preflight as a quality failure.",
+      "acceptanceCriteria": ["AC-01", "AC-02"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "accepted-slice-card-task",
+      "sliceId": "accepted-slice-card",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/preflight-gate.ts",
+        "workflow/accepted-slice-quality-block.ts",
+        "workflow/accepted-slice-quality-block.spec.mjs",
+        "workflow/accepted-slice-quality-owners.spec.mjs",
+        "testing/accepted-slice-preflight-fixture.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a mismatched binding hash opens no quality card",
+        "timeout": "the bind reads the stored closure and waits on no extra command",
+        "empty": "a preflight failure that is not quality_failure keeps the retired halt",
+        "boundary": "a final checkpoint and a directory prefix do not gain the accepted-slice card or an earlier owner"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}
