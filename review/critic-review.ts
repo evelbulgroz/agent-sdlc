@@ -221,7 +221,7 @@ export class CriticReviewAdapter {
 		const cause = error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400);
 		const kind = code.toLowerCase().replaceAll('_', '-');
 		// A failing diagnostics store cannot be reported any further; the primary failure is already being handled.
-		try { this.runtimeStore?.recordDiagnostic?.({ runId, taskId: 'critic-generation', kind, causalId: `${runId}:${code}`, payload: { code, cause, runId, ...extra } }); } catch { /* unreportable */ }
+		try { this.runtimeStore?.recordDiagnostic?.({ runId, taskId: 'critic-generation', kind, causalId: `${runId}:${code}:${globalThis.crypto.randomUUID()}`, payload: { code, cause, runId, ...extra } }); } catch { /* unreportable */ }
 	}
 
 	resolveEffectiveGeneration(opts: {

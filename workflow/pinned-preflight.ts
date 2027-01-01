@@ -13,6 +13,7 @@ import { pinnedPreflightPlan } from './pinned-preflight-plan.ts';
 import { evaluatePinnedPreflightCoverage } from './pinned-preflight-source.ts';
 import { bindPinnedCanonicalPreflight, confirmPinnedCanonicalPreflight } from './pinned-canonical-preflight.ts';
 import { executePinnedHostPreflight, hostPreflightActive } from './pinned-host-preflight.ts';
+import { recordUnusable } from './pinned-preflight-cause.ts';
 import { readPinnedQaForPreflight } from './pinned-slice-qa.ts';
 import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 
@@ -134,8 +135,9 @@ export async function executePinnedPreflight(runtime: WorkflowRuntimeLike, snaps
 			settled = 'consumed';
 			if (result.data.exitCode === 0) status = 'PASS';
 		}
-	} catch {
-		// Unusable command evidence never grants a passing qualification.
+	} catch (error) {
+		// Unusable command evidence never grants a passing qualification; the cause is persisted for status.
+		recordUnusable(store, runId, operationId, error);
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}

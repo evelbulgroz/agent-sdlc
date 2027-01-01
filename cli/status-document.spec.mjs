@@ -134,3 +134,10 @@ test('@ac AC-02 @case AC-02.2 buildStatusDocument in READY_FOR_GIT_APPROVAL with
 		'tools/.agent-preflight-last.json',
 	);
 });
+
+test('a stalled critic cause with its operation id reaches blockedReason without sqlite', () => {
+	const state = { ...INPUT.state, state: 'REVIEWING_QA' };
+	assert.equal(buildStatusDocument({ ...INPUT, state }).blockedReason, null);
+	const { blockedReason } = buildStatusDocument({ ...INPUT, state, stalledCause: { code: 'OPERATION_NOT_PERMITTED', cause: 'critic unavailable', operationId: 'run:critic:qa:g0' } });
+	assert.match(blockedReason, /OPERATION_NOT_PERMITTED: critic unavailable \(operation run:critic:qa:g0\)/u);
+});

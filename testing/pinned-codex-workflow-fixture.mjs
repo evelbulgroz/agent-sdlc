@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCli } from '../cli/cli.ts';
-import { commandBindingHash, commandScope } from '../host/command-evidence.ts';
 import { ArtifactStore } from '../persistence/artifacts.ts';
 import { RuntimeStore } from '../persistence/runtime-store.ts';
 import { readTaskSegmentLease } from '../persistence/task-segment-lease.ts';
@@ -17,34 +16,13 @@ import { checkpointState } from './cli-test-support.ts';
 import { FakeModelGovernor } from './fake-model-governor.ts';
 import { citedCandidateTest, nativeCandidateTest } from './pinned-preflight-fixture.mjs';
 import { assertVerifiedCount, baseVerification, pinnedFixtureVerifier } from './pinned-check-baseline-support.mjs';
+import { assertCriticFailureCause, assertResumeReusesReservedQa } from './pinned-qa-resume-assertions.mjs';
 import { fakePinnedShellSegment } from './fake-pinned-shell-segment.mjs';
 import { workspaceFixture } from './frozen-route-workspace-fixture.mjs';
 import { bindCliTaskFixtureApproval } from './registered-cli-bridge-fixture.mjs';
 import { SILENT_STREAMS } from './shell-driver-support.ts';
 
-export function configurePinnedEvidencePlan(plan, newPath, create, sliceEvidence) {
-	const [task] = plan.tasks;
-	const [obligation] = plan.evidenceObligations;
-	const [adapter] = plan.adapterBindings;
-	adapter.caseIdentity = 'case-file-criterion';
-	adapter.packageRoot = 'src';
-	adapter.commandSha256 = commandBindingHash(adapter.argv, adapter.executable.sha256, adapter.pins, [], commandScope(adapter));
-	obligation.owner.id = task.taskId;
-	obligation.implementationPaths = [newPath];
-	obligation.adapterBindingHash = sha256(adapter);
-	const file = obligation.testCases[0].file;
-	task.authoredPaths.push(file);
-	task.implementation.edits.push(create(file));
-	task.sliceId = 'vertical';
-	if (sliceEvidence) plan.evidenceObligations.push({
-		...obligation, obligationId: 'slice-visible', caseId: 'AC-01.2',
-		owner: { kind: 'slice', id: task.sliceId }, testCases: [{ file, caseKey: 'slice-visible' }],
-	});
-	task.acceptanceCriteria = ['AC-01'];
-	plan.slices = plan.slices.filter(slice => slice.sliceId === task.sliceId).map(slice => ({ ...slice, dependsOn: [] }));
-	plan.tasks = [task];
-	plan.integrationOrder = [task.taskId];
-}
+export { configurePinnedEvidencePlan } from './pinned-evidence-plan.mjs';
 
 export async function exercisePinnedCodexGraph(t, input, previous, file, {
 	interrupted = false, shell = false, acceptance, qa, preflight, rehearsal, probe, host,
@@ -258,6 +236,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		assert.equal(closure.status, pass ? 'accepted' : 'reviewing');
 		assert.equal(outcome.payload.status, pass ? 'PASS' : qa === 'rejected' ? 'FAIL' : 'UNAVAILABLE');
 		assert.equal(outcome.payload.qualityCheckpointBindingHash, sha256(closure.binding));
+		if (qa === 'lost') assertCriticFailureCause(reopened, runId);
 		assert.equal(outcome.payload.synthetic, !governedQa);
 		const ready = preflight?.reason === 'GIT_APPROVAL';
 		if (governedQa) {
@@ -271,6 +250,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		assert.equal(reopened.quality.getBudget(runId).counters.logicalDispatches, ready ? 2 : 1);
 		assert.equal(reopened.quality.getBudget(runId).counters.physicalCalls, governedQa && ready ? 2 : governedQa ? 1 : 0);
 		assert.equal(reopened.listEvents(runId).filter(event => event.payload.kind === 'pinned-slice-qa-dispatch').length, 1);
+		assertResumeReusesReservedQa(reopened, runId, ready ? 2 : 1);
 		assert.equal(reopened.listCriticReviews(runId).length, ready ? 2 : pass || qa === 'rejected' ? 1 : 0);
 		assert.equal(Boolean(active.preflightBindingArtifact), ready);
 		assert.equal(reopened.getGitCommit(runId), null);

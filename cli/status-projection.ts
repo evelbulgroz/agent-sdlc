@@ -4,6 +4,7 @@ import path from 'node:path';
 import { validateStatus } from '../agent-status-validate.ts';
 import { loadHostProfileOrFallback } from '../host/host-profile.ts';
 import { addLearningEntry, resolveLearningStorePath } from '../host/learnings.ts';
+import { diagnosticsOf } from './stalled-cause.ts';
 import { type ArtifactStore, assertProjectionSafe } from '../persistence/artifacts.ts';
 import type { ProjectionRecord } from '../persistence/projection-records.ts';
 import type { RunPaths } from '../persistence/run-paths.ts';
@@ -270,7 +271,7 @@ export class StatusProjection {
 		const taskPlan = this.runtimeStore.getTaskPlan(state.runId);
 		const continuation = computeContinuation(state, continuationInputs);
 		const hostInvocation = projectHostInvocation(state, continuationInputs);
-		const falseEconomyDiagnostics = this.runtimeStore.listDiagnostics(state.runId, 'FALSE_ECONOMY_DETECTED').map((d) => d.payload);
+		const { falseEconomyDiagnostics, stalledCause } = diagnosticsOf(this.runtimeStore, state);
 		const candidateLearnings = readCandidateLearnings({
 			mode: 'strict', runtimeStore: this.runtimeStore, runId: state.runId,
 			legacyPath: path.join(this.paths.runtimeDir, 'candidate-learnings.json'),
@@ -291,7 +292,7 @@ export class StatusProjection {
 		await this.onBoundary('projection-event-recorded', { runId: state.runId, runtimeRevision: state.runtimeRevision });
 		const baseStatus = buildStatusDocument({
 			state, reservation, auth, taskPlan, continuation, hostInvocation,
-			falseEconomyDiagnostics, candidateLearnings, rootDir: this.rootDir, runDir: this.paths.runDir,
+			falseEconomyDiagnostics, stalledCause, candidateLearnings, rootDir: this.rootDir, runDir: this.paths.runDir,
 			eventLogHash, gitCommitSha: this.runtimeStore.getGitCommit(state.runId)?.commitSha ?? null,
 			verify: loadHostProfileOrFallback(this.rootDir).verify,
 			preparation: projectVerificationPreparation(this.runtimeStore.listEvents(state.runId), auth, state) as Record<string, unknown> | null,

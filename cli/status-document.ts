@@ -272,6 +272,7 @@ export function buildStatusDocument({
 	continuation,
 	hostInvocation,
 	falseEconomyDiagnostics = [],
+	stalledCause = null,
 	candidateLearnings = [],
 	quality = null,
 	rootDir,
@@ -292,6 +293,8 @@ export function buildStatusDocument({
 	continuation: Readonly<ContinuationRecord>;
 	hostInvocation: Readonly<HostInvocationRecord>;
 	falseEconomyDiagnostics?: readonly unknown[];
+	/** Persisted cause of a stall that leaves the run in its state (for example critic unavailable); shown as blockedReason so status needs no sqlite read. */
+	stalledCause?: { code: string; cause: string; operationId?: string } | null;
 	candidateLearnings?: readonly CandidateLearningItem[];
 	/** Checkpoint-evidence v2 execution, citation, review, disposition and budget summary. */
 	quality?: Readonly<Record<string, unknown>> | null;
@@ -363,7 +366,8 @@ export function buildStatusDocument({
 		phase: projectedPhase(state.state),
 		activeOwner: projectedOwner(state.state, Boolean(state.pendingInterruptId)),
 		risk: taskPlan?.tasks.some((task) => task.highRisk) ? 'high' : 'normal',
-		blockedReason: projectedBlockedReason(state),
+		blockedReason: projectedBlockedReason(state) ?? (stalledCause
+			? `${stalledCause.code}: ${stalledCause.cause}${stalledCause.operationId ? ` (operation ${stalledCause.operationId})` : ''}`.slice(0, 600) : null),
 		continuation,
 		hostInvocation,
 		retry: {

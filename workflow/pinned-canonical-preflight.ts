@@ -11,6 +11,7 @@ import type { WorkflowRuntimeLike } from './node-helpers.ts';
 import { assertPinnedSnapshotFiles, writePinnedCheckSnapshot } from './pinned-check-snapshot.ts';
 import { pinnedPreflightPlan } from './pinned-preflight-plan.ts';
 import { evaluatePinnedPreflightCoverage } from './pinned-preflight-source.ts';
+import { recordUnusable } from './pinned-preflight-cause.ts';
 import { readPinnedQaForPreflight } from './pinned-slice-qa.ts';
 import { initializeTaskQualityBudget } from './task-quality-budget.ts';
 
@@ -177,7 +178,8 @@ export async function bindPinnedCanonicalPreflight(runtime: WorkflowRuntimeLike,
 			outputHash = sha256(result.data.output);
 			if (result.data.exitCode === 0) status = 'PASS';
 		}
-	} catch {
+	} catch (error) {
+		recordUnusable(store, runId, operationId, error);
 		status = 'FAIL';
 		outputHash = null;
 		settled = 'interrupted';

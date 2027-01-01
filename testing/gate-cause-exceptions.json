@@ -25,11 +25,6 @@
 		"reason": "Boolean validity probe; false denies and the caller raises the named denial."
 	},
 	{
-		"file": "workflow/pinned-canonical-preflight.ts",
-		"excerpt": "'PASS'; } } catch { status = 'FAIL';",
-		"reason": "Canonical preflight records status FAIL with settled interrupted; the cause is not yet persisted (follow-up)."
-	},
-	{
 		"file": "workflow/pinned-final-review.ts",
 		"excerpt": "4000); } catch { return ''; }",
 		"reason": "Optional prompt excerpt; an unreadable file only shortens the reviewer context."
@@ -48,11 +43,6 @@
 		"file": "workflow/pinned-manifest-guard.ts",
 		"excerpt": "toString('utf8'); } catch { return ''; }",
 		"reason": "A file absent from the tree compares as empty content; the differing pin is then reported by the guard."
-	},
-	{
-		"file": "workflow/pinned-preflight.ts",
-		"excerpt": "'PASS'; } } catch { // Unusable",
-		"reason": "Qualification preflight stays non-passing; the cause is not yet persisted (follow-up)."
 	},
 	{
 		"file": "workflow/pinned-prerequisite-mounts.ts",
