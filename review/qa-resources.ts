@@ -139,7 +139,9 @@ export function governedQaDispatch(
 					inputTokens: limits.maxPhysicalAttempts * limits.maxPromptTokens,
 					outputTokens: limits.maxPhysicalAttempts * limits.maxCompletionTokens,
 				}, 'interrupted');
-				throw new SdlcError('STORE_RECONCILIATION_FAILED', 'Governed QA accounting is missing or invalid', {}, { cause: error });
+				const dispatchFailure = failure instanceof Error ? failure : undefined;
+				throw new SdlcError('STORE_RECONCILIATION_FAILED', 'Governed QA accounting is missing or invalid', dispatchFailure
+					? { dispatchFailure: `${dispatchFailure.name}: ${dispatchFailure.message}`.slice(0, 400) } : {}, { cause: failure ?? error });
 			}
 			quality.chargeBudget(runId, reservationId, usage, failure === undefined ? 'consumed' : 'interrupted');
 			if (failure !== undefined) throw failure;

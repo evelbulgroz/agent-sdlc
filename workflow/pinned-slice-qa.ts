@@ -279,6 +279,10 @@ export async function executePinnedSliceQa(runtime: WorkflowRuntimeLike, snapsho
 			});
 		} catch (error) {
 			if (!(error instanceof SdlcError)) throw error;
+			const reason = error.metadata?.reason;
+			store.recordDiagnostic({ runId, taskId: handoff.sliceId, kind: 'pinned-slice-qa-critic-unavailable', causalId: outcomeKey,
+				payload: { code: error.code, message: error.message.slice(0, 400), ...(typeof reason === 'string' ? { reason } : {}),
+					...(typeof error.metadata?.dispatchFailure === 'string' ? { dispatchFailure: error.metadata.dispatchFailure } : {}) } });
 		}
 	}
 	await runtime.onBoundary('pinned-slice-critic-returned', { runId, runtimeRevision });

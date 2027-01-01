@@ -11,7 +11,7 @@ import {
 	qaCheckpointAttemptKey,
 	type CriticReviewLike,
 } from './critic-budget.ts';
-import { CriticReviewAdapter } from './critic-review.ts';
+import { CriticReviewAdapter, computeScopeDigest } from './critic-review.ts';
 import {
 	attachFinalFields,
 	evidenceSourcePaths,
@@ -58,6 +58,13 @@ function existingResult(existing: CriticReviewLike, artifactHash: string, attemp
 		artifactHash,
 		attemptKey,
 	});
+}
+
+// The adapter moves a review past earlier QA generations; the reserved operation id must match the one it will request.
+function effectiveQaGeneration(runtime: CriticGateRuntimeLike, runId: string, attemptKey: string, generation: number): number {
+	return new CriticReviewAdapter({
+		rootDir: runtime.registry.rootDir, governor: runtime.governor, runtimeStore: runtime.runtimeStore,
+	}).resolveEffectiveGeneration({ runId, phase: 'qa', scopeDigest: computeScopeDigest(attemptKey), generation });
 }
 
 export async function runCheckpointQaCritic({
@@ -207,7 +214,8 @@ export async function runCheckpointQaCritic({
 			candidateRevision,
 			status: 'reserved',
 		}, qaDispatchIntent(snapshot.runId, dispatchAttemptKey,
-			snapshot.activeGeneration ?? candidateRevision, requestedLimits));
+			effectiveQaGeneration(runtime, snapshot.runId, dispatchAttemptKey, snapshot.activeGeneration ?? candidateRevision),
+			requestedLimits));
 	} catch (error: unknown) {
 		if (error instanceof Error && /budget exhausted/i.test(error.message)) {
 			return Object.freeze({
@@ -278,7 +286,8 @@ export async function runCheckpointQaCritic({
 					candidateRevision,
 					status: 'reserved',
 				}, qaDispatchIntent(snapshot.runId, `${dispatchAttemptKey}:follow-up:${request.operationId}`,
-					snapshot.activeGeneration ?? candidateRevision, followUpLimits));
+					effectiveQaGeneration(runtime, snapshot.runId, `${dispatchAttemptKey}:follow-up:${request.operationId}`,
+						snapshot.activeGeneration ?? candidateRevision), followUpLimits));
 			} catch (error: unknown) {
 				if (!(error instanceof Error) || !/budget exhausted/i.test(error.message)) throw error;
 				return Object.freeze({

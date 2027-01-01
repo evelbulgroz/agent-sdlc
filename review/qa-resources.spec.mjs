@@ -150,6 +150,16 @@ test('failed governed QA charges reconciled usage before preserving its error', 
 	assert.equal(f.budget().reservations[0].status, 'interrupted');
 });
 
+test('QA reserves the operation id the adapter requests after an earlier QA review', async t => {
+	const f = fixture(t);
+	const listed = f.store.listCriticReviews.bind(f.store);
+	f.store.listCriticReviews = runId => [...listed(runId), { phase: 'qa', generation: 0, attemptKey: 'earlier-slice' }];
+	assert.equal((await f.run()).status, 'PASS');
+	const reservationId = f.budget().reservations[0].operationId;
+	assert.match(f.calls[0].operationId, /:g1$/);
+	assert.equal(f.store.quality.getQaDispatchIntent(f.runId, reservationId).governorOperationId, f.calls[0].operationId);
+});
+
 test('interrupted accounted QA uses a fresh charged slot and replays its successful retry for free', async t => {
 	const options = { error: new Error('offline timeout') };
 	const f = fixture(t, options);
