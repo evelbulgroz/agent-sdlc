@@ -24,6 +24,7 @@ import { authorizeRun } from './authorize.ts';
 import { executePostMortem } from './candidate-learning.ts';
 import { discardRun } from './discard.ts';
 import { runExportFixture } from './run-export-fixture.ts';
+import { shellCheckRun, shellCheckRunExit } from './shell-check-run.ts';
 import { assertStartHostProfile, hostCheck } from './host-check.ts';
 import { hostScaffold } from './host-scaffold.ts';
 import { runInit } from './run-init.ts';
@@ -283,6 +284,7 @@ const COMMAND_TABLE: Readonly<Record<string, CommandEntry>> = {
 	'canary step': { handler: canaryStep, progressSink: false },
 	help: { handler: helpCommand, progressSink: false },
 	'shell start': { handler: shellStartCommand, progressSink: false },
+	'shell check-run': { handler: shellCheckRun, progressSink: false, exitCode: shellCheckRunExit },
 	'shell status': { handler: shellStatusCommand, progressSink: false },
 	'shell reply': { handler: shellReplyCommand, progressSink: false },
 	'shell watch': { handler: shellWatchCommand, progressSink: false },

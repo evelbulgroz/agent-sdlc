@@ -19,6 +19,11 @@ test('@ac AC-02 @case AC-02.2 check-spec exits 0 when ready and 2 when not', () 
 	assert.equal(exitCodeForCommand('check-spec', {}), 2);
 });
 
+test('shell check-run exits 0 only when every entry passed', () => {
+	assert.equal(exitCodeForCommand('shell check-run', { ready: true }), 0);
+	assert.equal(exitCodeForCommand('shell check-run', { ready: false }), 2);
+});
+
 test('@ac AC-02 @case AC-02.3 canary check and qualify keep their exit codes', () => {
 	assert.equal(exitCodeForCommand('canary check', { eligible: true }), 0);
 	assert.equal(exitCodeForCommand('canary check', { eligible: false }), 2);
