@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "slices": [
+    {
+      "sliceId": "clone-pair-paths",
+      "kind": "vertical",
+      "goal": "Bound an accepted-slice jscpd quality card to the clone files.",
+      "acceptanceCriteria": ["AC-01", "AC-02", "AC-03"],
+      "dependsOn": []
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "clone-pair-paths-task",
+      "sliceId": "clone-pair-paths",
+      "targetPackage": "workflow",
+      "authoredPaths": [
+        "workflow/accepted-slice-quality-block.ts",
+        "workflow/clone-pair-paths.ts",
+        "workflow/clone-pair-paths.spec.mjs"
+      ],
+      "pathPrefixes": ["workflow"],
+      "generatedOutputs": [],
+      "dependsOn": [],
+      "deliveryLayers": ["tooling"],
+      "dependencyMutations": [],
+      "shadowPaths": {
+        "unhappy": "a thrown jscpd command leaves the caller targetPaths",
+        "timeout": "the rescan is one execCli spawn and waits on no second scan",
+        "empty": "a duplicate that matches no caller path leaves the caller targetPaths",
+        "boundary": "a directory caller path and a cut clone line select no file"
+      },
+      "verificationCommand": ["pnpm", "run", "test:unit"],
+      "generatorCommand": null
+    }
+  ]
+}

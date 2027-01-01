@@ -5,6 +5,7 @@ import { SdlcError } from '../policy/errors.ts';
 import { buildIntegrationFailure } from '../cli/status-integration-failure.ts';
 import type { PreflightFailResult } from '../review/verifier.ts';
 import { type WorkflowRuntimeLike, resolveCheckpointQualityContext } from './node-helpers.ts';
+import { rescanClonePairPaths } from './clone-pair-paths.ts';
 import { blockQualityCheckpoint } from './quality-interrupt.ts';
 
 export async function blockAcceptedSliceQualityFailure(
@@ -21,6 +22,12 @@ export async function blockAcceptedSliceQualityFailure(
 		throw error;
 	}
 	if (context?.closure.status !== 'accepted') return null;
+	const packet = result.failurePacket;
+	const worktreeDir = snapshot.integrationWorktreePath || snapshot.worktreePath;
+	const clonePaths = worktreeDir && result.sanitizedOutput.includes('[jscpd]')
+		? rescanClonePairPaths(runtime.execCli, worktreeDir, packet.targetPaths)
+		: null;
+	const finding = clonePaths ? { ...packet, targetPaths: Object.freeze([...clonePaths]) } : packet;
 	return {
 		snapshot: await blockQualityCheckpoint({
 			runtime,
@@ -28,7 +35,7 @@ export async function blockAcceptedSliceQualityFailure(
 			context,
 			status: 'PREFLIGHT_FAILED',
 			reason: 'Canonical final preflight failed for the bound quality candidate',
-			findings: [result.failurePacket],
+			findings: [finding],
 			candidateVerification: result.candidateVerification,
 			integrationFailure: buildIntegrationFailure({
 				haltPath: 'QUALITY_CHECKPOINT_PREFLIGHT',
