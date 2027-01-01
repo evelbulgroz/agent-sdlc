@@ -23,6 +23,7 @@ import {
 import { authorizeRun } from './authorize.ts';
 import { executePostMortem } from './candidate-learning.ts';
 import { discardRun } from './discard.ts';
+import { runExportFixture } from './run-export-fixture.ts';
 import { assertStartHostProfile, hostCheck } from './host-check.ts';
 import { hostScaffold } from './host-scaffold.ts';
 import { runInit } from './run-init.ts';
@@ -225,6 +226,7 @@ const COMMAND_TABLE: Readonly<Record<string, CommandEntry>> = {
 	'host check': { handler: hostCheck, progressSink: false },
 	'host scaffold': { handler: hostScaffold, progressSink: false },
 	'run init': { handler: runInit, progressSink: false },
+	'run export-fixture': { handler: runExportFixture, progressSink: false },
 	'telemetry record': { handler: telemetryRecord, progressSink: false },
 	'telemetry export': { handler: telemetryExport, progressSink: false },
 	'learnings search': { handler: learningsHandler('search'), progressSink: false },

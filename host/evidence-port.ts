@@ -257,7 +257,9 @@ export async function executeEvidence(
 			try {
 				const reason = (error as { metadata?: { reason?: unknown } }).metadata?.reason;
 				const suffix = typeof reason === 'string' && /^[A-Z_]{1,64}$/.test(reason) ? ` (${reason})` : '';
-				callbacks.onDiagnostics(`evidence-port: ${sanitizeEvidenceDiagnostic(error.message, maxDiagnosticBytes)}${suffix}`);
+				const rawDetail = (error as { detail?: unknown }).detail;
+				const detail = typeof rawDetail === 'string' ? `: ${rawDetail}` : '';
+				callbacks.onDiagnostics(`evidence-port: ${sanitizeEvidenceDiagnostic(`${error.message}${detail}`, maxDiagnosticBytes)}${suffix}`);
 			}
 			catch { /* Diagnostics never affect durable completion. */ }
 		}

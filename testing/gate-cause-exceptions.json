@@ -1,0 +1,62 @@
+[
+	{
+		"file": "execution/isolated-prerequisites.ts",
+		"excerpt": "> 0); } catch { return false;",
+		"reason": "JSON parse failure of the sandbox info stream; the caller reports it as the distinct invalid-trace reason with a cause."
+	},
+	{
+		"file": "host/command-evidence.ts",
+		"excerpt": "candidate); } catch { continue; }",
+		"reason": "A missing PATH candidate is the normal search miss; exhaustion throws a named error after the loop."
+	},
+	{
+		"file": "review/critic-review.ts",
+		"excerpt": "} }); } catch { /* unreportable",
+		"reason": "The diagnostics store itself failed while recording the primary cause; nothing further can be persisted."
+	},
+	{
+		"file": "workflow/pinned-api-authority.ts",
+		"excerpt": "return approved; } catch { return false; }",
+		"reason": "Assessment callback returns a boolean; false denies the authorization and the caller raises the named denial."
+	},
+	{
+		"file": "workflow/pinned-api-authority.ts",
+		"excerpt": "return true; }); } catch { return false; }",
+		"reason": "Boolean validity probe; false denies and the caller raises the named denial."
+	},
+	{
+		"file": "workflow/pinned-canonical-preflight.ts",
+		"excerpt": "'PASS'; } } catch { status = 'FAIL';",
+		"reason": "Canonical preflight records status FAIL with settled interrupted; the cause is not yet persisted (follow-up)."
+	},
+	{
+		"file": "workflow/pinned-final-review.ts",
+		"excerpt": "4000); } catch { return ''; }",
+		"reason": "Optional prompt excerpt; an unreadable file only shortens the reviewer context."
+	},
+	{
+		"file": "workflow/pinned-host-preflight-phase.ts",
+		"excerpt": "phase }); } catch { throw new CommandRetur",
+		"reason": "Sentinel loss marker consumed by failCandidate; the boundary hook failure is not a gate denial."
+	},
+	{
+		"file": "workflow/pinned-manifest-guard.ts",
+		"excerpt": "?? null)); } catch { return text; }",
+		"reason": "A non-JSON manifest falls back to comparing raw text, which is stricter, not weaker."
+	},
+	{
+		"file": "workflow/pinned-manifest-guard.ts",
+		"excerpt": "toString('utf8'); } catch { return ''; }",
+		"reason": "A file absent from the tree compares as empty content; the differing pin is then reported by the guard."
+	},
+	{
+		"file": "workflow/pinned-preflight.ts",
+		"excerpt": "'PASS'; } } catch { // Unusable",
+		"reason": "Qualification preflight stays non-passing; the cause is not yet persisted (follow-up)."
+	},
+	{
+		"file": "workflow/pinned-prerequisite-mounts.ts",
+		"excerpt": ")(); } catch { /* the original",
+		"reason": "Cleanup after a failure; the original error is rethrown and reported."
+	}
+]

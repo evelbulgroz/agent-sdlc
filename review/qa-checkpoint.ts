@@ -206,6 +206,8 @@ export async function runCheckpointQaCritic({
 			review: null, artifactHash, attemptKey,
 		});
 	}
+	const reservedGeneration = effectiveQaGeneration(runtime, snapshot.runId, dispatchAttemptKey,
+		snapshot.activeGeneration ?? candidateRevision);
 	try {
 		quality.reserveBudget(snapshot.runId, {
 			operationId,
@@ -213,9 +215,7 @@ export async function runCheckpointQaCritic({
 			checkpointId,
 			candidateRevision,
 			status: 'reserved',
-		}, qaDispatchIntent(snapshot.runId, dispatchAttemptKey,
-			effectiveQaGeneration(runtime, snapshot.runId, dispatchAttemptKey, snapshot.activeGeneration ?? candidateRevision),
-			requestedLimits));
+		}, qaDispatchIntent(snapshot.runId, dispatchAttemptKey, reservedGeneration, requestedLimits));
 	} catch (error: unknown) {
 		if (error instanceof Error && /budget exhausted/i.test(error.message)) {
 			return Object.freeze({
@@ -244,7 +244,8 @@ export async function runCheckpointQaCritic({
 	try {
 		result = await adapter.executeReview({
 			runId: snapshot.runId,
-			generation: snapshot.activeGeneration ?? candidateRevision,
+			generation: reservedGeneration,
+			generationIsFinal: true,
 			phase: 'qa',
 			scope: dispatchAttemptKey,
 			authorVendors: singleDispatchQualification?.authorVendors ?? resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {
@@ -278,6 +279,9 @@ export async function runCheckpointQaCritic({
 			if (!followUpLimits) return Object.freeze({
 				status: 'FAIL', hasP1: true, findings: result.findings, review: result, artifactHash, attemptKey,
 			});
+			const followUpKey = `${dispatchAttemptKey}:follow-up:${request.operationId}`;
+			const followUpGeneration = effectiveQaGeneration(runtime, snapshot.runId, followUpKey,
+				snapshot.activeGeneration ?? candidateRevision);
 			try {
 				quality.reserveBudget(snapshot.runId, {
 					operationId: request.operationId,
@@ -285,9 +289,7 @@ export async function runCheckpointQaCritic({
 					checkpointId,
 					candidateRevision,
 					status: 'reserved',
-				}, qaDispatchIntent(snapshot.runId, `${dispatchAttemptKey}:follow-up:${request.operationId}`,
-					effectiveQaGeneration(runtime, snapshot.runId, `${dispatchAttemptKey}:follow-up:${request.operationId}`,
-						snapshot.activeGeneration ?? candidateRevision), followUpLimits));
+				}, qaDispatchIntent(snapshot.runId, followUpKey, followUpGeneration, followUpLimits));
 			} catch (error: unknown) {
 				if (!(error instanceof Error) || !/budget exhausted/i.test(error.message)) throw error;
 				return Object.freeze({
@@ -340,7 +342,8 @@ export async function runCheckpointQaCritic({
 				});
 				followUpResult = await followUpAdapter.executeReview({
 					runId: snapshot.runId,
-					generation: snapshot.activeGeneration ?? candidateRevision,
+					generation: followUpGeneration,
+					generationIsFinal: true,
 					phase: 'qa',
 					scope: followUpAttemptKey,
 					authorVendors: resolveCodeAuthorVendors(snapshot, runtime.runtimeStore, {

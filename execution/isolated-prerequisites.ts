@@ -10,7 +10,8 @@ import { validatePrerequisiteOutputs } from './prerequisite-output-validation.ts
 import { inspectPrerequisiteTrace } from './prerequisite-syscall-audit.ts';
 import { prerequisiteSyscallFilter } from './prerequisite-syscall-filter.ts';
 
-export type IsolatedPreparationFailure = 'sandbox-unavailable' | 'audit-incomplete' | 'denied-write' |
+export type IsolatedPreparationFailure = 'sandbox-unavailable' | 'invalid-timeout' | 'invalid-step' | 'sandbox-tool-missing' |
+	'invalid-trace' | 'audit-incomplete' | 'denied-write' |
 	'prerequisite-failed' | 'timeout' | 'interrupted' | 'missing-output' | 'unsafe-output' | 'source-modified';
 
 export interface IsolatedPrerequisiteResult {
@@ -18,13 +19,15 @@ export interface IsolatedPrerequisiteResult {
 	readonly exitCode: number | null;
 	readonly signal: string | null;
 	readonly paths?: readonly string[];
+	/** Operator-facing cause; never persisted as evidence. */
+	readonly cause?: string;
 }
 
 const MAX_TRACE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
-function result(reason: IsolatedPreparationFailure | null, exitCode: number | null = null, signal: string | null = null): IsolatedPrerequisiteResult {
-	return { reason, exitCode, signal };
+function result(reason: IsolatedPreparationFailure | null, exitCode: number | null = null, signal: string | null = null, cause?: unknown): IsolatedPrerequisiteResult {
+	return cause === undefined ? { reason, exitCode, signal } : { reason, exitCode, signal, cause: cause instanceof Error ? cause.message.slice(0, 400) : String(cause).slice(0, 400) };
 }
 
 function joinPackage(packagePath: string, relative: string): string {
@@ -85,6 +88,8 @@ function parseInfo(text: string): boolean {
 	}
 }
 
+export const isAcceptedPrerequisiteTimeout = (timeoutMs: number): boolean => Number.isSafeInteger(timeoutMs) && timeoutMs > 0;
+
 /**
  * Runs one already-authorized prerequisite in a private view. No command output or trace is returned.
  * The caller is responsible for command-policy and frozen-selection checks before invoking this helper.
@@ -97,17 +102,20 @@ export function runIsolatedPrerequisite({
 	readonly secretPaths?: readonly string[];
 	readonly timeoutMs?: number;
 }): IsolatedPrerequisiteResult {
-	if (!VerificationPreparationSchema.safeParse({
-		builds: [], prerequisites: [{ ...step, dependsOn: [] }],
-	}).success || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 ||
+	if (!isAcceptedPrerequisiteTimeout(timeoutMs)) return result('invalid-timeout', null, null, `timeoutMs ${String(timeoutMs)} is not a positive safe integer`);
+	const schema = VerificationPreparationSchema.safeParse({ builds: [], prerequisites: [{ ...step, dependsOn: [] }] });
+	if (!schema.success) return result('invalid-step', null, null, schema.error.message);
+	if (
 		step.runtimePaths.some((entry) => entry === '/workspace' || entry.startsWith('/workspace/')) ||
 		step.outputPathPrefixes.some((entry) => joinPackage(step.packagePath, entry).split('/').some((part) => part === '.git' || part === '.agent-sdlc'))) {
-		return result('sandbox-unavailable');
+		return result('invalid-step', null, null, 'runtime or output path is not permitted');
 	}
 	let temp: string | null = null;
 	let filterFd: number | null = null;
 	try {
-		for (const executable of ['/usr/bin/bwrap', '/usr/bin/strace', '/usr/bin/cat', '/bin/sh']) fs.accessSync(executable, fs.constants.X_OK);
+		for (const executable of ['/usr/bin/bwrap', '/usr/bin/strace', '/usr/bin/cat', '/bin/sh']) {
+			try { fs.accessSync(executable, fs.constants.X_OK); } catch (error) { return result('sandbox-tool-missing', null, null, `${executable}: ${(error as Error).message}`); }
+		}
 		for (const runtime of step.runtimePaths) assertRuntime(runtime, worktreeDir);
 		const filter = prerequisiteSyscallFilter(process.platform, process.arch);
 		const root = fs.realpathSync(worktreeDir);
@@ -151,7 +159,7 @@ export function runIsolatedPrerequisite({
 			env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LC_ALL: 'C' },
 		});
 		if (run.error) return result((run.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? 'timeout' : 'audit-incomplete', run.status, run.signal);
-		if (!parseInfo(typeof run.output[5] === 'string' ? run.output[5] : '')) return result('sandbox-unavailable', run.status, run.signal);
+		if (!parseInfo(typeof run.output[5] === 'string' ? run.output[5] : '')) return result('invalid-trace', run.status, run.signal, 'sandbox info stream is not a valid namespace record');
 		const audit = inspectPrerequisiteTrace(typeof run.output[4] === 'string' ? run.output[4] : '');
 		if (audit) return result(audit, run.status, run.signal);
 		if (run.signal) return result('interrupted', run.status, run.signal);
@@ -159,8 +167,8 @@ export function runIsolatedPrerequisite({
 		let missing: string[];
 		try {
 			missing = validatePrerequisiteOutputs(staged, outputs, step.requiredOutputs.map((entry) => joinPackage(step.packagePath, entry)));
-		} catch {
-			return result('unsafe-output', run.status);
+		} catch (error) {
+			return result('unsafe-output', run.status, null, error);
 		}
 		if (missing.length) {
 			return { ...result('missing-output', run.status), paths: step.requiredOutputs.filter((entry) => missing.includes(joinPackage(step.packagePath, entry))) };
@@ -174,8 +182,8 @@ export function runIsolatedPrerequisite({
 			fs.cpSync(path.join(staged, output), target, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
 		}
 		return result(null, run.status);
-	} catch {
-		return result('sandbox-unavailable');
+	} catch (error) {
+		return result('sandbox-unavailable', null, null, error);
 	} finally {
 		if (filterFd !== null) fs.closeSync(filterFd);
 		if (temp) fs.rmSync(temp, { recursive: true, force: true });

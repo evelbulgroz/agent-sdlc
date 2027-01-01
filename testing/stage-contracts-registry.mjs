@@ -1,0 +1,17 @@
+export const SEAMS = [
+	{ name: 'preparation timeout to isolated runner',
+		producer: { module: '../execution/host-command-environment.ts', export: 'clampPreparationTimeout' },
+		consumer: { module: '../execution/isolated-prerequisites.ts', export: 'isAcceptedPrerequisiteTimeout' } },
+	{ name: 'slice receipts to final obligation coverage',
+		producer: { module: '../workflow/pinned-preflight-source.ts', export: 'candidateReceiptHashes' },
+		consumer: { module: '../workflow/final-obligation-evidence.ts', export: 'checkFinalObligationEvidence' } },
+	{ name: 'evidence request to evidence report',
+		producer: { module: '../policy/contracts.ts', export: 'EvidenceRequestSchema' },
+		consumer: { module: '../policy/contracts.ts', export: 'validateEvidenceReportForRequest' } },
+	{ name: 'envelope pins to pin verification',
+		producer: { module: '../host/command-evidence.ts', export: 'commandBindingHash' },
+		consumer: { module: '../host/command-evidence.ts', export: 'verifyPins' } },
+	{ name: 'QA reservation to critic adapter request',
+		producer: { module: '../review/qa-checkpoint.ts', export: 'runCheckpointQaCritic' },
+		consumer: { module: '../review/critic-review.ts', export: 'CriticReviewAdapter' } },
+];

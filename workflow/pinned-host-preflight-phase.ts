@@ -25,8 +25,9 @@ export class CommandReturnedLoss extends Error {
 	constructor() { super('Pinned host preflight returned before its outcome was stored'); this.name = 'CommandReturnedLoss'; }
 }
 
-export function denyHostPreflight(reason: string): never {
-	throw new SdlcError('OPERATION_NOT_PERMITTED', 'Pinned host preflight cannot proceed', { reason });
+export function denyHostPreflight(reason: string, cause?: string): never {
+	throw new SdlcError('OPERATION_NOT_PERMITTED', cause ? `Pinned host preflight cannot proceed: ${reason}: ${cause}` : 'Pinned host preflight cannot proceed',
+		cause ? { reason, cause } : { reason });
 }
 
 export function unusableHostPreflight(phase: HostPreflightPhase, stage: string, extra: Record<string, string> = {}): never {

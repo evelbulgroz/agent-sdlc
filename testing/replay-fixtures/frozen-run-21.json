@@ -1,0 +1,149 @@
+{
+	"schema": "run-fixture/1",
+	"runId": "2027-01-01-01-conditioning-use-case-contract-21",
+	"approvedSpecHash": "4e11e1b30e54416efe5e357a926ade1eb73090031dfbf07ad50efbd1645250fb",
+	"taskPlanHash": "c18ea79fedf9861b22ddc72b15a5f3b7d7057531fdea0bb48b05b878aa8ca84b",
+	"acceptanceCriteria": [
+		"AC-01: FetchAggregatedLogsUseCase carries the use-case contract on its class. Given the interface module and FetchAggregatedLogsUseCase. Then use-case.ts exports interface UseCase with execute(input: TIn) returning Promise<Result<TOut>>, and FetchAggregatedLogsUseCase declares implements UseCase<FetchAggregatedLogsQuery, RollupTimeSeries<Log, number, 'full'>> with execute length 1. Cases: AC-01.1: the interface declares one execute method; AC-01.2: FetchAggregatedLogsUseCase.",
+		"AC-02: Create and delete log use cases carry the contract. Given CreateConditioningLogUseCase and DeleteConditioningLogUseCase. Then CreateConditioningLogUseCase declares implements UseCase<CreateConditioningLogCommand, EntityId>, DeleteConditioningLogUseCase declares implements UseCase<DeleteConditioningLogCommand, void>, and both execute lengths are 1. Cases: AC-02.1: CreateConditioningLogUseCase; AC-02.2: DeleteConditioningLogUseCase.",
+		"AC-03: Update and undelete log use cases carry the contract. Given UpdateConditioningLogUseCase and UndeleteConditioningLogUseCase. Then UpdateConditioningLogUseCase declares implements UseCase<UpdateConditioningLogCommand, void>, UndeleteConditioningLogUseCase declares implements UseCase<UndeleteConditioningLogCommand, void>, and both execute lengths are 1. Cases: AC-03.1: UpdateConditioningLogUseCase; AC-03.2: UndeleteConditioningLogUseCase.",
+		"AC-04: Single-log and list fetch use cases carry the contract. Given FetchConditioningLogUseCase and FetchConditioningLogsUseCase. Then FetchConditioningLogUseCase declares implements UseCase<FetchConditioningLogQuery, ConditioningLog<any, ConditioningLogDTO> | undefined>, FetchConditioningLogsUseCase declares implements UseCase<FetchConditioningLogsQuery, ConditioningLog<any, ConditioningLogDTO>[]>, and both execute lengths are 1. Cases: AC-04.1: FetchConditioningLogUseCase; AC-04.2: FetchConditioningLogsUseCase.",
+		"AC-05: Activity-count and conditioning-data use cases carry the contract. Given FetchActivityCountsUseCase and FetchConditioningDataUseCase. Then FetchActivityCountsUseCase declares implements UseCase<FetchActivityCountsQuery, Record<string, number>>, FetchConditioningDataUseCase declares implements UseCase<FetchConditioningDataQuery, ConditioningData>, and both execute lengths are 1. Cases: AC-05.1: FetchActivityCountsUseCase; AC-05.2: FetchConditioningDataUseCase."
+	],
+	"obligations": [
+		{
+			"obligationId": "interface-execute",
+			"criterionId": "AC-01",
+			"caseId": "AC-01.1"
+		},
+		{
+			"obligationId": "aggregated-logs-contract",
+			"criterionId": "AC-01",
+			"caseId": "AC-01.2"
+		},
+		{
+			"obligationId": "create-log-contract",
+			"criterionId": "AC-02",
+			"caseId": "AC-02.1"
+		},
+		{
+			"obligationId": "delete-log-contract",
+			"criterionId": "AC-02",
+			"caseId": "AC-02.2"
+		},
+		{
+			"obligationId": "update-log-contract",
+			"criterionId": "AC-03",
+			"caseId": "AC-03.1"
+		},
+		{
+			"obligationId": "undelete-log-contract",
+			"criterionId": "AC-03",
+			"caseId": "AC-03.2"
+		},
+		{
+			"obligationId": "fetch-log-contract",
+			"criterionId": "AC-04",
+			"caseId": "AC-04.1"
+		},
+		{
+			"obligationId": "fetch-logs-contract",
+			"criterionId": "AC-04",
+			"caseId": "AC-04.2"
+		},
+		{
+			"obligationId": "activity-counts-contract",
+			"criterionId": "AC-05",
+			"caseId": "AC-05.1"
+		},
+		{
+			"obligationId": "conditioning-data-contract",
+			"criterionId": "AC-05",
+			"caseId": "AC-05.2"
+		}
+	],
+	"closures": [
+		{
+			"checkpointId": "pinned-slice-09816737231fe2dc249658df7ae2d90d5417d6f9",
+			"checkpointKind": "slice",
+			"status": "accepted",
+			"receiptHashes": [
+				"da237b0f109a2eadc12444835db72642353160d8592e8c725dcb90dffb13192c"
+			]
+		},
+		{
+			"checkpointId": "pinned-slice-7a2c167c8f2a0b6fd327e6afa7a948271978eab5",
+			"checkpointKind": "slice",
+			"status": "accepted",
+			"receiptHashes": [
+				"832db5ada105b7c4697cfe0f81ceea7eb8319d49d4b9d26f6d0f74c01c2940cc"
+			]
+		},
+		{
+			"checkpointId": "pinned-slice-8a8fb23d92da99e858d56ddb7f7ade5318471b1b",
+			"checkpointKind": "slice",
+			"status": "accepted",
+			"receiptHashes": [
+				"e12184c5fc46f4907897d34987a47a44a83ba74cec833bf04fb4ccf8dc2c0675"
+			]
+		},
+		{
+			"checkpointId": "pinned-slice-9a2f8ed3ed1c14b6fd3c1056ed4147ce77db040c",
+			"checkpointKind": "slice",
+			"status": "accepted",
+			"receiptHashes": [
+				"1197ff51a640a5a73402f35af3ce21e5f79d2c199562b9aff0e7ee48829956d5"
+			]
+		},
+		{
+			"checkpointId": "pinned-slice-b9e6a7757c70b4713b52362aad3c7d840ed30bdf",
+			"checkpointKind": "slice",
+			"status": "accepted",
+			"receiptHashes": [
+				"2cdbeee4ebd6ab78ea9aa0b30eaee05959b7f831db0d323e7704bb1f07404410"
+			]
+		}
+	],
+	"receipts": [
+		{
+			"receiptHash": "da237b0f109a2eadc12444835db72642353160d8592e8c725dcb90dffb13192c",
+			"status": "passed",
+			"dischargedObligationIds": [
+				"create-log-contract",
+				"delete-log-contract"
+			]
+		},
+		{
+			"receiptHash": "832db5ada105b7c4697cfe0f81ceea7eb8319d49d4b9d26f6d0f74c01c2940cc",
+			"status": "passed",
+			"dischargedObligationIds": [
+				"activity-counts-contract",
+				"conditioning-data-contract"
+			]
+		},
+		{
+			"receiptHash": "e12184c5fc46f4907897d34987a47a44a83ba74cec833bf04fb4ccf8dc2c0675",
+			"status": "passed",
+			"dischargedObligationIds": [
+				"interface-execute",
+				"aggregated-logs-contract"
+			]
+		},
+		{
+			"receiptHash": "1197ff51a640a5a73402f35af3ce21e5f79d2c199562b9aff0e7ee48829956d5",
+			"status": "passed",
+			"dischargedObligationIds": [
+				"fetch-log-contract",
+				"fetch-logs-contract"
+			]
+		},
+		{
+			"receiptHash": "2cdbeee4ebd6ab78ea9aa0b30eaee05959b7f831db0d323e7704bb1f07404410",
+			"status": "passed",
+			"dischargedObligationIds": [
+				"update-log-contract",
+				"undelete-log-contract"
+			]
+		}
+	]
+}

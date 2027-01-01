@@ -181,7 +181,10 @@ export async function executePinnedHostPreflight(runtime: WorkflowRuntimeLike, s
 	const plan = hostPlanOf(pinnedPreflightPlan(runtime, snapshot, proved.context));
 	if (sha256(plan) !== proved.link.preflightPlanHash) denyHostPreflight('PINNED_PREFLIGHT_PLAN_CHANGED');
 	const evidence = evaluatePinnedPreflightCoverage(runtime, snapshot, proved.context, plan.paths, plan.allowedPathPrefixes);
-	if (!evidence.pass) denyHostPreflight('PINNED_PREFLIGHT_COVERAGE_NOT_PROVEN');
+	if (!evidence.pass) {
+		denyHostPreflight('PINNED_PREFLIGHT_COVERAGE_NOT_PROVEN',
+			JSON.stringify({ coveragePass: evidence.coverage.pass === true, failures: evidence.failures }).slice(0, 800));
+	}
 	const [baseEvent] = events.filter(event => event.eventType === 'VERIFICATION_PASSED' && event.payload.kind === 'pinned-host-preflight-base');
 	const hashes = frozenHostPreflightHashes(selected.profile, selected.hostPreflight);
 	if (!hostPreflightEventIntact(baseEvent) || baseEvent.payload.verifyHash !== hashes.verifyHash || baseEvent.payload.hydrationHash !== hashes.hydrationHash ||

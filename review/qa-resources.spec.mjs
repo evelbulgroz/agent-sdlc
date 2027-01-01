@@ -160,6 +160,30 @@ test('QA reserves the operation id the adapter requests after an earlier QA revi
 	assert.equal(f.store.quality.getQaDispatchIntent(f.runId, reservationId).governorOperationId, f.calls[0].operationId);
 });
 
+/** @ac AC-02 (stage contracts) */
+for (const earlier of [1, 3]) {
+	test(`QA reserved id equals the requested id after ${earlier} earlier QA review(s)`, async t => {
+		const f = fixture(t);
+		const listed = f.store.listCriticReviews.bind(f.store);
+		const extra = Array.from({ length: earlier }, (_, index) => ({ phase: 'qa', generation: index, attemptKey: `slice-${index}` }));
+		f.store.listCriticReviews = runId => [...listed(runId), ...extra];
+		assert.equal((await f.run()).status, 'PASS');
+		const reservationId = f.budget().reservations[0].operationId;
+		assert.match(f.calls[0].operationId, new RegExp(`:g${earlier}$`));
+		assert.equal(f.store.quality.getQaDispatchIntent(f.runId, reservationId).governorOperationId, f.calls[0].operationId);
+	});
+}
+
+test('QA reserved id equals the requested id when a QA review is stored after the reservation', async t => {
+	const f = fixture(t);
+	const listed = f.store.listCriticReviews.bind(f.store);
+	const late = [{ phase: 'qa', generation: 0, attemptKey: 'late' }];
+	f.store.listCriticReviews = runId => [...listed(runId), ...(new Error().stack.includes('executeReview') ? late : [])];
+	assert.equal((await f.run()).status, 'PASS');
+	const reservationId = f.budget().reservations[0].operationId;
+	assert.equal(f.store.quality.getQaDispatchIntent(f.runId, reservationId).governorOperationId, f.calls[0].operationId);
+});
+
 test('interrupted accounted QA uses a fresh charged slot and replays its successful retry for free', async t => {
 	const options = { error: new Error('offline timeout') };
 	const f = fixture(t, options);

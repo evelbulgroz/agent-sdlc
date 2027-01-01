@@ -281,7 +281,7 @@ export async function executePinnedSliceQa(runtime: WorkflowRuntimeLike, snapsho
 			if (!(error instanceof SdlcError)) throw error;
 			const reason = error.metadata?.reason;
 			store.recordDiagnostic({ runId, taskId: handoff.sliceId, kind: 'pinned-slice-qa-critic-unavailable', causalId: outcomeKey,
-				payload: { code: error.code, message: error.message.slice(0, 400), ...(typeof reason === 'string' ? { reason } : {}),
+				payload: { code: error.code, cause: error.message.slice(0, 400), operationId: store.quality.getQaDispatchIntent(runId, reservationId)?.governorOperationId ?? reservationId, ...(typeof reason === 'string' ? { reason } : {}),
 					...(typeof error.metadata?.dispatchFailure === 'string' ? { dispatchFailure: error.metadata.dispatchFailure } : {}) } });
 		}
 	}

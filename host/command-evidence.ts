@@ -74,15 +74,27 @@ export function recordPins(root: string, cwd: string, pins: readonly PinSpec[]):
 	});
 }
 
+/** The message stays the bare code (consumers match it exactly); the operator-visible cause rides on `detail`. */
+export class PinnedFileModifiedError extends Error {
+	readonly detail: string;
+	constructor(detail: string, cause?: unknown) {
+		super(PINNED_FILE_MODIFIED, cause === undefined ? undefined : { cause });
+		this.detail = detail;
+	}
+}
+
 export function verifyPins(root: string, pins: readonly CommandPinRecord[]): void {
 	for (const pin of pins) {
+		const where = pin.kind === 'file' ? pin.path : `${pin.file}#${pin.name}`;
 		let actual: string;
 		try {
 			actual = pin.kind === 'file'
 				? hashEvidenceBytes(readEvidenceFile(root, pin.path, Number.MAX_SAFE_INTEGER))
 				: scriptHash(root, pin.file, pin.name);
-		} catch { throw new Error(PINNED_FILE_MODIFIED); }
-		if (actual !== pin.sha256) throw new Error(PINNED_FILE_MODIFIED);
+		} catch (error) {
+			throw new PinnedFileModifiedError(`${where}: unreadable (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'})`, error);
+		}
+		if (actual !== pin.sha256) throw new PinnedFileModifiedError(`${where}: expected pin ${pin.sha256}, actual ${actual}`);
 	}
 }
 

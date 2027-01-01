@@ -232,10 +232,16 @@ function validateStrictOwnership(
 }
 
 export function validateEvidenceReportForRequest(reportInput: unknown, requestInput: unknown, invocation: Pick<InvocationRecord, 'exitCode' | 'operationId' | 'requestHash' | 'adapterBindingHash'>): Readonly<EvidenceReport> {
-	const report = EvidenceReportSchema.parse(reportInput);
 	const request = EvidenceRequestSchema.parse(requestInput);
+	const report = (() => {
+		try { return EvidenceReportSchema.parse(reportInput); } catch (cause) {
+			throw new Error(`evidence report invalid for operation '${request.operationId}'`, { cause });
+		}
+	})();
 	const requestHash = sha256(request);
-	if (report.operationId !== request.operationId || invocation.operationId !== request.operationId) throw new Error('operationId mismatch');
+	if (report.operationId !== request.operationId || invocation.operationId !== request.operationId) {
+		throw new Error(`operationId mismatch: request '${request.operationId}', report '${report.operationId}', invocation '${invocation.operationId}'`);
+	}
 	if (report.requestHash !== requestHash || invocation.requestHash !== requestHash) throw new Error('requestHash mismatch');
 	if (report.adapterBindingHash !== request.adapterBindingHash || invocation.adapterBindingHash !== request.adapterBindingHash) throw new Error('adapter binding mismatch');
 	if (report.profileId !== request.profileId) throw new Error('profileId mismatch');

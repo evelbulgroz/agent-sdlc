@@ -47,6 +47,7 @@ const VALUE_FLAGS = new Set([
 	'--profile-id',
 	'--result',
 	'--owner',
+	'--run-dir',
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -190,6 +191,7 @@ const COMMAND_FLAGS = new Map<string, Set<string>>([
 	['learnings validate', new Set(['--root', '--store', '--json'])],
 	['learnings graduations', new Set(['--root', '--store', '--advisory', '--warn-only', '--json'])],
 	['learnings stats', new Set(['--root', '--store', '--json'])],
+	['run export-fixture', new Set(['--run', '--run-dir', '--dest', '--overwrite', '--json'])],
 	['run init', new Set(['--root', '--slug', '--owner', '--orchestrated', '--json'])],
 	['telemetry record', new Set(['--root', '--run', '--result', '--stdin', '--json'])],
 	['telemetry export', new Set(['--root', '--slug', '--dest', '--json'])],
@@ -335,6 +337,7 @@ export function usage(): string {
 		'  shell watch  Operator shell: replay mechanical continuation cards until a human gate is reached',
 		'               --run <run-id> [--json]',
 		'  shell discard --run <run-id> --confirm [--json]',
+		'  run export-fixture Write a sanitized replay fixture --run <run-id> [--run-dir <dir>] [--dest <file>] [--overwrite]',
 		'  run init Create a manual run folder --slug <kebab-slug> [--owner <id>] [--orchestrated]',
 		'  telemetry record Record a preflight run for a run folder [--run <slug>] [--stdin|--result <file>]',
 		'  telemetry export Export a run\'s telemetry [--slug <slug>] [--dest <file>]',

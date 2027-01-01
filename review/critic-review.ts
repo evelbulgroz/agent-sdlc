@@ -35,6 +35,7 @@ export interface CriticGovernorLike {
 export interface CriticRuntimeStoreLike {
 	listCriticReviews(runId: string): readonly { phase: string; generation?: number }[];
 	saveCriticReview(record: Readonly<CriticReviewRecord>): unknown;
+	recordDiagnostic?(input: { runId: string; taskId: string; kind: string; causalId: string; payload: Record<string, unknown> }): unknown;
 }
 
 export interface SemanticRepairOutcome {
@@ -56,6 +57,8 @@ export interface ExecuteCriticReviewInput {
 	groundingRootDir?: string | null;
 	requireUntruncatedInput?: boolean;
 	requireAffirmativeVerdict?: boolean;
+	/** The caller already reserved this generation's operation id; do not advance it. */
+	generationIsFinal?: boolean;
 	beforeDispatch?: (operationId: string, profile: string) => void;
 }
 
@@ -196,8 +199,8 @@ export class CriticReviewAdapter {
 			try {
 				const ops = this.governor.getRunOperations(runId);
 				if (ops && typeof ops === 'object') return ops;
-			} catch {
-				// fallback to filesystem
+			} catch (error) {
+				this.recordCauseDiagnostic(runId, 'CRITIC_GOVERNOR_OPERATIONS_READ_FAILED', error);
 			}
 		}
 		const ledgerPath = path.join(this.rootDir, 'tools/.model-usage/runs', `${runId}.json`);
@@ -208,9 +211,17 @@ export class CriticReviewAdapter {
 				return raw.operations as Record<string, unknown>;
 			}
 			return {};
-		} catch {
+		} catch (error) {
+			this.recordCauseDiagnostic(runId, 'CRITIC_LEDGER_READ_FAILED', error);
 			return {};
 		}
+	}
+
+	private recordCauseDiagnostic(runId: string, code: string, error: unknown, extra: Record<string, unknown> = {}): void {
+		const cause = error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400);
+		const kind = code.toLowerCase().replaceAll('_', '-');
+		// A failing diagnostics store cannot be reported any further; the primary failure is already being handled.
+		try { this.runtimeStore?.recordDiagnostic?.({ runId, taskId: 'critic-generation', kind, causalId: `${runId}:${code}`, payload: { code, cause, runId, ...extra } }); } catch { /* unreportable */ }
 	}
 
 	resolveEffectiveGeneration(opts: {
@@ -228,8 +239,9 @@ export class CriticReviewAdapter {
 						maxGen = Math.max(maxGen, review.generation + 1);
 					}
 				}
-			} catch {
-				// runtimeStore check is best-effort
+			} catch (error) {
+				// Best-effort read, but a divergent generation must leave a cause behind.
+				this.recordCauseDiagnostic(runId, 'CRITIC_GENERATION_STORE_READ_FAILED', error, { phase });
 			}
 		}
 		const operations = this.getRunOperations(runId);
@@ -259,6 +271,7 @@ export class CriticReviewAdapter {
 			runId,
 			taskId,
 			generation = 0,
+			generationIsFinal = false,
 			phase = 'code',
 			scope = '',
 			authorVendor,
@@ -284,7 +297,7 @@ export class CriticReviewAdapter {
 		}
 
 		const scopeDigest = computeScopeDigest(scope);
-		const effectiveGeneration = this.resolveEffectiveGeneration({ runId, phase, scopeDigest, generation });
+		const effectiveGeneration = generationIsFinal ? generation : this.resolveEffectiveGeneration({ runId, phase, scopeDigest, generation });
 		const operationId = buildCriticOperationId({ runId, phase, scopeDigest, generation: effectiveGeneration });
 		const resolvedArtifactHash =
 			typeof artifactHash === 'string' && /^[a-f0-9]{64}$/.test(artifactHash)

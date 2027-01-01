@@ -79,13 +79,14 @@ export function redactSecrets<T>(value: T, secrets: readonly string[]): T {
 	return visit(value) as T;
 }
 
-/** Without a callback the current timeout is unchanged. No time left starts nothing. */
+/** Emits null or a safe integer; without a callback the current timeout is only floored. No time left starts nothing. */
 export function clampPreparationTimeout(current: number, remainingMs?: () => number): number | null {
-	if (!remainingMs) return current;
-	const left = remainingMs();
-	const whole = Math.floor(left);
+	const own = Math.floor(current);
+	if (!Number.isSafeInteger(own) || own <= 0) return null;
+	if (!remainingMs) return own;
+	const whole = Math.floor(remainingMs());
 	if (!Number.isFinite(whole) || whole <= 0) return null;
-	return Math.min(current, whole);
+	return Math.min(own, whole);
 }
 
 export function runHostCommandSync(argv: readonly string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number }): string {

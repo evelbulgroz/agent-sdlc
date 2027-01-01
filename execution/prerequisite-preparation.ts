@@ -66,7 +66,7 @@ export function runPreparationWithPrerequisites(
 		input.recordEvidence?.(evidence);
 		return { ok: false, reason: failure.reason, output: 'Unable to snapshot the candidate worktree', evidence, steps };
 	}
-	const finish = (failure: PreparationEvidence['failure']): RunPreparationResult => {
+	const finish = (failure: PreparationEvidence['failure'], cause?: string): RunPreparationResult => {
 		const evidence: PreparationEvidence = {
 			schemaVersion: '1.0.0', runId: input.runId, taskId: input.taskId, worktreeDir: input.worktreeDir,
 			preparationPolicyHash: input.authorizedPolicyHash ?? '', selectionHash: plan.selectionHash ?? '',
@@ -76,14 +76,13 @@ export function runPreparationWithPrerequisites(
 		input.recordEvidence?.(evidence);
 		return {
 			ok: !failure, reason: failure?.reason ?? null,
-			output: failure ? `Isolated prerequisite '${failure.stepId}' failed: ${failure.reason}` : '',
+			output: failure ? `Isolated prerequisite '${failure.stepId}' failed: ${failure.reason}${cause ? ` (${cause})` : ''}` : '',
 			evidence, steps,
 		};
 	};
 	for (const step of prerequisites) {
 		const startedAt = new Date(clock()).toISOString();
-		const budget = input.remainingMs
-			? clampPreparationTimeout(input.timeoutMs ?? 15 * 60 * 1000, input.remainingMs) : input.timeoutMs;
+		const budget = clampPreparationTimeout(input.timeoutMs ?? 15 * 60 * 1000, input.remainingMs);
 		if (budget === null) {
 			records.push({
 				id: step.id, argv: [...step.argv], exitCode: null, signal: null,
@@ -99,7 +98,7 @@ export function runPreparationWithPrerequisites(
 			id: step.id, argv: [...step.argv], exitCode: ran.exitCode, signal: ran.signal,
 			startedAt, completedAt: new Date(clock()).toISOString(), outputsVerified: !ran.reason,
 		});
-		if (ran.reason) return finish({ stepId: step.id, reason: ran.reason, ...(ran.paths ? { paths: ran.paths } : {}) });
+		if (ran.reason) return finish({ stepId: step.id, reason: ran.reason, ...(ran.paths ? { paths: ran.paths } : {}) }, ran.cause);
 	}
 	revalidate(input);
 	return finish(null);

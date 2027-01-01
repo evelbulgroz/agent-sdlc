@@ -30,6 +30,8 @@ const EXEMPT = [
 	/^testing\/host-neutrality\.spec\.mjs$/,
 	/^docs\/specs\//,
 	/^pnpm-lock\.yaml$/,
+	// Frozen real-run fixtures are captured host data by design.
+	/^testing\/replay-fixtures\//,
 	/^reflections\.md$/,
 	// The migration table intentionally names the old implicit behaviour.
 	/^host\/README\.md$/,
