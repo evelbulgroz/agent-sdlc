@@ -80,10 +80,12 @@ export async function executeCheckpointObligations({
 		}, runtime.evidenceSpawn ?? spawn, createEvidenceRecordStore(runtime.runtimeStore, request), {
 			now: runtime.now,
 			...(isolatedCommand ? { runCommand: isolatedCommand.run } : {}),
-			onDiagnostics: isolatedCommand ? undefined : (diagnostics) => {
+			onDiagnostics: (diagnostics) => {
 				// Not the ledger diagnostics table: it stamps every record as a FALSE_ECONOMY_DETECTED event.
-				fs.appendFileSync(path.join(artifactDirectory, 'engine-diagnostics.jsonl'),
-					`${JSON.stringify({ operationId, checkpointId: binding.checkpointId, diagnostics })}\n`);
+				// An isolated run keeps the file beside the operation directory so artifact verification never sees it.
+				const file = isolatedCommand ? path.join(artifactRoot, `${operationId}.engine-diagnostics.jsonl`)
+					: path.join(artifactDirectory, 'engine-diagnostics.jsonl');
+				fs.appendFileSync(file, `${JSON.stringify({ operationId, checkpointId: binding.checkpointId, diagnostics })}\n`, { mode: 0o600 });
 			},
 		});
 		const hash = sha256(result.receipt);

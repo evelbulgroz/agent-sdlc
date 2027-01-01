@@ -83,8 +83,9 @@ export function redactSecrets<T>(value: T, secrets: readonly string[]): T {
 export function clampPreparationTimeout(current: number, remainingMs?: () => number): number | null {
 	if (!remainingMs) return current;
 	const left = remainingMs();
-	if (!Number.isFinite(left) || left <= 0) return null;
-	return Math.min(current, left);
+	const whole = Math.floor(left);
+	if (!Number.isFinite(whole) || whole <= 0) return null;
+	return Math.min(current, whole);
 }
 
 export function runHostCommandSync(argv: readonly string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number }): string {

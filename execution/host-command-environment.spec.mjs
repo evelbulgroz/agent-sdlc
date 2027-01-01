@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-	buildHostCommandEnv, createLauncherHostCommand, redactSecrets, runProcessGroup,
+	buildHostCommandEnv, clampPreparationTimeout, createLauncherHostCommand, redactSecrets, runProcessGroup,
 } from './host-command-environment.ts';
 
 const constructed = { PATH: '/usr/bin:/bin', CI: 'true', LANG: 'C.UTF-8' };
@@ -78,4 +78,10 @@ test('cancellation from the launcher signal reaches the host runner', async () =
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test('a fractional remaining budget clamps to a whole-millisecond timeout', () => {
+	assert.equal(clampPreparationTimeout(900000, () => 846973.585), 846973);
+	assert.equal(clampPreparationTimeout(500, () => 846973.585), 500);
+	assert.equal(clampPreparationTimeout(500, () => 0.5), null);
 });
