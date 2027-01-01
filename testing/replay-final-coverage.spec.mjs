@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runExportFixture } from '../cli/commands/run-export-fixture.ts';
 import { exportRunFixture, fixtureStdoutHash, buildRunFixture, scrubText, serializeRunFixture } from '../cli/run-fixture-export.ts';
-import { loadFixture, replayCandidateReceiptHashes, replayFinalCoverage } from './replay-run-fixture.mjs';
+import { loadFixture, replayCandidateReceiptHashes, replayFinalCoverage, replayFinalReviewPacking } from './replay-run-fixture.mjs';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'replay-fixtures');
 const FIXTURE = path.join(dir, 'frozen-run-21.json');
@@ -48,6 +48,13 @@ test('@ac AC-03 @case AC-03.1 the last closure alone leaves obligations undischa
 	const lastOnly = replayFinalCoverage(fixture, { receiptHashes: last.receiptHashes });
 	assert.ok(lastOnly.some((failure) => failure.code === 'OBLIGATION_NOT_DISCHARGED'));
 	assert.deepEqual(replayFinalCoverage(fixture, { receiptHashes: hashes }), []); // AC-03.2 (receipt aggregation half)
+});
+
+test('@ac AC-03 @case AC-03.3 the kept criteria and obligation index pack into the final review prompt', () => {
+	const fixture = loadFixture(FIXTURE);
+	const packing = replayFinalReviewPacking(fixture, path.resolve(dir, '..', '..'));
+	assert.equal(packing.fits, true);
+	assert.ok(packing.byteCount > 0 && packing.byteCount <= packing.maxBytes);
 });
 
 test('@ac AC-04 @case AC-04.1 the committed stdout hash matches the frozen fixture', () => {

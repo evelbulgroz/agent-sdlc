@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { candidateReceiptHashes } from '../workflow/pinned-preflight-source.ts';
+import { measureSpecPrompt } from '../review/critic-prompt.ts';
 import { checkFinalObligationEvidence } from '../workflow/final-obligation-evidence.ts';
 
 const REQUIRED = ['runId', 'approvedSpecHash', 'taskPlanHash', 'acceptanceCriteria', 'obligations', 'closures', 'receipts'];
@@ -29,4 +30,10 @@ export function replayCandidateReceiptHashes(fixture) {
 	const last = closures.at(-1);
 	const runtime = { runtimeStore: { quality: { listClosures: () => closures } } };
 	return { hashes: candidateReceiptHashes(runtime, fixture.runId, { closure: last }), last };
+}
+
+/** Packs the kept acceptance criteria and obligation index as the production spec-prompt packer does. */
+export function replayFinalReviewPacking(fixture, rootDir) {
+	const draft = { goal: 'replayed run', acceptanceCriteria: fixture.acceptanceCriteria };
+	return measureSpecPrompt(draft, rootDir, fixture.taskPlanHash);
 }
