@@ -254,7 +254,11 @@ export async function executeEvidence(
 		}
 		// The unclassified cause is operator-visible only through the diagnostics callback, never in durable evidence.
 		if (callbacks.onDiagnostics && error instanceof Error) {
-			try { callbacks.onDiagnostics(`evidence-port: ${sanitizeEvidenceDiagnostic(error.message, maxDiagnosticBytes)}`); }
+			try {
+				const reason = (error as { metadata?: { reason?: unknown } }).metadata?.reason;
+				const suffix = typeof reason === 'string' && /^[A-Z_]{1,64}$/.test(reason) ? ` (${reason})` : '';
+				callbacks.onDiagnostics(`evidence-port: ${sanitizeEvidenceDiagnostic(error.message, maxDiagnosticBytes)}${suffix}`);
+			}
 			catch { /* Diagnostics never affect durable completion. */ }
 		}
 	}
