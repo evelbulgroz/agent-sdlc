@@ -30,7 +30,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 	const hasSliceObligation = input.plan.evidenceObligations.some(entry => entry.owner.kind === 'slice');
 	bindCliTaskFixtureApproval(input, hasSliceObligation ? '; AC-01.2: Verify slice visibility' : '');
 	const { store, frozen, db, artifactsDir } = workspaceFixture(t, input, previous, {
-		useRuntimeHashes: true, useRuntimePaths: shell,
+		useRuntimeHashes: true, useRuntimePaths: shell || Boolean(probe?.drive),
 	});
 	const { rootDir } = input;
 	host?.prepare?.(rootDir);
@@ -142,6 +142,7 @@ export async function exercisePinnedCodexGraph(t, input, previous, file, {
 		registry: new RoleRegistry({ rootDir }),
 	});
 	const started = runtime(store);
+	if (probe?.drive) return probe.drive({ runtimeOptions, runId, frozen, store, db, started, counts: () => ({ launched, registrations }) });
 	if (probe) return probe.after({ outcome: await started.startExternalTransition(frozen).catch(error => error), store, frozen, runtime, db, counts: () => ({ launched, verified }) });
 	const rollback = acceptance === 'rollback';
 	const failedAcceptance = acceptance && !['passed', 'none', 'rollback', 'slice-failed'].includes(acceptance);

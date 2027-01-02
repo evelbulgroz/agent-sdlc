@@ -18,6 +18,7 @@ export function bindCliTaskFixtureApproval(input, extraCase = '') {
 	const pin = input.approval;
 	input.draft = { ...emptyDraft('Visible values'), verificationPlan, acceptanceCriteria: [
 		`AC-01: Value is visible. Given a value. Then it is visible. Cases: AC-01.1: Read value${extraCase}.`,
+		...(input.extraCriteria ?? []),
 	] };
 	const approvedSpecHash = approvedInputHash(input.draft, pin.taskManifestHash);
 	input.approval = { ...pin, ...createDefaultAuthorizationEnvelope({ ...pin, approvedSpecHash, rootDir: input.rootDir, now: input.now }),

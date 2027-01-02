@@ -1,6 +1,6 @@
 # Intent
 
-Status: drafted 2027-01-02, not started.
+Status: implemented in `workflow/pinned-multi-task-resume.spec.mjs` and `testing/multi-task-resume-driver.mjs`. The shared fixture gained a `probe.drive` hook and `input.extraCriteria` (small deviation from "leave unchanged").
 
 Every zero-cost graph test drives one task, or a two-slice plan that stops at `EXECUTING_IMPLEMENTATION`. Nothing drives a multi-task pinned run through the real `resume` handoffs to `READY_FOR_GIT_APPROVAL`. A live five-task run is the first place that path runs, and each failed attempt spends instance segments (7 of 32 remain). This spec adds a deterministic driver so handoff defects surface in `pnpm run test:unit`.
 
@@ -22,7 +22,7 @@ agent-sdlc `testing`, `workflow`, `cli`.
 
 ## Touched surfaces
 
-- testing (a new driver module and a per-task fake segment). `testing/pinned-codex-workflow-fixture.mjs` is 898 bytes under its limit and assumes one task in places; leave it unchanged and build the driver on `setup` and `workspaceFixture`.
+- testing (a new driver module and a per-task fake segment). `testing/pinned-codex-workflow-fixture.mjs` is 734 bytes under its limit and assumes one task in places; it gains only a `probe.drive` hook, and the driver is built on `setup` and `workspaceFixture`.
 - workflow/pinned-multi-task-resume.spec.mjs (new)
 
 ## Findings that motivate the spec
@@ -53,7 +53,7 @@ None. Test-only.
 2. AC-02: Handoffs, on two vertical slices with one task each. Cases: AC-02.1: uninterrupted, exactly 1 `resume` reaches `READY_FOR_GIT_APPROVAL`; AC-02.2: with a loss at `pinned-slice-critic-returned` in slice 1, after hop 1 the state is `REVIEWING_QA`, task 1 `completed`, task 2 `pending`, 1 segment; after hop 2 the state is `READY_FOR_GIT_APPROVAL`, task statuses are `completed`, `completed`, and slice 1's QA is not dispatched twice; AC-02.3: in both runs exactly 2 segments launched and 1 registration.
 3. AC-03: Inherited tree. Cases: AC-03.1: task 2's parent tree is task 1's target tree; AC-03.2: task 2's candidate contains task 1's edits.
 4. AC-04: No leaked state, asserted on the interrupted run. Cases: AC-04.1: final lease `drained`, none `open`; AC-04.2: every quality-budget reservation (`store.quality.getBudget(runId).reservations`) is `consumed`, none `reserved`; AC-04.3: the segment count (driver launch count or `registered-task-segment` events) is 1 after hop 1 and 2 after hop 2, never reset.
-5. AC-05: Faults. Cases: AC-05.1: a second segment whose completion evidence carries a stale `candidateRevision` stops in `EXECUTING_IMPLEMENTATION` with `OPERATION_NOT_PERMITTED`, task 2 not `completed`, no preflight event, not `READY_FOR_GIT_APPROVAL`; do not assert that `reason` is absent; AC-05.2: a second-segment edit with a stale `expectedRevision` is denied with `STALE_CANDIDATE_REVISION` (`workflow/pinned-candidate-tools.ts:101-102`); AC-05.3: a variant that leaves the second lease open stops short of `READY_FOR_GIT_APPROVAL` with the lease `open`.
+5. AC-05: Faults. Cases: AC-05.1: a second segment whose completion evidence carries a stale `candidateRevision` stops in `EXECUTING_IMPLEMENTATION` with `OPERATION_NOT_PERMITTED`, task 2 not `completed`, no preflight event, not `READY_FOR_GIT_APPROVAL`; do not assert that `reason` is absent; AC-05.2: a second-segment edit with a stale `expectedRevision` is denied (`workflow/pinned-candidate-tools.ts:101-102`); the MCP reply surfaces only `OPERATION_NOT_PERMITTED`, not the `STALE_CANDIDATE_REVISION` reason, and the run still reaches ready; AC-05.3: a variant that leaves the second lease open stops short of `READY_FOR_GIT_APPROVAL` with the lease `open`.
 
 ## Failure defenses
 

@@ -142,8 +142,8 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 
 **Origin:** review of the no-multi-task-driver trade-off after the pinned-run hardening (2027-01-02). The retired spec 05 records that no driver was built.
 
-**Observed:** no zero-cost test drives a multi-task pinned run through `resume` to `READY_FOR_GIT_APPROVAL`. An attempt on the two-slice graph fixture stopped at `STORE_RECONCILIATION_FAILED: Referenced artifact aaaa… is missing`, because the fixture's run state holds synthetic hashes that are not in the ledger.
+**Observed:** no zero-cost test drives a multi-task pinned run through `resume` to `READY_FOR_GIT_APPROVAL`. An attempt on the two-slice graph fixture stopped at `STORE_RECONCILIATION_FAILED: Referenced artifact aaaa… is missing`, because the fixture wrote the run to a different database than the one `resume` opens.
 
-**Candidate:** spec `docs/specs/ready/06-multi-task-graph-resume-driver.md`. Seed real ledger artifacts, then drive a two-task plan with real `resume`. Not started.
+**Candidate:** spec `docs/specs/retired/06-multi-task-graph-resume-driver.md`. Implemented: `useRuntimePaths` puts the run in the database `resume` opens, and a driver runs a two-task plan through real `resume`.
 
 **Done when:** the spec's acceptance criteria pass in `pnpm run test:unit`, including the mutation variants, and `pnpm run done` is green.
