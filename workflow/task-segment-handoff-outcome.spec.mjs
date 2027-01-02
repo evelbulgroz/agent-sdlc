@@ -71,14 +71,17 @@ test('@ac AC-03 @case AC-03.2 a null reason gives null metadata', async t => {
 	assert.equal(metadata.segmentReason, null);
 });
 
-test('@ac AC-04 @case AC-04.1 @case AC-04.2 completed outcomes that break integrity keep empty metadata', async t => {
-	for (const [use, build] of [[false, () => ({ status: 'completed', proposal: {} })], [true, () => ({ status: 'completed' })]]) {
+test('@ac AC-04 @case AC-04.1 @case AC-04.2 completed outcomes that break integrity name only their reason', async t => {
+	for (const [use, build, reason] of [
+		[false, () => ({ status: 'completed', proposal: {} }), 'PINNED_SEGMENT_AUTHORITY_NOT_USED'],
+		[true, () => ({ status: 'completed' }), 'PINNED_SEGMENT_PROPOSAL_MISSING'],
+	]) {
 		const { run, outcomeGovernor } = await prepare(t);
-		assert.deepEqual({ ...await metadataOf(run(outcomeGovernor(build, { use }))) }, {});
+		assert.deepEqual({ ...await metadataOf(run(outcomeGovernor(build, { use }))) }, { reason });
 	}
 });
 
-test('@ac AC-04 @case AC-04.3 a differing recorded evidence hash keeps empty metadata', async t => {
+test('@ac AC-04 @case AC-04.3 a differing recorded evidence hash names its reason', async t => {
 	const { run, active, registered } = await prepare(t);
 	const createGovernor = ({ authorizeTask }) => ({
 		async executeTaskSegment(request) {
@@ -87,7 +90,7 @@ test('@ac AC-04 @case AC-04.3 a differing recorded evidence hash keeps empty met
 		},
 		inspectImplementationOperation: async () => ({ status: 'completed', reason: 'different' }),
 	});
-	assert.deepEqual({ ...await metadataOf(run(createGovernor)) }, {});
+	assert.deepEqual({ ...await metadataOf(run(createGovernor)) }, { reason: 'PINNED_SEGMENT_EVIDENCE_MISMATCH' });
 });
 
 async function lose(t) {

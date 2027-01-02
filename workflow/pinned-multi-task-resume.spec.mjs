@@ -125,6 +125,7 @@ test('@ac AC-05 @case AC-05.1 a stale completion revision stops the run before p
 	const { hops, events } = await shared(t, 'stale-completion', { fault: 'stale-completion' });
 	const last = hops.at(-1);
 	assert.equal(hops[0].outcome.result?.error?.code, 'OPERATION_NOT_PERMITTED');
+	assert.equal(hops[0].outcome.result?.error?.metadata?.reason, 'PINNED_SEGMENT_CANDIDATE_REVISION_STALE');
 	assert.equal(last.state, 'EXECUTING_IMPLEMENTATION');
 	assert.notEqual(last.tasks[1], 'completed');
 	assert.equal(events.some(event => String(event.payload.kind ?? '').includes('preflight')), false);

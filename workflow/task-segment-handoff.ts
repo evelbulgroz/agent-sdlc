@@ -40,8 +40,18 @@ export function segmentOutcomeMetadata(outcome: unknown) {
 	return { segmentStatus: clip(status), segmentReason: clip(reason), segmentTerminal: typeof terminal === 'boolean' ? terminal : null };
 }
 
-function stop(): never {
-	throw new SdlcError('OPERATION_NOT_PERMITTED', 'Governed task segment has no current, closed completion');
+export const SEGMENT_STOP_REASONS = [
+	'CLAIM_MISSING', 'CLAIM_ATTEMPT_MISMATCH', 'CLAIM_REVISION_STALE', 'TRANSPORT_NOT_CLI_SEGMENT', 'OPERATION_REPLAYED',
+	'INTENT_TRANSACTION_OPEN', 'INTENT_SYNC_MODE_UNSAFE', 'BASIS_BINDING_CHANGED', 'BASIS_CLAIM_CHANGED', 'BASIS_SCOPE_CHANGED',
+	'BASIS_BRIEF_CHANGED', 'INTENT_EVENT_MISMATCH', 'AUTHORITY_NOT_USED', 'PROPOSAL_MISSING', 'EVIDENCE_MISMATCH',
+	'SEGMENT_IDENTITY_MISMATCH', 'CANDIDATE_REVISION_STALE', 'ROUTE_MISMATCH', 'USAGE_INVALID', 'CLOSURE_INVALID',
+	'LEASE_NOT_DRAINED', 'LEASE_DIGEST_MISMATCH', 'ACKNOWLEDGEMENT_MISMATCH', 'FINAL_REVISION_MISMATCH', 'FENCE_SEQUENCE_MISMATCH',
+] as const;
+export type SegmentStopReason = `PINNED_SEGMENT_${typeof SEGMENT_STOP_REASONS[number]}`;
+
+function stop(reason: typeof SEGMENT_STOP_REASONS[number]): never {
+	const named: SegmentStopReason = `PINNED_SEGMENT_${reason}`;
+	throw new SdlcError('OPERATION_NOT_PERMITTED', 'Governed task segment has no current, closed completion', { reason: named });
 }
 
 export async function executePinnedTaskSegment(
@@ -62,12 +72,15 @@ export async function executePinnedTaskSegment(
 	const registration = () => readRegisteredImplementationBinding(store, store.getRun(runId), runtime.now());
 	const exactClaim = () => {
 		const claim = readLatestTaskImplementationAttempt(store, runId, taskId);
-		if (!claim || claim.input.attemptId !== attemptId || claim.input.runtimeRevision !== snapshot.runtimeRevision) return stop();
+		if (!claim) return stop('CLAIM_MISSING');
+		if (claim.input.attemptId !== attemptId) return stop('CLAIM_ATTEMPT_MISMATCH');
+		if (claim.input.runtimeRevision !== snapshot.runtimeRevision) return stop('CLAIM_REVISION_STALE');
 		return claim;
 	};
 	const claim = exactClaim();
 	const saved = registration();
-	if (saved.binding.transport !== 'cli-segment' || store.listEvents(runId).some(event => event.causalId === causalId)) return stop();
+	if (saved.binding.transport !== 'cli-segment') return stop('TRANSPORT_NOT_CLI_SEGMENT');
+	if (store.listEvents(runId).some(event => event.causalId === causalId)) return stop('OPERATION_REPLAYED');
 	const buildBrief = () => buildPinnedTaskBrief(runtime, snapshot, { taskId, candidateTree: claim.input.inputTree });
 	const scopeDigest = () => {
 		const { task, secretPaths, parentSelectionDigest } = readPinnedTaskContext(runtime, snapshot, taskId);
@@ -91,14 +104,17 @@ export async function executePinnedTaskSegment(
 		};
 		const assertBasis = () => {
 			signal.throwIfAborted();
-			if (registration().ref.digest !== payload.bindingDigest || sha256(exactClaim()) !== sha256(claim) ||
-				scopeDigest() !== payload.scopeDigest || buildBrief().digest !== payload.briefDigest) stop();
+			if (registration().ref.digest !== payload.bindingDigest) stop('BASIS_BINDING_CHANGED');
+			if (sha256(exactClaim()) !== sha256(claim)) stop('BASIS_CLAIM_CHANGED');
+			if (scopeDigest() !== payload.scopeDigest) stop('BASIS_SCOPE_CHANGED');
+			if (buildBrief().digest !== payload.briefDigest) stop('BASIS_BRIEF_CHANGED');
 		};
 		const sync = store.database.prepare('PRAGMA synchronous').get()?.synchronous;
-		if (store.database.isTransaction || (sync !== 2 && sync !== 3)) stop();
+		if (store.database.isTransaction) stop('INTENT_TRANSACTION_OPEN');
+		if (sync !== 2 && sync !== 3) stop('INTENT_SYNC_MODE_UNSAFE');
 		store.transaction(() => {
 			assertBasis();
-			if (store.listEvents(runId).some(event => event.causalId === causalId)) stop();
+			if (store.listEvents(runId).some(event => event.causalId === causalId)) stop('OPERATION_REPLAYED');
 			store.appendEvent(createEvent({
 				runId, runtimeRevision: snapshot.runtimeRevision, eventType: 'MODEL_OPERATION_REQUESTED',
 				causalId, input: payload, payload, now: runtime.now(),
@@ -118,14 +134,14 @@ export async function executePinnedTaskSegment(
 			bridge: {
 				connect(lease, maxCalls, launchSignal) {
 					return Promise.resolve().then(() => {
-						if (!entered || !authorityUsed) return stop();
+						if (!entered || !authorityUsed) return stop('AUTHORITY_NOT_USED');
 						assertBasis();
-						if (!intentMatches()) return stop();
+						if (!intentMatches()) return stop('INTENT_EVENT_MISMATCH');
 						return bridge.provider.connect(lease, maxCalls, launchSignal);
 					});
 				},
 				async revokeAndDrain(lease, closeSignal) {
-					if (!entered || !authorityUsed) return stop();
+					if (!entered || !authorityUsed) return stop('AUTHORITY_NOT_USED');
 					return bridge.provider.revokeAndDrain(lease, closeSignal);
 				},
 			},
@@ -157,27 +173,32 @@ export async function executePinnedTaskSegment(
 			throw new SdlcError('OPERATION_NOT_PERMITTED', 'Governed task segment has no current, closed completion',
 				{ reason: 'PINNED_SEGMENT_NOT_COMPLETED', ...segmentOutcomeMetadata(outcome) });
 		}
-		if (!authorityUsed || !('proposal' in outcome)) return stop();
+		if (!authorityUsed) return stop('AUTHORITY_NOT_USED');
+		if (!('proposal' in outcome)) return stop('PROPOSAL_MISSING');
 		let recorded;
 		readingOutcome = true;
 		try { recorded = await governor.inspectImplementationOperation(saved.ref, operationId); }
 		finally { readingOutcome = false; }
 		const { proposal, ...returnedEvidence } = outcome;
-		if (!recorded || sha256(recorded) !== sha256(returnedEvidence) ||
-			outcome.transport !== 'cli-segment' || outcome.runId !== runId || outcome.taskId !== taskId ||
-			outcome.operationId !== operationId || outcome.attemptId !== attemptId ||
-			outcome.candidateRevision !== bridge.lease.initialRevision || outcome.reason !== 'completed' ||
-			outcome.requestedRouteId !== saved.binding.routeId || outcome.actualRouteId !== saved.binding.routeId ||
-			outcome.identity?.canonicalVendor !== 'openai' || outcome.identity.modelCoverage !== 'complete' || !outcome.identity.model ||
-			outcome.usage.kind !== 'complete' || outcome.usage.estimateMicrousd > outcome.reservationMicrousd ||
-			outcome.financialHoldMicrousd !== 0 || !outcome.quiescent || !outcome.closure || outcome.startedAtMs === null ||
-			!HASH_PATTERN.test(outcome.closure.processDigest)) return stop();
+		if (!recorded || sha256(recorded) !== sha256(returnedEvidence) || outcome.reason !== 'completed') return stop('EVIDENCE_MISMATCH');
+		if (outcome.transport !== 'cli-segment' || outcome.runId !== runId || outcome.taskId !== taskId ||
+			outcome.operationId !== operationId || outcome.attemptId !== attemptId) return stop('SEGMENT_IDENTITY_MISMATCH');
+		if (outcome.candidateRevision !== bridge.lease.initialRevision) return stop('CANDIDATE_REVISION_STALE');
+		if (outcome.requestedRouteId !== saved.binding.routeId || outcome.actualRouteId !== saved.binding.routeId ||
+			outcome.identity?.canonicalVendor !== 'openai' || outcome.identity.modelCoverage !== 'complete' || !outcome.identity.model) {
+			return stop('ROUTE_MISMATCH');
+		}
+		if (outcome.usage.kind !== 'complete' || outcome.usage.estimateMicrousd > outcome.reservationMicrousd ||
+			outcome.financialHoldMicrousd !== 0) return stop('USAGE_INVALID');
+		if (!outcome.quiescent || !outcome.closure || outcome.startedAtMs === null ||
+			!HASH_PATTERN.test(outcome.closure.processDigest)) return stop('CLOSURE_INVALID');
 		const local = readTaskSegmentLease(rootDir, runId);
-		if (local?.status !== 'drained' || taskSegmentLeaseDigest(local.lease) !== payload.leaseDigest ||
-			sha256(local.acknowledgement) !== sha256(outcome.closure.bridge)) return stop();
+		if (local?.status !== 'drained') return stop('LEASE_NOT_DRAINED');
+		if (taskSegmentLeaseDigest(local.lease) !== payload.leaseDigest) return stop('LEASE_DIGEST_MISMATCH');
+		if (sha256(local.acknowledgement) !== sha256(outcome.closure.bridge)) return stop('ACKNOWLEDGEMENT_MISMATCH');
 		const candidate = openPinnedCandidatePublication(runtime, snapshot, taskId, attemptId, { requireExisting: true }).readRevision();
-		if (taskSegmentRevisionDigest(bridge.lease, candidate) !== local.acknowledgement.finalRevision ||
-			candidate.sequence + 1 !== local.acknowledgement.fenceSequence) return stop();
+		if (taskSegmentRevisionDigest(bridge.lease, candidate) !== local.acknowledgement.finalRevision) return stop('FINAL_REVISION_MISMATCH');
+		if (candidate.sequence + 1 !== local.acknowledgement.fenceSequence) return stop('FENCE_SEQUENCE_MISMATCH');
 		assertBasis();
 		const action = completion.parse(proposal);
 		assertAuthoritativeInputSafe(action, 'Segment completion');
