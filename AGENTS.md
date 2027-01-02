@@ -21,6 +21,10 @@ Standalone library providing the local SDLC orchestration engine.
 3. **Self-Sufficiency**: Host root discovery uses `resolveRepositoryRoot()`. Fall back to bundled planning files and policy defaults when absent in host.
 4. **Status Lead**: End implementation turns with what changed, what was skipped, and verification command results.
 
+## Spec Drafts
+
+`docs/specs/drafts/` is tracked so in-progress drafts sync and never leave the tree dirty (`pnpm run done` is canonical only on a clean tree). Commit drafts like any other file, only on operator approval. Keep them host-neutral: `testing/host-neutrality.spec.mjs` scans markdown, and the pre-push hook needs a passing `done` for the pushed HEAD.
+
 ## Documentation
 
 - `./README.md` (package overview, installation, host onboarding, CLI quickstart, and development/testing)
