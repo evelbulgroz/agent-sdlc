@@ -1,6 +1,6 @@
 # Intent
 
-Status: revised 2027-01-02. Remainder of the retired `03-pinned-run-dry-run-and-qualification-probe.md`.
+Status: ready for direct implementation 2027-01-02. Remainder of the retired `03-pinned-run-dry-run-and-qualification-probe.md`.
 
 `shell check-run` cannot check a later task before admit. `runCheckRun` takes the named-check runner from its caller, and `cli/arguments.ts` allows only `--task-plan-file`, `--implementation-route` and `--json`. Declared edits are `{ path, mode }` only (`policy/contracts/implementation-declaration.ts`), so the plan has no patch to apply. `inheritedTree` in `workflow/pinned-codex-workflow.ts` uses `eligibleParentTasks(pinnedClosurePlan(plan), taskId)` and, when that set is non-empty, completed quality revisions (`patchHash`, `parentTreeSha`, `targetTreeSha`) passed to `materializeClosureTree`. A pre-admit plan has none of those revisions. `cli/commands/check-run-live.ts` therefore returns `INHERITED_TREE_NOT_DERIVABLE` when `dependsOn` is non-empty, and `cli/commands/check-run-live.spec.mjs` AC-03.10 locks that skip. The inherited-tree test in `workflow/pinned-check-run.spec.mjs` (`@ac AC-02 @case AC-02.1`) stubs `runNamedCheck` and applies no patch. `shell check-run` also passes `ledger: () => null`, so a hash of that value stays equal even if a segment is reserved. Capability entries stat `/usr/bin/bwrap`. They do not spawn it.
 
@@ -24,35 +24,31 @@ agent-sdlc `cli`, `workflow`, `host`, `execution`.
 
 ## Touched surfaces
 
-- `cli/arguments.ts` (allow-list and the `shell check-run` usage line), `cli/commands/shell-check-run.ts`, `cli/commands/check-run-live.ts`, `cli/native-codex.ts` (pass the launcher `stateRoot` through; leave `segmentQuotaUsed` as it is)
-- `cli/commands/check-run-live.spec.mjs` (AC-03.10 stays unmodified)
-- `workflow/pinned-check-run.spec.mjs` (delete the test that cites `@ac AC-02 @case AC-02.1`)
-- `cli/commands/check-run-inherited.spec.mjs` (AC-10 through AC-13)
-- `cli/README.md` (the two replacements under Public contract, and no other byte)
-
-`workflow/pinned-check-run.ts` stays as it is unless a type change is required for the ledger snapshot. Entry ids and the hash rule stay.
-
-## Decisions
-
-- Edit content for `--task` comes from the named run's completed predecessor revisions. A task whose parents are not completed revisions is skipped with `INHERITED_TREE_NOT_DERIVABLE` and the check is not called.
-- Parents for `--task` are `eligibleParentTasks(pinnedClosurePlan(storedPlan), taskId)`. `dependsOn.length` remains the unflagged skip only.
-- An empty parent set uses the stored plan's `baseCommitSha^{tree}`, the same rev-parse as `inheritedTree`. The unflagged path keeps today's `HEAD^{tree}` check.
-- The runner is the existing `verificationRunner` behind `runNamedCheck`. The test calls that production function and does not replace it.
-- `--probe-sandbox` is the only new spawn. Existing capability entries still run without the flag and still do not spawn.
+- cli/arguments.ts
+- cli/commands/shell-check-run.ts
+- cli/commands/check-run-live.ts
+- cli/native-codex.ts
+- cli/commands/check-run-live.spec.mjs
+- workflow/pinned-check-run.spec.mjs
+- cli/commands/check-run-inherited.spec.mjs
+- cli/README.md
 
 ## Invariants and constraints
 
-- One tree path: `pinnedClosurePlan`, `eligibleParentTasks`, `materializeClosureTree`, then the existing snapshot and `verificationRunner`. No second patch applier.
+- One tree path: `pinnedClosurePlan`, `eligibleParentTasks`, `materializeClosureTree`, then the existing snapshot and `verificationRunner`. The test calls that production `runNamedCheck` and does not replace it. No second patch applier.
 - `--run` and `--task` are valid only together. Either flag alone throws `INVALID_INPUT` and the process exits 64 before any check entry.
 - `--run` is resolved with `resolveRunPaths`. A missing run throws `RUN_NOT_FOUND` and the process exits 64 before any check entry. The command must not create the runs root, the runtime root or a run directory. `resolveRunPaths` creates the runtime root when it is absent, so check-run must not take that branch.
-- The stored plan supplies parent closure, `baseCommitSha` and revisions. `quality.getCurrentTaskRevision` supplies `status`, `patchHash`, `parentTreeSha` and `targetTreeSha`. `--task-plan-file` remains the input of the existing plan-readiness entry.
+- Edit content for `--task` comes from the named run's completed predecessor revisions. Parents are `eligibleParentTasks(pinnedClosurePlan(storedPlan), taskId)`. A parent that is not a completed revision is skipped with `INHERITED_TREE_NOT_DERIVABLE` and the check is not called. `dependsOn.length` remains the unflagged skip only.
+- An empty parent set uses the stored plan's `baseCommitSha^{tree}`, the same rev-parse as `inheritedTree`. The unflagged path keeps today's `HEAD^{tree}` check. `quality.getCurrentTaskRevision` supplies `status`, `patchHash`, `parentTreeSha` and `targetTreeSha`. `--task-plan-file` remains the input of the existing plan-readiness entry.
 - An unknown task id on a found run is entry `named-check.<taskId>`, status `skipped`, cause `TASK_UNKNOWN`. The report `exitCode` is 1 and the process exit is 2.
 - A check that exits non-zero is entry `named-check.<taskId>`, status `fail`, cause `PINNED_CHECK_BASELINE_FAILED`, with today's redacted tail. The process exit is 2.
 - Report `exitCode` stays 0 or 1. Process exit stays 0 when every entry is `pass`, and 2 otherwise.
-- Without `--probe-sandbox`, no bwrap process is spawned. With the flag, one entry `sandbox.probe` runs `/usr/bin/bwrap` with `--unshare-user`, `--unshare-pid`, `--unshare-net`, `--ro-bind` `/usr` `/usr`, `--symlink` `usr/lib` `/lib`, `--symlink` `usr/lib64` `/lib64`, `--`, `/usr/bin/true`, the same argument list as the probe in `workflow/pinned-linux-runners.spec.mjs`. Exit 0 is `pass`. Any other result is status `fail`, cause `SANDBOX_PROBE_FAILED`. Named checks are then skipped with `SANDBOX_CAPABILITY_MISSING` and the check function is not called.
+- `--probe-sandbox` is the only new spawn. Without it, no bwrap process is spawned, and the existing capability entries still run. With the flag, one entry `sandbox.probe` runs `/usr/bin/bwrap` with `--unshare-user`, `--unshare-pid`, `--unshare-net`, `--ro-bind` `/usr` `/usr`, `--symlink` `usr/lib` `/lib`, `--symlink` `usr/lib64` `/lib64`, `--`, `/usr/bin/true`, the same argument list as the probe in `workflow/pinned-linux-runners.spec.mjs`. Exit 0 is `pass`. Any other result is status `fail`, cause `SANDBOX_PROBE_FAILED`. Named checks are then skipped with `SANDBOX_CAPABILITY_MISSING` and the check function is not called.
 - The ledger reader is `new ModelUsageLedger({ stateRoot }).readAllEnvelopes()` on the launcher `stateRoot` from `cli/native-codex.ts`. It must not call `ensureStorage`, `withState`, `writeEnvelope` or `resolveDefaultStateRoot()`. The stock binary, which has no launcher root, must not open the default governor root.
 - `cli/README.md` is 20,470 bytes. The two replacements below grow that pair by 3 bytes. Change no other byte in that file, and keep it at or under 20,480 bytes.
 - Files stay at or under 500 lines and 20,480 bytes.
+- `cli/arguments.ts` gains the allow-list entries and the usage-line brackets. `cli/native-codex.ts` passes the launcher `stateRoot` and leaves `segmentQuotaUsed` unchanged. `cli/commands/check-run-live.spec.mjs` keeps AC-03.10 unmodified. `workflow/pinned-check-run.spec.mjs` loses the test that cites `@ac AC-02 @case AC-02.1`. `cli/commands/check-run-inherited.spec.mjs` holds AC-10 through AC-13. `cli/README.md` receives only the two public-contract replacements.
+- `workflow/pinned-check-run.ts` stays as it is unless a type change is required for the ledger snapshot. Entry ids and the hash rule stay.
 
 ## Public contract impact
 
