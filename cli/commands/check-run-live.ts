@@ -8,6 +8,7 @@ import { pinnedCheckTimeoutCap, withPinnedPreparedMounts } from '../../workflow/
 import { writePinnedCheckSnapshot } from '../../workflow/pinned-check-snapshot.ts';
 import { createRouteGitReader } from '../../workflow/route-base-tree.ts';
 import type { PinnedVerificationRunner } from '../../workflow/pinned-task-verification.ts';
+import { evaluateCanaryEligibility, evaluateCurrentCanaryGate } from '../../policy/reliability/canary.ts';
 import type { CheckRunDeps } from '../../workflow/pinned-check-run.ts';
 import type { CommandDispatchOptions } from './index.ts';
 
@@ -21,11 +22,12 @@ function pinSpec(pin: { file: string } | { script: { file: string; name: string 
 }
 
 type Workspace = NonNullable<CommandDispatchOptions['frozenRouteWorkspace']>;
-type LiveDeps = Pick<CheckRunDeps, 'verifyPins' | 'compareDigests' | 'hydrate' | 'runNamedCheck'>;
+type LiveDeps = Pick<CheckRunDeps, 'verifyPins' | 'compareDigests' | 'hydrate' | 'runNamedCheck' | 'canary'>;
 
 /** Run-less versions of the checks that normally need an admitted run; each reuses the production primitive and never opens a segment or reservation. */
 export function liveCheckRunDeps(
 	options: CommandDispatchOptions, capability: Readonly<ImplementationRouteCapability>, tasks: readonly PlanTask[],
+	slices: readonly { kind: string; acceptanceCriteria: readonly string[] }[] = [],
 ): LiveDeps {
 	const { rootDir } = options;
 	const workspace = options.frozenRouteWorkspace as Workspace | undefined;
@@ -49,6 +51,12 @@ export function liveCheckRunDeps(
 			} catch (error) {
 				return { ok: false, code: error instanceof Error ? error.message.slice(0, 300) : 'ROUTE_ASSESSMENT_FAILED' };
 			}
+		},
+		// Same rule as `shell start`: only plans outside the canary limits need a current hosted canary. A manifest task without a complexityScore counts as outside, so this fails closed.
+		canary: () => {
+			if (evaluateCanaryEligibility({ tasks: tasks as never, slices }).eligible) return { ok: true };
+			const gate = evaluateCurrentCanaryGate(rootDir);
+			return gate.current ? { ok: true } : { ok: false, code: `${gate.status}: ${gate.reason ?? 'no qualification'}` };
 		},
 		hydrate: async () => {
 			for (const target of packages) await withPinnedPreparedMounts(rootDir, target, async () => undefined);

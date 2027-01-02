@@ -47,7 +47,7 @@ export async function shellCheckRun(parsed: ParsedArguments, options: CommandDis
 		ledger: () => null,
 		environment: hostCapabilityEnvironment(options.env ?? process.env, options.frozenRouteWorkspace?.probe?.delegatedRoot),
 		planFindings: () => pinnedPlanReadiness(routeId, manifest).findings,
-		...liveCheckRunDeps(options, capability, manifest?.tasks ?? []),
+		...liveCheckRunDeps(options, capability, manifest?.tasks ?? [], manifest?.slices ?? []),
 		taskIds,
 		requireSandbox: true,
 	});

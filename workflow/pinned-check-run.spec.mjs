@@ -95,6 +95,15 @@ test('@ac AC-08 @case AC-08.1 a skipped entry exits non-zero and carries a reaso
 	assert.equal(report.exitCode, 1);
 });
 
+test('@ac AC-09 @case AC-09.1 a stale canary fails its entry with the gate status and an absent gate adds no entry', async () => {
+	const stale = await runCheckRun(deps({ canary: () => ({ ok: false, code: 'CANARY_STALE: boundedPlanningHash-changed' }) }));
+	assert.equal(entry(stale, 'canary').status, 'fail');
+	assert.match(entry(stale, 'canary').cause, /CANARY_STALE/u);
+	assert.equal(stale.exitCode, 1);
+	assert.equal(entry(await runCheckRun(deps({ canary: () => ({ ok: true }) })), 'canary').status, 'pass');
+	assert.equal(entry(await runCheckRun(deps()), 'canary'), undefined);
+});
+
 test('redactedTail keeps only the capped end of the output', () => {
 	assert.equal(redactedTail('a'.repeat(3000)).length, 2048);
 });

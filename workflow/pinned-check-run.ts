@@ -32,6 +32,8 @@ export interface CheckRunDeps {
 	readonly verifyPins: () => void;
 	readonly compareDigests: () => { readonly ok: true } | { readonly ok: false; readonly code: string };
 	readonly hydrate: () => void;
+	/** The gate `shell start` enforces for plans that are not canary-eligible; omitted when the caller cannot evaluate it. */
+	readonly canary?: () => { readonly ok: true } | { readonly ok: false; readonly code: string };
 	readonly taskIds: readonly string[];
 	/** Tree the task inherits: base plus the accepted candidate edits of earlier tasks. Declared edits name paths, not content, so the caller must supply it. */
 	readonly runNamedCheck: (taskId: string) => Promise<{ readonly exitCode: number; readonly output: string } | { readonly skipped: string }>;
@@ -87,6 +89,8 @@ export async function runCheckRun(deps: CheckRunDeps): Promise<CheckRunReport> {
 	const digests = deps.compareDigests();
 	entries.push(digests.ok ? { id: 'digests', status: 'pass' } : { id: 'digests', status: 'fail', cause: digests.code });
 	entries.push(attempt('hydration', deps.hydrate));
+	const canary = deps.canary?.();
+	if (canary) entries.push(canary.ok ? { id: 'canary', status: 'pass' } : { id: 'canary', status: 'fail', cause: canary.code });
 	const capabilities = probeCapabilities(deps.environment);
 	entries.push(...capabilities);
 	const sandboxReady = capabilities.every((entry) => entry.status === 'pass');

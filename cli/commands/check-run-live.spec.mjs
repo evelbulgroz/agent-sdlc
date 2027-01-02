@@ -32,3 +32,13 @@ test('@ac AC-03 @case AC-03.10 tasks that inherit earlier edits are skipped, nev
 	const result = await deps.runNamedCheck('t2');
 	assert.match(result.skipped, /INHERITED_TREE_NOT_DERIVABLE/u);
 });
+
+test('@ac AC-09 @case AC-09.2 a plan inside the canary limits needs no canary, a larger plan needs a current one', () => {
+	const one = [{ taskId: 't1', targetPackage: 'p', dependsOn: [], authoredPaths: ['a'], complexityScore: 3 }];
+	const slice = [{ kind: 'vertical', acceptanceCriteria: ['AC-01'] }];
+	assert.deepEqual(liveCheckRunDeps({ rootDir: host('pinned.txt') }, capability, one, slice).canary(), { ok: true });
+	const two = [...one, { ...one[0], taskId: 't2' }];
+	const gate = liveCheckRunDeps({ rootDir: host('pinned.txt') }, capability, two, slice).canary();
+	assert.equal(gate.ok, false);
+	assert.match(gate.code, /CANARY_REQUIRED: missing/u);
+});
