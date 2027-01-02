@@ -137,3 +137,13 @@ Open work for `@evelbulgroz/agent-sdlc`. Keep items short, evidence-linked and a
 
 **Done when:** the questions have evidence-backed answers, a spec is approved, and tests cover an approved repair that passes, a declined offer, a second failure that ends the run, and an interrupted repair that is not relaunched.
 
+
+## Multi-task graph resume driver
+
+**Origin:** review of the no-multi-task-driver trade-off after the pinned-run hardening (2027-01-02). The retired spec 05 records that no driver was built.
+
+**Observed:** no zero-cost test drives a multi-task pinned run through `resume` to `READY_FOR_GIT_APPROVAL`. An attempt on the two-slice graph fixture stopped at `STORE_RECONCILIATION_FAILED: Referenced artifact aaaa… is missing`, because the fixture's run state holds synthetic hashes that are not in the ledger.
+
+**Candidate:** spec `docs/specs/ready/06-multi-task-graph-resume-driver.md`. Seed real ledger artifacts, then drive a two-task plan with real `resume`. Not started.
+
+**Done when:** the spec's acceptance criteria pass in `pnpm run test:unit`, including the mutation variants, and `pnpm run done` is green.
