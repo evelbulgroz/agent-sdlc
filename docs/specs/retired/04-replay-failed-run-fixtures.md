@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2027-01-02 (implemented; final-review-packing replay in `dacfd51`). This file is no longer a `check-spec` goal.
+
 Confirming the `-21` bug required reading that run's sqlite by hand. The run directory is pruned after 7 days, and the state that broke a later stage disappears with it.
 
 ## Goal

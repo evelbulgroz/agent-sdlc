@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks a push unless `pnpm run done` passed on the clean, committed HEAD.
+root=$(git rev-parse --show-toplevel) || exit 1
+result="$root/.done-last.json"
+head=$(git rev-parse HEAD)
+if [ ! -f "$result" ]; then
+	echo "pre-push: no done-bar result. Run 'pnpm run done' on the clean HEAD first." >&2
+	exit 1
+fi
+if ! grep -q '"status":"OK"' "$result" || ! grep -q '"clean":true' "$result" || ! grep -q "\"sha\":\"$head\"" "$result"; then
+	echo "pre-push: the last done-bar result does not match a clean HEAD ($head). Run 'pnpm run done'." >&2
+	exit 1
+fi
+echo "pre-push: OK (done-bar passed on $head)"

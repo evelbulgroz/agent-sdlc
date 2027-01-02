@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2027-01-02 (implemented as a scripted stage matrix over 1, 2 and 5 slices plus a preflight-wiring test; a multi-task driver across `resume`/`shell watch` handoffs was not built). This file is no longer a `check-spec` goal.
+
 Runs `-18` to `-21` found bugs that only a multi-slice pinned run reaches. Existing pinned specs use one slice or a synthetic governor that skips the accounting check: `FakeModelGovernor` is `synthetic: true` and echoes `request.operationId`, and `pinnedQaDispatch` (`workflow/pinned-qa-governor.ts`) compares the reserved id with the requested id and reads the ledger proof only when a `governed` port is present.
 
 ## Goal

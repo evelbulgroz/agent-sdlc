@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2027-01-02 (implemented). This file is no longer a `check-spec` goal.
+
 Live failures were invisible because a gate swallowed its cause. Slice QA caught an `SdlcError` and halted with no visible error (`-18`). `host/command-evidence.ts` has `catch { throw new Error(PINNED_FILE_MODIFIED) }`, dropping the IO error and the path. `review/critic-review.ts` `resolveEffectiveGeneration` swallows a store error and continues, so reserved and requested generations can diverge silently. `execution/isolated-prerequisites.ts` maps a bad timeout, missing bwrap, schema failure and bad trace to the same `sandbox-unavailable` (runs `-9` to `-14`). Diagnostics were added one site at a time (`526f9ec`, `d1bb92e`, `6f6dd83`).
 
 ## Goal

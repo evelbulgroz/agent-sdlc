@@ -33,6 +33,7 @@ const ALLOWED_CHILDREN = new Set([
 	'agent-status-validate.ts',
 	'testing',
 	'scripts',
+	'hooks',
 	'cli',
 	'workflow',
 	'execution',

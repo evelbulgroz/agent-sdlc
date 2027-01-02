@@ -238,6 +238,8 @@ pnpm run typecheck
 
 ### Test
 
+Run `pnpm run done` before pushing; `setup:hooks` enforces it.
+
 Tests are colocated `*.spec.mjs` files executed with the built-in `node:test` runner:
 
 ```bash

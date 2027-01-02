@@ -1,5 +1,7 @@
 # Intent
 
+Status: retired 2027-01-02 (implemented). This file is no longer a `check-spec` goal.
+
 Several live failures were one stage producing a value that a later stage rejected or could not reconcile: `clampPreparationTimeout` (`execution/host-command-environment.ts`) returns `current` unchanged when there is no remaining-time callback, and `Math.min(current, Math.floor(left))` stays fractional when `current` is fractional and smaller than the time left, so `runIsolatedPrerequisite` rejects it as `sandbox-unavailable` (runs `-9` to `-14`); the QA checkpoint reserved operation id `…:g0` while `CriticReviewAdapter` requested `…:g1` (`-18` to `-20`, fixed in `526f9ec`); and final coverage was proven from the last closure's receipts only (`-21`, fixed in `a465ea4`). Unit specs test each side with values chosen by its own author.
 
 ## Goal

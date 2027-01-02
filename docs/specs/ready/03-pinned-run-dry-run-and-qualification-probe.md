@@ -1,5 +1,7 @@
 # Intent
 
+Status: partially implemented 2027-01-02 (`shell check-run`: pins, digests, hydration, capability probes, base-tree named check). Open: AC-02, the inherited-tree check for later tasks, because declared edits carry no content to build that tree.
+
 Admit consumes an instance segment before the pinned named check runs, so a failing baseline (`PINNED_CHECK_BASELINE_FAILED`), stale envelope pins (run `-17`, `PINNED_FILE_MODIFIED`), a missing sandbox capability, or a later task whose check fails on the tree it inherits ends a run with no repair. Operators learn these by spending segments.
 
 ## Goal
