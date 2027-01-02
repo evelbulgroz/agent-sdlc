@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { persistNewTaskSegmentLease, revokeAndDrainTaskSegment } from '../persistence/task-segment-lease.ts';
 import { createEvent } from '../policy/contracts.ts';
@@ -124,6 +126,21 @@ test('@ac AC-02 @case AC-02.1 @ac AC-04 @case AC-04.1 a second intent event make
 		inspectImplementationOperation: async () => undefined,
 	});
 	await reasonOnly(run(governor), 'INTENT_EVENT_MISMATCH');
+});
+
+test('@ac AC-02 @case AC-02.1 @ac AC-04 @case AC-04.1 a host policy edited after authorization makes the bridge connect name BASIS_SCOPE_CHANGED', async t => {
+	const { run, registered, input } = await prepare(t);
+	const profilePath = path.join(input.rootDir, '.agents', 'sdlc-host.json');
+	const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
+	const governor = ({ bridge, authorizeTask }) => ({
+		async executeTaskSegment(request, signal) {
+			assert.equal(authorizeTask(registered, request), true);
+			fs.writeFileSync(profilePath, JSON.stringify({ ...profile, policy: { ...profile.policy, secretPaths: ['secrets/new-scope.txt'] } }));
+			return bridge.connect(request.lease, 1, signal);
+		},
+		inspectImplementationOperation: async () => undefined,
+	});
+	await reasonOnly(run(governor), 'BASIS_SCOPE_CHANGED');
 });
 
 test('@ac AC-02 @case AC-02.1 @ac AC-04 @case AC-04.1 each outcome and lease check names its own reason', async t => {
